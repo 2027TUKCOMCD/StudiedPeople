@@ -9,6 +9,10 @@ GPS 쪽으로 추정치를 조금씩 끌어온다. 경보가 나면 GPS를 버�
 - 결합: 둘 중 먼저 울린 경보.
 - ML: 최근 60 s 창 특징의 로지스틱 회귀 로짓이 z*를 hold_steps 동안 연속으로 넘으면 경보(ml.py, ml_model.json).
 
+GPS가 끊기면(재밍, 측정이 nan) 그동안은 추측항법으로만 가고 통계를 멈춘다. 다시 잡힌 첫 측정은 재획득 검사를 한다:
+끊긴 시간 동안 조류로 벌어질 수 있는 거리(reacq_tol + reacq_drift × 끊긴 시간)보다 추측항법 예측에서 멀면
+어느 탐지기든 곧바로 경보한다(재밍 후 위치를 옮겨 놓는 공격). 넘지 않으면 그 측정으로 위치를 다시 맞춘다.
+
 임계값은 오경보 예산으로 보정해 detector_params.json에 둔다(calibrate.py). 실행 R개를 한꺼번에 계산한다.
 설계: docs/detector-design.md
 """
@@ -36,6 +40,9 @@ BASE = {
     "warmup": 60,       # CUSUM: 처음 이만큼(스텝)은 기준 조류만 잡는다
     "tau_slow": 300.0,  # CUSUM: 기준 조류가 따라오는 시간상수(s)
     "delta": 0.05,      # CUSUM: 무시할 만한 조류 변화(m/s)
+    "reacq_gap": 10,    # 재획득 검사: 이만큼(스텝) 넘게 끊겼다가 돌아온 측정만 검사한다
+    "reacq_tol": 30.0,  # 재획득 검사: 기본 허용 거리(m, GPS 잡음·튐)
+    "reacq_drift": 1.0, # 재획득 검사: 끊긴 1초마다 더 허용하는 거리(m/s). 재밍 180 s 뒤 추측항법 오차의 99% 지점(가상 해역)
 }
 LEGACY_THRESHOLD = 35.0  # v2까지 쓰던 규칙 임계값(오경보 보정 전)
 
@@ -125,6 +132,12 @@ class Detector:
         self.recent_z = np.full((r, _ml.HOLD), -np.inf)
         self.ml_stat_max = np.full(r, -np.inf)   # max_t (최근 hold개 로짓의 최솟값)
         self.ml_score = np.zeros(r)
+        # GPS 끊김(재밍)
+        self.gap = np.zeros(r, dtype=int)        # 연속으로 끊긴 스텝 수
+        self.since_gap = np.full(r, 10 ** 6)     # 마지막으로 다시 잡힌 뒤 지난 스텝 수(ML 창이 새 자료로 찰 때까지)
+        self.gps_ok = np.ones(r, dtype=bool)
+        self.reacq_alarm = np.zeros(r, dtype=bool)   # 경보가 재획득 검사로 났는지
+        self.reacq_jump = np.full(r, np.nan)         # 마지막 재획득 때 예측과 측정의 차이(m)
 
     @property
     def alarmed(self):
@@ -132,16 +145,37 @@ class Detector:
 
     def update(self, t, gps, vel_meas):
         """한 스텝 진행. 갱신된 추측항법 추정 위치(est)를 돌려준다."""
+        ok = np.isfinite(gps).all(axis=1)
+        self.gps_ok = ok
         if self.est is None:
-            self.est = gps.copy()
+            self.est = np.where(ok[:, None], gps, 0.0)
             self.step += 1
             return self.est
         pred = self.est + vel_meas * self.dt
+        gps = np.where(ok[:, None], gps, pred)   # 끊긴 실행은 예측을 측정 삼아 잔차 0으로 둔다
+
+        # 재획득 검사: 오래 끊겼다가 돌아온 첫 측정이 추측항법 예측에서 너무 멀면 경보, 아니면 위치를 다시 맞춘다
+        reacq = ok & (self.gap >= BASE["reacq_gap"])
+        reacq_trig = np.zeros(ok.shape, dtype=bool)
+        if reacq.any():
+            jump = np.hypot(*(gps - pred).T)
+            tol = BASE["reacq_tol"] + BASE["reacq_drift"] * self.gap * self.dt
+            reacq_trig = reacq & (jump > tol)
+            self.reacq_jump = np.where(reacq, jump, self.reacq_jump)
+            resync = reacq & ~(reacq_trig & self.on)
+            pred = np.where(resync[:, None], gps, pred)
+            self.over[reacq] = 0
+            self.recent[reacq] = np.inf
+            self.g[reacq] = 0.0
+            self.recent_z[reacq] = -np.inf
+        self.gap = np.where(ok, 0, self.gap + 1)
+        self.since_gap = np.where(ok, np.where(reacq | (self.gap > 0), 0, self.since_gap + 1), 0)
+
         rvec = gps - pred
         self.residual = np.hypot(rvec[:, 0], rvec[:, 1])
 
         # 규칙
-        self.over = np.where(self.residual > self.rule_threshold, self.over + 1, 0)
+        self.over = np.where(~ok, self.over, np.where(self.residual > self.rule_threshold, self.over + 1, 0))
         rule_trig = self.over >= BASE["hold_steps"]
         self.recent = np.roll(self.recent, 1, axis=1)
         self.recent[:, 0] = self.residual
@@ -150,12 +184,15 @@ class Detector:
 
         # CUSUM: 겉보기 조류의 변화 누적
         c_fast = BASE["gain"] * rvec / self.dt
+        okc = ok[:, None]
         if self.step < BASE["warmup"]:
-            self.c_slow = c_fast if self.step == 1 else self.c_slow + (c_fast - self.c_slow) / 10.0
+            c_slow = c_fast if self.step == 1 else self.c_slow + (c_fast - self.c_slow) / 10.0
+            self.c_slow = np.where(okc, c_slow, self.c_slow)
         else:
-            self.c_slow = self.c_slow + (c_fast - self.c_slow) * self.dt / BASE["tau_slow"]
+            # 끊긴 동안에는 기준 조류와 누적을 멈춘다
+            self.c_slow = np.where(okc, self.c_slow + (c_fast - self.c_slow) * self.dt / BASE["tau_slow"], self.c_slow)
             d = np.hypot(*(c_fast - self.c_slow).T)
-            self.g = np.maximum(0.0, self.g + d - BASE["delta"])
+            self.g = np.where(ok, np.maximum(0.0, self.g + d - BASE["delta"]), self.g)
             self.cusum_stat_max = np.maximum(self.cusum_stat_max, self.g)
         cusum_trig = self.g > self.cusum_h
 
@@ -170,12 +207,15 @@ class Detector:
             self.recent_z = np.roll(self.recent_z, 1, axis=1)
             self.recent_z[:, 0] = z
             zmin = self.recent_z.min(axis=1)
-            ml_trig = zmin > self.ml_z
+            # 끊긴 동안의 빈 특징이 창에 남아 있으면(다시 잡힌 뒤 WINDOW 스텝 안) ML은 경보하지 않는다
+            ml_trig = (zmin > self.ml_z) & ok & (self.since_gap >= _ml.WINDOW)
             self.ml_stat_max = np.maximum(self.ml_stat_max, zmin)
             self.ml_score = _ml.sigmoid(z) / _ml.sigmoid(self.ml_z)
 
         is_rule, is_cusum, is_ml = self.kind == 0, self.kind == 1, self.kind == 3
         trig = np.select([is_rule, is_cusum, is_ml], [rule_trig, cusum_trig, ml_trig], rule_trig | cusum_trig)
+        self.reacq_alarm |= np.isnan(self.alarm_t) & reacq_trig & self.on
+        trig = trig | reacq_trig
         self.exceed_t = np.where(np.isnan(self.exceed_t) & trig, t, self.exceed_t)
         self.alarm_t = np.where(np.isnan(self.alarm_t) & trig & self.on, t, self.alarm_t)
 
