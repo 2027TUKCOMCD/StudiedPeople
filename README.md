@@ -5,6 +5,7 @@
 - **리플레이**: 같은 위조 GPS 신호를 받은 무인선박 두 척(탐지기 OFF/ON)을 나란히 재생한다. 타선 여러 척(AIS), 충돌 회피, COLREG 판정, 충돌·좌초 후 처리, 가상 해도(수심·육지·암초·장애물·부표·조류·바람)까지 함께 보여 준다.
 - **탐지 한계 곡선**: 위조 속도와 잡음 시드를 바꿔 수천 번 돌려 탐지기별 탐지율·오경보, 탐지기 유무별 근접 위험 비율을 낸다.
 - **탐지기 5종 비교**: 규칙(보정 전·보정), CUSUM, 결합, ML(로지스틱 회귀)을 같은 오경보 예산·같은 시드로 비교하고 McNemar 짝 비교로 판정한다. 결과는 [docs/detector-comparison.md](docs/detector-comparison.md).
+- **실제 해역**: NOAA 전자해도(ENC)와 NOAA AIS 실제 기록으로 만든 뉴욕항·금문교 시나리오(시험용, 보정·학습에 쓰지 않음). 공개 자료 조사와 만드는 법은 [docs/real-data.md](docs/real-data.md).
 - **실험 자동화**: 설정 파일 하나로 시나리오 × 위조 방식 × 속도 × 시드 × 임계값 × 회피 × 탐지기 조합을 돌리고 CSV·JSON·보고서를 쓴다.
 - **로그**: v2 로그(JSON·NDJSON·CSV) 내보내기·검증·변환. 선택 사항으로, 브라우저 밖 프로그램이 쓰는 NDJSON 파일을 WebSocket으로 생중계하는 중계 서버.
 
@@ -72,6 +73,9 @@ cd python
 ../.venv/bin/python -m spoofguard ml train ../results/ml/dataset.npz                         # 시나리오 빼기 교차 검증 + 학습 → ml_model.json
 ../.venv/bin/python -m spoofguard calibrate --budget 0.05 --seeds 400                       # 탐지기 임계값을 오경보 예산으로 보정(ML 포함)
 ../.venv/bin/python -m spoofguard compare --seeds 200 -o ../results/compare                  # 탐지기 5종 비교(McNemar) → report.md
+../.venv/bin/python -m spoofguard compare --scenarios nyc sf -o ../results/compare-real       # 실제 해역에서 시험
+../.venv/bin/python tools/enc_chart.py --all                                                 # NOAA ENC → 실제 해도(charts/*.json)
+../.venv/bin/python tools/ais_sample.py nyc_upper_bay                                        # NOAA AIS 일별 파일 → AIS 샘플(samples/*.csv)
 ../.venv/bin/python -m spoofguard precompute ../data                                          # 뷰어 기본 데이터 다시 만들기
 ```
 
@@ -94,9 +98,11 @@ npm test                                          # 셋 다
 | 경로 | 역할 |
 |---|---|
 | `python/spoofguard/sim.py` | 시뮬레이터 핵심. 실행 여러 개를 numpy 배열로 한꺼번에 계산하고 v2 로그를 만든다 |
-| `python/spoofguard/scenarios.py` | 시나리오(정면 조우·횡단·추월·다중 선박·암초 유도)와 타선 항적 |
+| `python/spoofguard/scenarios.py` | 시나리오(가상: 정면 조우·횡단·추월·다중 선박·암초 유도, 실제: 뉴욕항·금문교)와 타선 항적. `CORE`는 보정·학습에 쓰는 가상 시나리오 |
 | `python/spoofguard/dynamics.py` | 자선 운동(Nomoto 1차 선회, 타기 한계, 자동조타기, 속력 지연, 바람 압류) |
-| `python/spoofguard/environment.py` | 가상 해도(육지·암초·침몰선·양식장·부표), 수심, 위험물 거리, 조류장, 바람 돌풍 |
+| `python/spoofguard/environment.py` | 해도: 가상 해도(육지·암초·침몰선·양식장·부표)와 실제 해도 격자(RasterChart), 수심, 위험물 거리, 조류장, 바람 돌풍 |
+| `python/spoofguard/charts/`, `samples/` | 실제 해도(NOAA ENC를 구운 격자)와 AIS 샘플(가상 부산항, NOAA 실제 기록 뉴욕항·금문교) |
+| `python/tools/` | 실제 자료 만드는 도구: `enc_chart.py`(ENC → 해도), `ais_sample.py`(NOAA AIS → 샘플). 패키지에는 들어가지 않는다 |
 | `python/spoofguard/colreg.py` | 조우 유형 판정(제13~17조)과 자선의 규칙 위반 감시(참 위치 기준) |
 | `python/spoofguard/avoidance.py` | COLREG를 따르는 규칙 기반 회피(자선이 믿는 위치 기준) |
 | `python/spoofguard/ais.py`, `samples/` | AIS CSV 읽기(NOAA 형식), 위경도↔ENU, 항적 보간, 가상 AIS 샘플 |
@@ -110,7 +116,7 @@ npm test                                          # 셋 다
 | `src/py-worker.js`, `src/engine.js` | 브라우저 안 Python(Pyodide 워커)과 그 창구 |
 | `src/main.js`, `src/scene.js`, `src/chart3d.js`, `src/charts.js`, `src/log.js` | 화면, Three.js 장면, 3D 해도, 차트, 로그 정규화 |
 | `src/logfmt.js`, `src/live.js`, `src/export.js` | 로그 형식 변환, 실시간 수신, 내보내기 |
-| `data/` | `precompute`로 만든 기본 리플레이(시나리오 5 × 위조 방식 3 × 회피 켬/끔)와 곡선 5개 |
+| `data/` | `precompute`로 만든 기본 리플레이(시나리오 7 × 위조 방식 3 × 회피 켬/끔)와 곡선 7개 |
 | `tests/web/` | 브라우저 단위 테스트와 E2E |
 | `docker/`, `compose.yaml` | Frontend·Backend 이미지와 compose 구성 |
 
@@ -127,7 +133,7 @@ npm test                                          # 셋 다
   위험물 회피도 믿는 위치 기준이다(250 m 앞을 보고 180 m 여유로 우현 먼저 15~60° 변침). 그래서 위조되면 암초를 못 보고 지나치다 좌초한다.
 - COLREG 판정은 참 위치로 한다. 조우 유형은 위험이 사라질 때까지 고정하고, 제13~17조 위반을 (실행, 타선, 조항)마다 한 번 센다.
 - 충돌은 거리 50 m 이내. 충돌한 두 선박은 15 s 시간상수로 감속하며 조류에 떠밀린다. 근접 위험은 200 m 이내(탐지 한계 곡선의 근접 위험 비율에는 좌초도 넣는다).
-- 다중 선박 시나리오는 가상 AIS 샘플(부산항 접근, 5척)을 쓴다. 실제 AIS 자료가 아니다.
+- 다중 선박 시나리오는 가상 AIS 샘플(부산항 접근, 5척)을 쓴다. 실제 AIS 기록은 뉴욕항·금문교 시나리오에 있다(NOAA, 2023-06-01).
 
 ## 로그 형식
 
