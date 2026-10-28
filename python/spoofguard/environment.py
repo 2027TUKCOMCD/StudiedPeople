@@ -1,13 +1,19 @@
 """해도 환경: 육지, 수심, 암초, 장애물, 부표, 조류장, 바람.
 
-모든 시나리오가 같은 가상 해도("가상 항만 접근 수로")를 쓴다. 좌표는 ENU(x = 동, y = 북, m).
-자선 항로는 (0, -1800) → (0, 2600)이고, 타선 항적과 겹치지 않게 지형을 놓았다.
-수심·위험물 거리는 기하 도형에서 바로 계산하므로(래스터 없음) 실행 R개를 한꺼번에 물을 수 있다.
+해도는 두 종류다. 좌표는 모두 ENU(x = 동, y = 북, m).
+- 가상 해도("가상 항만 접근 수로", 이 모듈의 상수·함수): 기본 시나리오가 쓴다. 자선 항로는 (0, -1800) → (0, 2600)이고,
+  타선 항적과 겹치지 않게 지형을 놓았다. 수심·위험물 거리를 기하 도형에서 계산한다.
+- 실제 해도(charts/<이름>.json, RasterChart): NOAA ENC로 만든 격자(tools/enc_chart.py). 시나리오의 "chart"로 고른다.
+get_chart(이름)이 둘 중 하나를 돌려주고, 시뮬레이터는 hazard_lookup·depth_lookup·current_lookup·export만 부른다.
 numpy와 표준 라이브러리만 쓴다(브라우저 Pyodide에서도 돈다).
 """
 from __future__ import annotations
 
+import base64
+import json
 import math
+import os
+import zlib
 
 import numpy as np
 
@@ -272,3 +278,133 @@ def export(wind=None, field_scale=1.0):
                         for a, b, (u, v), w in zip(mx.ravel(), my.ravel(), cur.reshape(-1, 2), water.ravel()) if w],
         "wind": wind or {"speed": WIND["speed"], "from": WIND["from"], "gust": WIND["gust"]},
     }
+
+
+# ── 해도 고르기 ──────────────────────────────────────────
+
+CHART_DIR = os.path.join(os.path.dirname(__file__), "charts")
+
+
+class VirtualChart:
+    """이 모듈의 가상 해도를 실제 해도와 같은 창구로 내놓는다."""
+
+    id = "virtual"
+    name = NAME
+    area = AREA
+    draft = DRAFT
+    hazards = HAZARDS
+    origin = None
+
+    def hazard_lookup(self, x, y):
+        return hazard_lookup(x, y)
+
+    def depth_lookup(self, x, y):
+        return depth_lookup(x, y)
+
+    def current_lookup(self, x, y, scale=1.0):
+        return current_lookup(x, y, scale)
+
+    def export(self, wind=None, field_scale=1.0):
+        return export(wind, field_scale)
+
+
+def _unpack(text, dtype, shape):
+    return np.frombuffer(zlib.decompress(base64.b64decode(text)), dtype=dtype).reshape(shape)
+
+
+class RasterChart:
+    """실제 해도(격자). 수심·위험물 거리·위험물 번호는 tools/enc_chart.py가 미리 구워 둔다.
+
+    조류는 실측이 아니라 근사다: 해도의 tide 방향으로, 수심 2 m에서 0, 10 m 이상에서 tide.speed가 되게 키운다.
+    """
+
+    def __init__(self, data):
+        self.data = data
+        self.id, self.name = data["id"], data["name"]
+        self.area = tuple(data["area"])
+        self.dx = float(data["dx"])
+        self.nx, self.ny = int(data["nx"]), int(data["ny"])
+        self.draft = float(data["draft"])
+        self.hazards = data["hazards"]
+        self.origin = data["origin"]
+        shape = (self.ny, self.nx)
+        self.depth = _unpack(data["depth"], "<i2", shape).astype(float) / 10.0
+        self.dist = _unpack(data["hazardDist"], "<i2", shape).astype(float)
+        self.kind = _unpack(data["hazardIndex"], "u1", shape).astype(int)
+        tide = data.get("tide") or {"to": 0.0, "speed": 0.0}
+        a = math.radians(tide["to"])
+        mag = tide["speed"] * np.clip((self.depth - 2.0) / 8.0, 0.0, 1.0)
+        self.cur = np.stack([mag * math.sin(a), mag * math.cos(a)], axis=-1)
+
+    def _frac(self, x, y):
+        xmin, _, ymin, _ = self.area
+        fx = np.clip((np.asarray(x, dtype=float) - xmin) / self.dx, 0.0, self.nx - 1.000001)
+        fy = np.clip((np.asarray(y, dtype=float) - ymin) / self.dx, 0.0, self.ny - 1.000001)
+        return fx, fy
+
+    def _bilinear(self, grid, x, y):
+        fx, fy = self._frac(x, y)
+        i, j = fx.astype(int), fy.astype(int)
+        ax, ay = fx - i, fy - j
+        if grid.ndim == 3:
+            ax, ay = ax[..., None], ay[..., None]
+        return ((grid[j, i] * (1 - ax) + grid[j, i + 1] * ax) * (1 - ay)
+                + (grid[j + 1, i] * (1 - ax) + grid[j + 1, i + 1] * ax) * ay)
+
+    def hazard_lookup(self, x, y):
+        fx, fy = self._frac(x, y)
+        return self._bilinear(self.dist, x, y), self.kind[np.rint(fy).astype(int), np.rint(fx).astype(int)]
+
+    def depth_lookup(self, x, y):
+        return self._bilinear(self.depth, x, y)
+
+    def current_lookup(self, x, y, scale=1.0):
+        return self._bilinear(self.cur, x, y) * np.asarray(scale, dtype=float)[..., None]
+
+    def export(self, wind=None, field_scale=1.0):
+        d = self.data
+        xmin, xmax, ymin, ymax = self.area
+        step = int(d["export"]["step"])
+        dep = self.depth[::step, ::step]
+        cstep = max(1, int(round(CURRENT_DX / self.dx)))
+        cj, ci = np.meshgrid(np.arange(cstep // 2, self.ny, cstep), np.arange(cstep // 2, self.nx, cstep), indexing="ij")
+        cur = self.cur[cj, ci] * float(field_scale)
+        water = self.depth[cj, ci] > 0
+        r1 = lambda v: round(float(v), 1)
+        return {
+            "name": self.name,
+            "place": d.get("place"),
+            "source": d.get("source"),
+            "origin": self.origin,
+            "draft": self.draft,
+            "area": list(self.area),
+            "land": d["land"],
+            "reefs": d["reefs"],
+            "obstacles": d["obstacles"],
+            "buoys": d["buoys"],
+            "hazards": self.hazards,
+            "depthGrid": {"x0": xmin, "y0": ymin, "dx": self.dx * step, "nx": dep.shape[1], "ny": dep.shape[0],
+                          "values": [r1(v) for v in dep.ravel()]},
+            "currentGrid": [{"x": r1(xmin + i * self.dx), "y": r1(ymin + j * self.dx), "u": round(float(u), 3),
+                             "v": round(float(v), 3)}
+                            for j, i, (u, v), w in zip(cj.ravel(), ci.ravel(), cur.reshape(-1, 2), water.ravel()) if w],
+            "wind": wind or {"speed": WIND["speed"], "from": WIND["from"], "gust": WIND["gust"]},
+        }
+
+
+VIRTUAL = VirtualChart()
+_CHARTS = {}
+
+
+def get_chart(name=None):
+    """해도 이름 → 해도. None이나 "virtual"이면 가상 해도."""
+    if name in (None, "virtual"):
+        return VIRTUAL
+    if name not in _CHARTS:
+        path = os.path.join(CHART_DIR, f"{name}.json")
+        try:
+            with open(path, encoding="utf-8") as fh:
+                _CHARTS[name] = RasterChart(json.load(fh))
+        except OSError as err:
+            raise ValueError(f"해도 '{name}'이(가) 없습니다({path}). tools/enc_chart.py로 만드세요") from err
+    return _CHARTS[name]

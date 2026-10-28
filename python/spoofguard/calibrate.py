@@ -19,7 +19,8 @@ import time
 import numpy as np
 
 from . import detectors, ml
-from .sim import DT, DURATION, SCENARIOS, make_noise, run_batch
+from .scenarios import CORE
+from .sim import DT, DURATION, make_noise, run_batch
 
 CAL_SEED0 = 1         # 보정 시드: 1부터
 VAL_SEED0 = 50001     # 검증 시드: 보정·곡선·시연 시드와 겹치지 않게
@@ -34,7 +35,7 @@ def _clean_stats(seed0, seeds, profile, avoidance):
     noise = make_noise(range(seed0, seed0 + seeds), n, profile)
     use_ml = ml.load_model() is not None
     rule, cusum, mls = [], [], []
-    for sc in SCENARIOS:
+    for sc in CORE:
         res = run_batch(sc, "none", 0.0, np.arange(seeds), False, noise, avoidance=avoidance,
                         detector="ml" if use_ml else "fused")
         rule.append(res["rule_stat_max"])
@@ -100,7 +101,7 @@ def calibrate(budget=0.05, seeds=400, profile="random", avoidance=True, validati
         "profile": profile,
         "avoidance": bool(avoidance),
         "seeds": seeds,
-        "scenarios": list(SCENARIOS),
+        "scenarios": list(CORE),
         "base": detectors.BASE,
         **params,
         "validation": validation,

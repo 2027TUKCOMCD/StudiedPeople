@@ -1,7 +1,10 @@
 """시나리오 정의와 타선 항적 만들기.
 
 타선은 시나리오마다 (n+1) 스텝짜리 항적 배열로 바꿔 둔다. 합성 타선은 등속 직진,
-`multi`는 AIS 샘플을 보간한 항적이다. 타선은 자선을 피하지 않는다(재생만 한다).
+`multi`·실제 해역 시나리오는 AIS 샘플을 보간한 항적이다. 타선은 자선을 피하지 않는다(재생만 한다).
+
+실제 해역 시나리오는 "chart"(spoofguard/charts의 실제 해도)와 "route"(자선 계획 항로, 그 해도의 ENU 좌표)를 갖는다.
+없으면 가상 해도와 기본 항로 ROUTE를 쓴다.
 """
 from __future__ import annotations
 
@@ -50,6 +53,33 @@ SCENARIOS = {
         # aim.target은 AIS 샘플의 spoof_target(정면 조우 선박)으로 채운다.
         "aim": {"target": None, "side": -1.0, "cap": 250.0},
     },
+}
+
+# 보정·ML 학습·기본 비교 실험에 쓰는 시나리오(가상 해도). 실제 해역 시나리오는 학습에 쓰지 않은 시험용이다.
+CORE = ("headon", "crossing", "overtaking", "reef", "multi")
+
+# 실제 해도(NOAA ENC) + 실제 AIS(NOAA MarineCadastre) 시나리오
+SCENARIOS["nyc"] = {
+    "label": "뉴욕항 내항 (실제 해도·AIS)",
+    "rule": "COLREG 제13~15조 · 2023-06-01 14:02 실제 교통",
+    "chart": "nyc_upper_bay",
+    # 베라자노 해협 북쪽에서 앵커리지 수로를 따라 북북동으로(약 4.7 km)
+    "route": ((-1000.0, -1300.0), (-300.0, 3300.0)),
+    "ais": "nyc_upper_bay",
+    "spoof_start": 60.0,
+    # 출항하는 DOBRIN과 정면으로 만나는 길목에서, 자선을 그 배 쪽(좌현)으로 끌어간다.
+    "aim": {"target": None, "side": -1.0, "cap": 250.0},
+}
+SCENARIOS["sf"] = {
+    "label": "금문교 (실제 해도·AIS)",
+    "rule": "COLREG 제14조 · 좁은 수로 제9조 · 2023-06-01 05:56 실제 교통",
+    "chart": "sf_golden_gate",
+    # 바다 쪽에서 금문 해협 가운데를 지나 만 안으로(약 5.3 km, 동북동). 해도의 근사 썰물(0.9 m/s)을 거슬러 간다.
+    "route": ((-2120.0, -90.0), (3080.0, 1160.0)),
+    "ais": "sf_golden_gate",
+    "spoof_start": 60.0,
+    # 해협을 빠져나오는 335 m 컨테이너선 쪽(좌현)으로 끌어간다. 좁은 해협이라 비키면 북쪽 해안에 가까워진다.
+    "aim": {"target": None, "side": -1.0, "cap": 300.0},
 }
 
 _CACHE = {}

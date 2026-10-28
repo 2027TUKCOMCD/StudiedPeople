@@ -182,7 +182,9 @@ def build_dataset(seeds=150, scenarios=None, profile="random", avoidance=True, j
     """
     from . import sim
 
-    scenarios = list(scenarios or sim.SCENARIOS)
+    from .scenarios import CORE
+
+    scenarios = list(scenarios or CORE)
     n_steps = int(round(sim.DURATION / sim.DT))
     rng = np.random.default_rng(rng_seed)
     n_jump = max(1, int(round(seeds * jump_share)))

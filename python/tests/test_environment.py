@@ -2,7 +2,7 @@ import numpy as np
 
 from spoofguard import environment as env
 from spoofguard.dynamics import ShipDynamics
-from spoofguard.scenarios import SCENARIOS, scenario_targets
+from spoofguard.scenarios import CORE, SCENARIOS, scenario_targets
 
 
 def test_route_is_navigable_and_reef_is_shallow():
@@ -18,7 +18,7 @@ def test_route_is_navigable_and_reef_is_shallow():
 
 def test_land_is_negative_depth_and_target_tracks_stay_in_water():
     assert env.depth(-2300.0, 0.0) < 0 and env.depth(1500.0, 1900.0) < 0
-    for sc in SCENARIOS:
+    for sc in CORE:                       # 가상 해도를 쓰는 시나리오(실제 해역은 test_realdata.py)
         trk = scenario_targets(sc, 1.0, 540)
         for j in range(len(trk["meta"])):
             v = trk["valid"][j]

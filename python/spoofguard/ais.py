@@ -5,7 +5,8 @@ NOAA MarineCadastre AIS CSV(또는 최소 열 CSV)를 읽어 선박(MMSI)별 항
 위경도는 원점(lat0, lon0)의 국지 접평면(ENU, x = 동, y = 북, m)으로 옮긴다.
 numpy와 표준 라이브러리만 쓴다(Pyodide에서도 실행).
 
-패키지 샘플(samples/*.csv)은 가상 데이터다. 실제 AIS 기록이 아니다.
+패키지 샘플(samples/*.csv): busan_approach는 가상 데이터다. 나머지는 NOAA MarineCadastre AIS(미국 정부 자료,
+퍼블릭 도메인)의 실제 기록을 tools/ais_sample.py로 잘라 낸 것이다(원점은 같은 이름의 실제 해도와 같다).
 """
 from __future__ import annotations
 
@@ -47,6 +48,20 @@ SAMPLES = {
         "start": "2024-05-01T09:00:00Z",
         "spoof_target": "440999101",
         "label": "부산항 접근 (가상 AIS 샘플)",
+    },
+    "nyc_upper_bay": {
+        "origin": (40.6450, -74.0450),
+        "start": "2023-06-01T18:02:00Z",
+        "spoof_target": "366999422",          # DOBRIN: 남쪽으로 출항하며 자선과 정면으로 만난다
+        "label": "뉴욕항 내항 2023-06-01 14:02 EDT (NOAA AIS 실제 기록)",
+        "source": "NOAA MarineCadastre AIS, AIS_2023_06_01",
+    },
+    "sf_golden_gate": {
+        "origin": (37.8100, -122.4900),
+        "start": "2023-06-01T12:56:00Z",
+        "spoof_target": "563048400",          # ONE OLYMPUS: 335 m 컨테이너선, 금문교를 빠져나가며 정면으로 만난다
+        "label": "샌프란시스코 금문교 2023-06-01 05:56 PDT (NOAA AIS 실제 기록)",
+        "source": "NOAA MarineCadastre AIS, AIS_2023_06_01",
     },
 }
 

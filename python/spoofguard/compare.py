@@ -23,7 +23,7 @@ import numpy as np
 
 from . import detectors, ml
 from .calibrate import wilson
-from .scenarios import scenario_targets
+from .scenarios import CORE, scenario_targets
 from .sim import DANGER_M, DT, DURATION, SCENARIOS, run_batch
 from .sweep import CURVE_SEED0, RATES, TARGET_DETECT, VARIANTS, variant_runs
 
@@ -89,7 +89,7 @@ def _per_hour(p):
 
 def run_compare(seeds=200, scenarios=None, rates=RATES, variants=VARIANTS, avoidance=True, profile="random",
                 quiet=False):
-    scenarios = list(scenarios or SCENARIOS)
+    scenarios = list(scenarios or CORE)
     rates = [float(r) for r in rates]
     variants = [dict(v) for v in variants]
     nv, s = len(variants), int(seeds)
@@ -262,10 +262,10 @@ def report_md(res):
     L.append("")
     if any(over.values()):
         L.append("- ※ 오경보율의 95% 구간 하한이 예산을 넘는 탐지기. 탐지율을 다른 탐지기와 같은 조건에서 비교할 수 없다.")
-    L.append("- 90% 탐지 하한: 이 속도 이상의 모든 서서히 틀기를 90% 이상 잡는 가장 느린 속도(다섯 시나리오를 합친 탐지율 기준).")
+    L.append("- 90% 탐지 하한: 이 속도 이상의 모든 서서히 틀기를 90% 이상 잡는 가장 느린 속도(이 보고서의 시나리오를 합친 탐지율 기준).")
     L.append("- 탐지 때 GPS 끌림: 경보 순간 위조가 GPS 위치를 끌어간 거리 = min(상한, 속도 × 지연).\n")
 
-    L.append("## 2. 위조 속도별 탐지율 (다섯 시나리오 합침)\n")
+    L.append("## 2. 위조 속도별 탐지율 (시나리오 합침)\n")
     L.append("| 속도 (m/s) | " + " | ".join(v["label"] for v in vs) + " |")
     L.append("|---|" + "---|" * len(vs))
     for i, r in enumerate(rates):
@@ -359,7 +359,8 @@ def write_outputs(res, outdir):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="spoofguard compare", description="탐지기 5종을 같은 오경보 예산·같은 시드로 비교한다")
     ap.add_argument("--seeds", type=int, default=200, help="시나리오마다 쓸 시드 수")
-    ap.add_argument("--scenarios", nargs="+", choices=list(SCENARIOS), default=None)
+    ap.add_argument("--scenarios", nargs="+", choices=list(SCENARIOS), default=None,
+                    help=f"비교할 시나리오(기본: 보정·학습에 쓴 {', '.join(CORE)})")
     ap.add_argument("--no-avoid", action="store_true", help="충돌 회피를 끈다")
     ap.add_argument("-o", "--out", default="results/compare")
     ap.add_argument("--quiet", action="store_true")

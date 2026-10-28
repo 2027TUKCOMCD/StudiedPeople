@@ -80,8 +80,8 @@ def _unit(hdg_deg):
     return np.stack([np.sin(h), np.cos(h)], axis=-1)
 
 
-def _route_frame():
-    (ax, ay), (bx, by) = ROUTE
+def _route_frame(route=ROUTE):
+    (ax, ay), (bx, by) = route
     length = math.hypot(bx - ax, by - ay)
     d = np.array([(bx - ax) / length, (by - ay) / length])
     return {
@@ -108,12 +108,12 @@ HAZARD_MARGIN = 180.0   # m, 내다본 곳이 위험물에서 이만큼 떨어�
 _HAZARD_TURNS = np.array([0.0, 15.0, -15.0, 30.0, -30.0, 45.0, -45.0, 60.0, -60.0])  # 우현 먼저
 
 
-def _hazard_avoid(nav, hdg_cmd, enabled):
+def _hazard_avoid(nav, hdg_cmd, enabled, chart):
     """믿는 위치(nav)에서 명령 침로로 HAZARD_LOOK m 앞이 위험물에 HAZARD_MARGIN m보다 가까우면
     그만큼 떨어지는 가장 작은 변침을 고른다. 돌려줌: 새 침로 명령, 비키는 위험물 번호(-1 = 없음)."""
     r = hdg_cmd.size
     out, which = hdg_cmd.copy(), np.full(r, -1)
-    d_now, _ = _env.hazard_lookup(nav[:, 0], nav[:, 1])
+    d_now, _ = chart.hazard_lookup(nav[:, 0], nav[:, 1])
     idx = np.nonzero(enabled & (d_now < HAZARD_LOOK + HAZARD_MARGIN))[0]   # 위험물 근처인 실행만 따진다
     if idx.size == 0:
         return out, which
@@ -121,7 +121,7 @@ def _hazard_avoid(nav, hdg_cmd, enabled):
     rad = np.radians(cand)
     ax = nav[idx, 0, None] + HAZARD_LOOK * np.sin(rad)
     ay = nav[idx, 1, None] + HAZARD_LOOK * np.cos(rad)
-    d, k = _env.hazard_lookup(ax, ay)
+    d, k = chart.hazard_lookup(ax, ay)
     ok = d >= HAZARD_MARGIN
     first = np.where(ok.any(axis=1), ok.argmax(axis=1), d.argmax(axis=1))
     out[idx] = cand[np.arange(idx.size), first]
@@ -267,7 +267,9 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
     features=True면 ML 탐지기 특징(실행, 스텝, 특징)도 돌려준다(ml.py의 데이터셋용).
     """
     sc = SCENARIOS[scenario]
-    fr = _route_frame()
+    route = sc.get("route", ROUTE)
+    chart = _env.get_chart(sc.get("chart"))
+    fr = _route_frame(route)
     origin, right, bearing = fr["origin"], fr["right"], fr["bearing"]
     seed_idx = np.atleast_1d(np.asarray(seed_idx, dtype=int))
     r = seed_idx.size
@@ -284,7 +286,7 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
     start = noise["spoof_t0"][seed_idx] if "spoof_t0" in noise else np.full(r, float(sc["spoof_start"]))
     sdir = _unit(np.degrees(noise["spoof_ang"][seed_idx])) if "spoof_ang" in noise else np.tile(-side * right, (r, 1))
 
-    p = np.tile(np.array(ROUTE[0]), (r, 1))
+    p = np.tile(np.array(route[0], dtype=float), (r, 1))
     ship = ShipDynamics(r, bearing, {"u_cmd": OWN_SPEED})
     hdg, speed = ship.hdg, ship.u
     water_vel = speed[:, None] * _unit(hdg)
@@ -332,7 +334,7 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
         t = i * DT
         hdg, speed = ship.hdg, ship.u
         # 조류 = 시드별 교란 + 해도 조류장(위치마다 다름), 바람 = 평균 + 돌풍
-        cur = noise["current"][seed_idx, i] + _env.current_lookup(p[:, 0], p[:, 1], field_scale)
+        cur = noise["current"][seed_idx, i] + chart.current_lookup(p[:, 0], p[:, 1], field_scale)
         wind = noise["wind"][seed_idx, i] if "wind" in noise else np.zeros((r, 2))
 
         # 타선: 항적 배열에서 읽고, 충돌한 타선만 실행별 상태로 바꾼다.
@@ -402,7 +404,7 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
         collided = ~np.isnan(collision_t)
 
         # 지형·장애물: 가장 가까운 위험물 거리, 좌초(흘수보다 얕거나 장애물 안)
-        hz_d, hz_k = _env.hazard_lookup(p[:, 0], p[:, 1])
+        hz_d, hz_k = chart.hazard_lookup(p[:, 0], p[:, 1])
         closer_h = hz_d < min_hazard
         min_hazard = np.where(closer_h, hz_d, min_hazard)
         min_hazard_t = np.where(closer_h, t, min_hazard_t)
@@ -412,7 +414,7 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
             ground_t = np.where(aground_new, t, ground_t)
             ground_hazard = np.where(aground_new, hz_k, ground_hazard)
             if record:
-                dep = _env.depth_lookup(p[:, 0], p[:, 1])
+                dep = chart.depth_lookup(p[:, 0], p[:, 1])
                 for rr in np.nonzero(aground_new)[0]:
                     events[rr].append({"t": t, "type": "grounding", "hazardIndex": int(hz_k[rr]),
                                        "x": float(p[rr, 0]), "y": float(p[rr, 1]), "depth": float(dep[rr]),
@@ -437,7 +439,7 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
         else:
             hdg_cmd, active, a_target = route_cmd, np.zeros(r, dtype=bool), np.full(r, -1)
         # 지형 회피: 믿는 위치에서 앞을 내다봐 위험물에 가까워지면 비키는 침로를 고른다(위조되면 속는다).
-        hdg_cmd, hz_avoid = _hazard_avoid(nav, np.asarray(hdg_cmd, dtype=float), avoid_on & ~after)
+        hdg_cmd, hz_avoid = _hazard_avoid(nav, np.asarray(hdg_cmd, dtype=float), avoid_on & ~after, chart)
         avoid_active_s += (active | (hz_avoid >= 0)) * DT
 
         if record:
@@ -568,8 +570,10 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
     r2 = lambda v: round(float(v), 2)
     r1 = lambda v: round(float(v), 1)
     tid = lambda k: ids[int(k)] if 0 <= int(k) < len(ids) else None
-    hid = lambda k: _env.HAZARDS[int(k)]["id"] if 0 <= int(k) < len(_env.HAZARDS) else None
-    dep = _env.depth_lookup(f["own"][..., 0], f["own"][..., 1])       # (스텝, 실행)
+    chart = _env.get_chart(sc.get("chart"))
+    route = sc.get("route", ROUTE)
+    hid = lambda k: chart.hazards[int(k)]["id"] if 0 <= int(k) < len(chart.hazards) else None
+    dep = chart.depth_lookup(f["own"][..., 0], f["own"][..., 1])       # (스텝, 실행)
 
     def parts(i, k):
         out = {"rule": r2(f["rule_score"][i, k]), "cusum": r2(f["cusum_score"][i, k])}
@@ -647,8 +651,8 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
             "seed": seed,
             "dt": DT,
             "duration": DURATION,
-            "route": [list(pt) for pt in ROUTE],
-            "origin": trk["origin"],
+            "route": [list(pt) for pt in route],
+            "origin": trk["origin"] or chart.origin,
             "targets": trk["meta"],
             "profile": profile,
             "thresholds": {"collision": COLLISION_M, "danger": DANGER_M, "residual": thr},
@@ -663,7 +667,7 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
             "natural": noise["natural"][0],
             "ship": {k: v for k, v in ShipDynamics(1, 0.0).p.items()
                      if k in ("length", "draft", "K", "T", "rudder_max", "rudder_rate", "u_cmd")},
-            "environment": _env.export(wind=noise["wind_mean"][0], field_scale=float(noise["field_scale"][0])),
+            "environment": chart.export(wind=noise["wind_mean"][0], field_scale=float(noise["field_scale"][0])),
         },
         "runs": {"off": run(0), "on": run(1)},
     }
