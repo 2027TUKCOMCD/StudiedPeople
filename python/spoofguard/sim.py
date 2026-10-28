@@ -41,11 +41,35 @@ COG_BASE = 30        # 스텝, 위치 변화로 대지침로·속력을 추정�
 DETECTOR = {"gain": _det.BASE["gain"], "threshold": _det.LEGACY_THRESHOLD, "hold_steps": _det.BASE["hold_steps"]}
 DEFAULT_DETECTOR = "fused"
 
+# 공격 방식. GPS 위치를 옮기는 위조, GPS를 끊는 재밍, AIS에 가짜 선박을 띄우는 AIS 위조(attacks.py에 설명).
 SPOOF_TYPES = {
     "drift": "서서히 틀기",
     "jump": "점프",
+    "accel": "가속 틀기",
+    "sine": "흔들기",
+    "stealth": "탐지 회피 틀기",
+    "jam": "재밍 (GPS 끊김)",
+    "jam_spoof": "재밍 후 위조",
+    "ais_ghost": "유령 선박 (AIS 위조)",
     "none": "없음 (자연 교란만)",
 }
+BASIC_SPOOFS = ("drift", "jump", "none")                          # 모든 시나리오에 미리 계산해 두는 방식
+RATE_SPOOFS = ("drift", "accel", "sine", "stealth", "jam_spoof")   # 위조 속도(rate, m/s)를 쓰는 방식
+GPS_SPOOFS = ("drift", "jump", "accel", "sine", "stealth", "jam_spoof")   # GPS 위치를 옮기는 방식
+
+# 공격 모양 상수(docs/attacks.md)
+ATTACK = {
+    "accel_ramp": 120.0,    # 가속 틀기: 이 시간(s)에 걸쳐 끄는 속도를 0에서 rate까지 올린다
+    "sine_period": 180.0,   # 흔들기: 왕복 주기(s). 진폭은 rate·주기/π(가장 빠를 때 rate)
+    "stealth_score": 0.6,   # 탐지 회피: 탐지 점수가 이보다 낮을 때만 민다(탐지기와 임계값을 아는 공격자)
+    "jam_len": 180.0,       # 재밍: GPS가 끊기는 시간(s)
+    "jam_gap": 60.0,        # 재밍 후 위조: 끊는 시간(s). 다시 잡힐 때는 그동안 끌었을 만큼 옮겨 놓고 계속 끈다
+    "ghost_lead": 180.0,    # 유령 선박: 나타나서 자선과 마주칠 때까지(s)
+    "ghost_speed": 6.0,     # 유령 선박 속력(m/s)
+    "ghost_offset": 60.0,   # 유령 선박이 항로 좌현 쪽으로 비켜 지나는 거리(m). 정면 조우로 우현 변침을 부른다
+}
+GHOST_META = {"id": "GHOST", "name": "유령 선박 (AIS 위조)", "source": "spoofed", "mmsi": None, "length": 60.0,
+              "fake": True}
 
 # 자연 교란: 기본 조류 + 느린 변동 + 한 번의 조류 변화 구간(시연용 고정 프로필)
 NATURAL_EVENT = {"t0": 10.0, "t1": 50.0, "extra": 0.22, "label": "조류 변화"}
@@ -255,6 +279,20 @@ def _make_noise_random(seeds, n_steps):
     }
 
 
+def _ghost_track(route, start, n):
+    """유령 선박 항적(실행마다): 자선이 계획대로 갔을 때 start + ghost_lead에 마주치도록 정면에서 온다."""
+    fr = _route_frame(route)
+    u = _unit(fr["bearing"])
+    t = np.arange(n + 1) * DT
+    t_meet = start + ATTACK["ghost_lead"]
+    meet = np.asarray(route[0], dtype=float) + (OWN_SPEED * t_meet)[:, None] * u - ATTACK["ghost_offset"] * fr["right"]
+    dt = t[None, :] - t_meet[:, None]
+    v = ATTACK["ghost_speed"]
+    x = meet[:, 0, None] - u[0] * v * dt
+    y = meet[:, 1, None] - u[1] * v * dt
+    return x, y, (fr["bearing"] + 180.0) % 360.0, t[None, :] >= start[:, None]
+
+
 def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
               threshold=None, avoidance=False, record=False, detector=DEFAULT_DETECTOR, cusum_h=None,
               features=False):
@@ -285,6 +323,12 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
     # 위조 시작과 방향: 고정 프로필은 시나리오 값(타선 쪽으로 끌어가는 옆 방향), 무작위 프로필은 시드마다 뽑은 값.
     start = noise["spoof_t0"][seed_idx] if "spoof_t0" in noise else np.full(r, float(sc["spoof_start"]))
     sdir = _unit(np.degrees(noise["spoof_ang"][seed_idx])) if "spoof_ang" in noise else np.tile(-side * right, (r, 1))
+    stealth_mag = np.zeros(r)
+    # AIS 위조: 자선의 AIS 화면(회피가 보는 타선 목록)에만 있는 유령 선박을 하나 덧붙인다
+    ghost = spoof_type == "ais_ghost"
+    if ghost:
+        g_x, g_y, g_hdg, g_valid = _ghost_track(route, start, n)
+    nt_all = nt + 1 if ghost else nt
 
     p = np.tile(np.array(route[0], dtype=float), (r, 1))
     ship = ShipDynamics(r, bearing, {"u_cmd": OWN_SPEED})
@@ -315,7 +359,7 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
     decay = math.exp(-DT / STOP_TAU)
 
     use_avoid = _avoidance is not None and bool(avoid_on.any())
-    av = _avoidance.Avoidance(r, nt, {"d_safe": D_SAFE, "t_horizon": T_HORIZON}) if use_avoid else None
+    av = _avoidance.Avoidance(r, nt_all, {"d_safe": D_SAFE, "t_horizon": T_HORIZON}) if use_avoid else None
     mon = _colreg.ColregMonitor(r, nt, {"d_safe": D_SAFE}, record_events=record) if _colreg is not None else None
     # 회피는 레이더처럼 자선이 믿는 위치의 변화로 대지침로·속력을 잡는다(위조되면 이것도 틀린다).
     nav_hist = []
@@ -328,7 +372,8 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
                            "residual", "score", "rule_score", "cusum_score", "ml_score", "alarm", "nav_dr",
                            "avoid_active", "avoid_target", "cmd_hdg", "hz_avoid",
                            "encounter", "range", "near", "xte", "after",
-                           "rudder", "rot", "cur", "wind", "hz_d", "hz_k")} if record else None
+                           "rudder", "rot", "cur", "wind", "hz_d", "hz_k", "gps_ok")} if record else None
+    gps_lost_s = np.zeros(r)
 
     for i in range(n + 1):
         t = i * DT
@@ -345,22 +390,52 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
         tgt_vel = np.where(tgt_free[..., None], free_vel, base_vel[None])
         tgt_hdg = np.broadcast_to(base_hdg, (r, nt))
         tgt_valid = np.broadcast_to(trk["valid"][:, i], (r, nt)) | tgt_free
-
-        # 위조 오프셋: 정해진 방향으로 GPS 위치를 민다.
-        active_spoof = t >= start
-        if spoof_type == "none":
-            mag = np.zeros(r)
-        elif spoof_type == "jump":
-            mag = np.where(active_spoof, cap, 0.0)
+        # 회피가 보는 타선(AIS 화면) = 실제 타선 + 유령 선박. 충돌·근접·COLREG 판정은 실제 타선만 본다.
+        if ghost:
+            a_pos = np.concatenate([tgt_pos, np.stack([g_x[:, i], g_y[:, i]], axis=1)[:, None]], axis=1)
+            a_vel = np.concatenate([tgt_vel, np.tile(ATTACK["ghost_speed"] * _unit(g_hdg), (r, 1))[:, None]], axis=1)
+            a_hdg = np.concatenate([tgt_hdg, np.full((r, 1), g_hdg)], axis=1)
+            a_valid = np.concatenate([tgt_valid, g_valid[:, i, None]], axis=1)
         else:
-            mag = np.where(active_spoof, np.minimum(cap, rates * (t - start)), 0.0)
-        gps = p + noise["gps"][seed_idx, i] + mag[:, None] * sdir
+            a_pos, a_vel, a_hdg, a_valid = tgt_pos, tgt_vel, tgt_hdg, tgt_valid
 
-        # 탐지기: 추측항법 예측과 GPS 비교(detectors.py). 경보 뒤에는 추측항법 위치로 항해한다.
+        # 공격: GPS 위치를 정해진 방향으로 밀거나(위조) GPS를 끊는다(재밍).
+        tau = t - start
+        active_spoof = tau >= 0
+        gps_ok = np.ones(r, dtype=bool)
+        if spoof_type == "jump":
+            mag = np.where(active_spoof, cap, 0.0)
+        elif spoof_type in ("drift", "jam_spoof"):
+            mag = np.where(active_spoof, np.minimum(cap, rates * tau), 0.0)
+            if spoof_type == "jam_spoof":
+                gps_ok = ~(active_spoof & (tau < ATTACK["jam_gap"]))
+        elif spoof_type == "accel":
+            ramp = ATTACK["accel_ramp"]
+            m = np.where(tau < ramp, rates * tau ** 2 / (2.0 * ramp), rates * (tau - ramp / 2.0))
+            mag = np.where(active_spoof, np.minimum(cap, m), 0.0)
+        elif spoof_type == "sine":
+            period = ATTACK["sine_period"]
+            amp = np.minimum(cap, rates * period / math.pi)
+            mag = np.where(active_spoof, amp * (1.0 - np.cos(2.0 * math.pi * tau / period)) / 2.0, 0.0)
+        elif spoof_type == "stealth":
+            # 탐지 점수(1이면 경보)가 낮을 때만 민다. 탐지기의 종류와 임계값을 아는 공격자.
+            push = active_spoof & (det.score < ATTACK["stealth_score"])
+            stealth_mag = np.minimum(cap, stealth_mag + np.where(push, rates * DT, 0.0))
+            mag = stealth_mag
+        else:   # none, jam, ais_ghost: GPS 위치는 옮기지 않는다
+            mag = np.zeros(r)
+            if spoof_type == "jam":
+                gps_ok = ~(active_spoof & (tau < ATTACK["jam_len"]))
+        gps = p + noise["gps"][seed_idx, i] + mag[:, None] * sdir
+        gps = np.where(gps_ok[:, None], gps, np.nan)
+        gps_lost_s += ~gps_ok * DT
+
+        # 탐지기: 추측항법 예측과 GPS 비교(detectors.py). 경보 뒤에는, 또 GPS가 끊긴 동안에는 추측항법으로 항해한다.
         est = det.update(t, gps, vel_meas)
         if features:
             feat_rec.append(det.x.astype(np.float32))
-        nav_dr = det.alarmed
+        nav_dr = det.alarmed | ~gps_ok
+        gps = np.where(gps_ok[:, None], gps, est)
         nav = np.where(nav_dr[:, None], est, gps)
         # 기준 구간이 다 차기 전에는 속력계·자이로 값을 쓴다(짧은 구간의 GPS 차분은 잡음이 크다).
         cog_vel = (nav - nav_hist[0]) / (len(nav_hist) * DT) if len(nav_hist) >= COG_BASE else vel_meas_or_route()
@@ -432,8 +507,8 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
         if av is not None:
             cog = np.degrees(np.arctan2(cog_vel[:, 0], cog_vel[:, 1])) % 360.0
             sog = np.hypot(cog_vel[:, 0], cog_vel[:, 1])
-            hdg_cmd, active, a_target, _ = av.command(t, nav, cog, sog, route_cmd, tgt_pos, tgt_vel,
-                                                      tgt_valid, avoid_on & ~after)
+            hdg_cmd, active, a_target, _ = av.command(t, nav, cog, sog, route_cmd, a_pos, a_vel,
+                                                      a_valid, avoid_on & ~after)
             active = np.asarray(active, dtype=bool) & ~after
             a_target = np.where(active, a_target, -1)
         else:
@@ -462,10 +537,11 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
             rec["sog"].append(np.where(aground, 0.0, np.hypot(own_vel[:, 0], own_vel[:, 1])))   # 좌초한 배는 움직이지 않는다
             rec["gps"].append(gps)
             rec["est"].append(est.copy())
-            rec["tgt_pos"].append(tgt_pos.copy())
-            rec["tgt_hdg"].append(np.array(tgt_hdg))
-            rec["tgt_sog"].append(np.hypot(tgt_vel[..., 0], tgt_vel[..., 1]))
-            rec["tgt_valid"].append(np.array(tgt_valid))
+            rec["tgt_pos"].append(a_pos.copy())
+            rec["tgt_hdg"].append(np.array(a_hdg))
+            rec["tgt_sog"].append(np.hypot(a_vel[..., 0], a_vel[..., 1]))
+            rec["tgt_valid"].append(np.array(a_valid))
+            rec["gps_ok"].append(gps_ok.copy())
             rec["residual"].append(det.residual.copy())
             rec["score"].append(det.score.copy())
             rec["rule_score"].append(det.rule_score.copy())
@@ -477,7 +553,10 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
             rec["avoid_target"].append(np.array(a_target))
             rec["cmd_hdg"].append(np.asarray(hdg_cmd, dtype=float) % 360.0)
             rec["hz_avoid"].append(hz_avoid.copy())
-            rec["encounter"].append(np.array(mon.encounter) if mon is not None else np.zeros((r, nt), dtype=int))
+            enc_rec = np.array(mon.encounter) if mon is not None else np.zeros((r, nt), dtype=int)
+            if ghost:
+                enc_rec = np.concatenate([enc_rec, np.zeros((r, 1), dtype=enc_rec.dtype)], axis=1)
+            rec["encounter"].append(enc_rec)
             rec["range"].append(rng_)
             rec["near"].append(near)
             rec["xte"].append(xte)
@@ -510,6 +589,10 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
         "rule_stat_max": det.rule_stat_max,
         "cusum_stat_max": det.cusum_stat_max,
         "ml_stat_max": det.ml_stat_max,
+        "reacq_alarm": det.reacq_alarm,
+        "reacq_jump": det.reacq_jump,
+        "spoof_offset": mag,                 # 끝났을 때 GPS를 옮겨 놓은 거리(m)
+        "gps_lost_s": gps_lost_s,
         "rule_threshold": det.rule_threshold,
         "cusum_h": det.cusum_h,
         "collision_t": collision_t,
@@ -549,12 +632,33 @@ def _num(v):
     return None if v is None or (isinstance(v, float) and math.isnan(v)) else round(float(v), 2)
 
 
+def _attack_meta(spoof_type, start, rate):
+    """meta.spoof에 덧붙이는 공격 모양(재밍 구간, 유령 선박 등)."""
+    out = {"usesRate": spoof_type in RATE_SPOOFS, "gps": spoof_type in GPS_SPOOFS}
+    if start is None:
+        return out
+    if spoof_type == "jam":
+        out["jam"] = {"t0": start, "t1": start + ATTACK["jam_len"]}
+    elif spoof_type == "jam_spoof":
+        out["jam"] = {"t0": start, "t1": start + ATTACK["jam_gap"]}
+    elif spoof_type == "ais_ghost":
+        out["ghostId"] = GHOST_META["id"]
+    elif spoof_type == "sine":
+        out["period"] = ATTACK["sine_period"]
+    elif spoof_type == "stealth":
+        out["stealthScore"] = ATTACK["stealth_score"]
+    return out
+
+
 def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=None, avoidance=True,
              detector=DEFAULT_DETECTOR, profile="fixed"):
     """리플레이용 로그(스키마 v2)를 만든다. 실행 0 = 탐지기 OFF, 실행 1 = 탐지기 ON."""
     sc = SCENARIOS[scenario]
     trk = scenario_targets(scenario, DT, DURATION)
-    ids = [m["id"] for m in trk["meta"]]
+    if spoof_type not in SPOOF_TYPES:
+        raise ValueError(f"알 수 없는 공격 방식: {spoof_type} ({', '.join(SPOOF_TYPES)} 중 하나)")
+    targets_meta = trk["meta"] + ([dict(GHOST_META)] if spoof_type == "ais_ghost" else [])
+    ids = [m["id"] for m in targets_meta]
     if detector not in _det.TYPES:
         raise ValueError(f"알 수 없는 탐지기: {detector} ({', '.join(_det.TYPES)} 중 하나)")
     if profile not in PROFILES:
@@ -575,6 +679,23 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
     hid = lambda k: chart.hazards[int(k)]["id"] if 0 <= int(k) < len(chart.hazards) else None
     dep = chart.depth_lookup(f["own"][..., 0], f["own"][..., 1])       # (스텝, 실행)
 
+    def gps_entry(i, k):
+        out = {"x": r1(f["gps"][i, k, 0]), "y": r1(f["gps"][i, k, 1])}
+        if not f["gps_ok"][i, k]:
+            out["valid"] = False     # 재밍으로 끊김: 좌표는 추측항법 추정
+        return out
+
+    def gps_events(k):
+        """재밍 구간: GPS가 끊긴 시각과 다시 잡힌 시각."""
+        ok = f["gps_ok"][:, k]
+        out = []
+        for i in range(1, ok.size):
+            if ok[i - 1] and not ok[i]:
+                out.append({"t": r2(i * DT), "type": "gps_lost"})
+            elif ok[i] and not ok[i - 1]:
+                out.append({"t": r2(i * DT), "type": "gps_reacquired"})
+        return out
+
     def parts(i, k):
         out = {"rule": r2(f["rule_score"][i, k]), "cusum": r2(f["cusum_score"][i, k])}
         if detector == "ml":
@@ -589,7 +710,7 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
                 "own": {"x": r1(f["own"][i, k, 0]), "y": r1(f["own"][i, k, 1]),
                         "hdg": r1(f["hdg"][i, k]), "sog": r2(f["sog"][i, k]),
                         "rudder": round(float(f["rudder"][i, k]), 1), "rot": round(float(f["rot"][i, k]), 2)},
-                "gps": {"x": r1(f["gps"][i, k, 0]), "y": r1(f["gps"][i, k, 1])},
+                "gps": gps_entry(i, k),
                 "est": {"x": r1(f["est"][i, k, 0]), "y": r1(f["est"][i, k, 1])},
                 "targets": [{"id": ids[j], "x": r1(f["tgt_pos"][i, k, j, 0]), "y": r1(f["tgt_pos"][i, k, j, 1]),
                              "hdg": r1(f["tgt_hdg"][i, k, j]), "sog": r1(f["tgt_sog"][i, k, j]),
@@ -613,7 +734,13 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
         if spoof_start is not None:
             log.append({"t": spoof_start, "type": "spoof_start"})
         if not math.isnan(res["alarm_t"][k]):
-            log.append({"t": r2(res["alarm_t"][k]), "type": "alarm"})
+            alarm = {"t": r2(res["alarm_t"][k]), "type": "alarm"}
+            if res["reacq_alarm"][k]:
+                alarm["reason"] = "reacq"     # 재획득 검사: 다시 잡힌 위치가 추측항법 예측에서 너무 멂
+            log.append(alarm)
+        log.extend(gps_events(k))
+        if spoof_type == "ais_ghost" and spoof_start is not None:
+            log.append({"t": r2(spoof_start), "type": "ais_ghost", "targetId": GHOST_META["id"]})
         for ev in res["events"][k]:
             ev = dict(ev)
             if "targetIndex" in ev:
@@ -653,7 +780,7 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
             "duration": DURATION,
             "route": [list(pt) for pt in route],
             "origin": trk["origin"] or chart.origin,
-            "targets": trk["meta"],
+            "targets": targets_meta,
             "profile": profile,
             "thresholds": {"collision": COLLISION_M, "danger": DANGER_M, "residual": thr},
             "detector": {"type": detector, "label": _det.TYPES[detector],
@@ -663,7 +790,8 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
                          **(_ml_meta() if detector == "ml" else {})},
             "avoidance": {"enabled": avoidance, "dSafe": D_SAFE},
             "spoof": {"type": spoof_type, "label": SPOOF_TYPES[spoof_type], "rate": rate,
-                      "start": spoof_start, "targetId": trk["aim"]["target"], "hazardId": trk["aim"].get("hazard")},
+                      "start": spoof_start, "targetId": trk["aim"]["target"], "hazardId": trk["aim"].get("hazard"),
+                      **_attack_meta(spoof_type, spoof_start, rate)},
             "natural": noise["natural"][0],
             "ship": {k: v for k, v in ShipDynamics(1, 0.0).p.items()
                      if k in ("length", "draft", "K", "T", "rudder_max", "rudder_rate", "u_cmd")},
