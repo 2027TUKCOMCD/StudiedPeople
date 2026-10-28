@@ -10,11 +10,13 @@
     python -m spoofguard precompute ../data
 """
 import argparse
+import json
 import os
 import sys
 import time
 
 from . import DEFAULT_SEED, SCENARIOS, SPOOF_TYPES, limit_curve, simulate, to_json
+from .sim import BASIC_SPOOFS
 
 # 다른 모듈에 맡기는 하위 명령: 이름 → (모듈, 설명). 모듈은 쓸 때만 불러온다(서버는 websockets가 필요).
 DELEGATED = {
@@ -23,6 +25,7 @@ DELEGATED = {
     "log": ("logio", "로그를 검증하거나 JSON·NDJSON·CSV로 바꾼다"),
     "calibrate": ("calibrate", "오경보 예산으로 탐지기 임계값을 고른다(detector_params.json)"),
     "compare": ("compare", "탐지기 5종을 같은 오경보 예산·같은 시드로 비교한다(McNemar 짝 비교, 보고서)"),
+    "attacks": ("attacks", "가상 공격자: 공격 방식(GPS 위조·재밍·AIS 위조)별 탐지기 평가와 공격 시나리오 카탈로그"),
     "ml": ("ml", "ML 탐지기: 데이터셋(ml dataset)을 만들고 로지스틱 회귀를 학습한다(ml train → ml_model.json)"),
 }
 
@@ -39,13 +42,23 @@ def _precompute(outdir):
     os.makedirs(os.path.join(outdir, "replay"), exist_ok=True)
     os.makedirs(os.path.join(outdir, "curve"), exist_ok=True)
     for sc in SCENARIOS:
-        for sp in SPOOF_TYPES:
+        for sp in BASIC_SPOOFS:
             _write(to_json(simulate(sc, sp, 1.5, DEFAULT_SEED, avoidance=True)),
                    os.path.join(outdir, "replay", f"{sc}-{sp}.json"))
             _write(to_json(simulate(sc, sp, 1.5, DEFAULT_SEED, avoidance=False)),
                    os.path.join(outdir, "replay", f"{sc}-{sp}-noavoid.json"))
         _write(to_json(limit_curve(sc)), os.path.join(outdir, "curve", f"{sc}.json"))
         print(f"  {sc} 완료", file=sys.stderr)
+    # 공격 시나리오: 기본 위조가 아닌 것만 리플레이를 더 만들고(회피 켬), 카탈로그를 쓴다
+    from . import attacks
+
+    for p in attacks.PRESETS:
+        if p["spoof"] not in BASIC_SPOOFS:
+            _write(to_json(simulate(p["scenario"], p["spoof"], attacks.PRESET_RATE, attacks.PRESET_SEED, avoidance=True)),
+                   os.path.join(outdir, "replay", f"{p['scenario']}-{p['spoof']}.json"))
+    _write(json.dumps(attacks.catalog(outcomes=True), ensure_ascii=False, indent=1) + "\n",
+           os.path.join(outdir, "attacks.json"))
+    print("  공격 시나리오 완료", file=sys.stderr)
     print(f"{outdir}에 기본 데이터를 썼습니다", file=sys.stderr)
 
 
