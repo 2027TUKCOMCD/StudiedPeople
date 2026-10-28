@@ -1,0 +1,82 @@
+{
+  "budget": 0.05,
+  "profile": "random",
+  "avoidance": true,
+  "seeds": 400,
+  "scenarios": [
+    "headon",
+    "crossing",
+    "overtaking",
+    "reef",
+    "multi"
+  ],
+  "base": {
+    "gain": 0.02,
+    "hold_steps": 5,
+    "warmup": 60,
+    "tau_slow": 300.0,
+    "delta": 0.05
+  },
+  "rule": {
+    "threshold": 49.64
+  },
+  "cusum": {
+    "h": 68.86
+  },
+  "fused": {
+    "threshold": 52.48,
+    "h": 76.98
+  },
+  "ml": {
+    "z": 1.7081,
+    "model": "logistic",
+    "trainedAt": "2026-10-28"
+  },
+  "validation": {
+    "rule": {
+      "rate": 0.058,
+      "count": 58,
+      "runs": 1000,
+      "ci95": [
+        0.0451,
+        0.0742
+      ]
+    },
+    "cusum": {
+      "rate": 0.054,
+      "count": 54,
+      "runs": 1000,
+      "ci95": [
+        0.0416,
+        0.0698
+      ]
+    },
+    "fused": {
+      "rate": 0.05,
+      "count": 50,
+      "runs": 1000,
+      "ci95": [
+        0.0381,
+        0.0653
+      ]
+    },
+    "legacy": {
+      "rate": 0.3,
+      "count": 300,
+      "runs": 1000,
+      "ci95": [
+        0.2724,
+        0.3291
+      ]
+    },
+    "ml": {
+      "rate": 0.045,
+      "count": 45,
+      "runs": 1000,
+      "ci95": [
+        0.0338,
+        0.0597
+      ]
+    }
+  }
+}

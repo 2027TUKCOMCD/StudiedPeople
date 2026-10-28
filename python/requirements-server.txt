@@ -1,0 +1,2 @@
+# 실시간 중계 서버(python -m spoofguard.server)에만 필요하다. 시뮬레이터 핵심은 numpy만 쓴다.
+websockets>=13.0
