@@ -17,7 +17,12 @@ const SCENARIO_LABELS = {
   headon: '정면 조우', crossing: '횡단', overtaking: '추월', multi: '다중 선박 (AIS)', reef: '암초 유도',
   nyc: '뉴욕항 (실제 해도·AIS)', sf: '금문교 (실제 해도·AIS)',
 };
-const SPOOF_LABELS = { drift: '서서히 틀기', jump: '점프', none: '위조 없음' };
+const SPOOF_LABELS = {
+  drift: '서서히 틀기', jump: '점프', accel: '가속 틀기', sine: '흔들기', stealth: '탐지 회피 틀기',
+  jam: '재밍', jam_spoof: '재밍 후 위조', ais_ghost: '유령 선박 (AIS 위조)', none: '위조 없음',
+};
+// 모든 시나리오에 미리 계산해 둔 공격 방식. 나머지는 공격 시나리오(data/attacks.json)의 조합만 미리 계산돼 있다.
+const BASIC_SPOOFS = ['drift', 'jump', 'none'];
 const LIVE_REFRESH_MS = 250; // 실시간 수신 중 화면 갱신은 1초에 최대 4번
 const HAZARD_WARN_M = 100;   // 위험물(얕은 곳·장애물)까지 이보다 가까우면 상태를 '좌초 위험'으로
 
@@ -29,7 +34,18 @@ const state = {
   engine: 'loading', // 'loading' | 'ready' | 'fallback'
   curve: null, seeds: PRECOMPUTED.seeds, hoverRate: null,
   live: null, // 실시간 연결 세션
+  preset: null, // 고른 공격 시나리오 id(data/attacks.json), 직접 고르면 null
 };
+
+// 공격 카탈로그: 공격 방식 설명과 공격자의 의도를 담은 공격 시나리오(python -m spoofguard precompute가 씀)
+let attackCatalog = null;
+const attackType = (id) => attackCatalog?.types.find((t) => t.id === id) ?? null;
+const usesRate = (id) => attackType(id)?.usesRate ?? id === 'drift';
+const presetById = (id) => attackCatalog?.presets.find((p) => p.id === id) ?? null;
+function hasPrecomputed(scenario, spoof, avoidance) {
+  if (BASIC_SPOOFS.includes(spoof)) return true;
+  return avoidance && !!attackCatalog?.presets.some((p) => p.scenario === scenario && p.spoof === spoof);
+}
 
 // 지금 보는 데이터의 출처: 'synthetic'(엔진·미리 계산) | 'file'(불러온 로그) | 'live'(실시간 연결)
 function mode() {
@@ -71,6 +87,8 @@ const onRatePick = (rate) => {
   }
   state.spoofType = 'drift';
   $('sp-drift').checked = true;
+  clearPreset();
+  renderAttackCard();
   state.rate = rate;
   $('rate').value = rate;
   updateRateOut();
@@ -213,6 +231,9 @@ async function fetchReplay() {
     return normalizeLog(res.data);
   }
   if (state.detector !== 'fused') throw new Error('미리 계산한 결과는 결합 탐지기만 있습니다. 다른 탐지기는 Python 엔진이 있어야 계산합니다');
+  if (!hasPrecomputed(state.scenario, state.spoofType, state.avoidance)) {
+    throw new Error('이 해역·공격 방식 조합은 미리 계산한 결과가 없습니다. Python 엔진이 있어야 계산합니다');
+  }
   const url = `data/replay/${state.scenario}-${state.spoofType}${state.avoidance ? '' : '-noavoid'}.json`;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`미리 계산한 데이터(${url})를 찾지 못했습니다 (HTTP ${res.status})`);
@@ -559,6 +580,12 @@ function renderStatus(k, f) {
     setPill(el, 'avoid', '↻', `위험물 회피 중 · ${hazardName(meta, f.avoid.hazardId)}`);
   } else if (isNum(ev.alarmT) && t >= ev.alarmT) {
     setPill(el, 'warn', '!', '스푸핑 경보 · 추측항법 항해');
+  } else if (f.gps.valid === false) {
+    setPill(el, 'warn', '!', 'GPS 끊김(재밍) · 추측항법 항해');
+  } else if (spoofing && meta.spoof.type === 'ais_ghost') {
+    setPill(el, 'info', '~', 'AIS 위조 중 · 유령 선박이 보임');
+  } else if (spoofing && meta.spoof.type === 'jam') {
+    setPill(el, 'good', '✓', '재밍 뒤 GPS 복구');
   } else if (spoofing) {
     setPill(el, 'info', '~', k === 'off' ? 'GPS 위조 중 · 선박은 모름' : 'GPS 위조 중 · 아직 미탐지');
   } else {
@@ -647,12 +674,13 @@ function renderSummary() {
     .map(([name, key]) => `<tr data-row="${key}"><th scope="row">${name}</th><td>${cell.off[key]}</td><td>${cell.on[key]}</td></tr>`)
     .join('');
   const sp = meta.spoof;
-  const spoofText = sp.type === 'drift' && isNum(sp.rate) ? `${sp.label} ${sp.rate.toFixed(1)} m/s` : sp.label;
+  const spoofText = (sp.usesRate ?? sp.type === 'drift') && isNum(sp.rate) ? `${sp.label} ${sp.rate.toFixed(1)} m/s` : sp.label;
   const parts = [meta.scenarioLabel];
   if (mode() === 'synthetic' && meta.rule) parts.push(meta.rule);
-  parts.push(`위조 ${spoofText}`);
+  parts.push(`공격 ${spoofText}`);
   parts.push(meta.avoidance.enabled ? '회피 켬' : '회피 끔');
-  if (meta.targets.length > 1) parts.push(`타선 ${meta.targets.length}척`);
+  const realTargets = meta.targets.filter((tg) => !tg.fake).length;   // 유령 선박(AIS 위조)은 세지 않는다
+  if (realTargets > 1) parts.push(`타선 ${realTargets}척`);
   const wind = meta.environment?.wind;
   if (wind && isNum(wind.speed)) parts.push(`바람 ${pad3(wind.from)}°에서 ${wind.speed.toFixed(0)} m/s`);
   // 실제 해역: 해도 출처(항해용 아님)를 밝힌다
@@ -684,7 +712,16 @@ function describeEvent(meta, e) {
     case 'spoof_start':
       return { kind: 'gps', title: '위조 시작', detail: meta.spoof.label ?? '' };
     case 'alarm':
-      return { kind: 'crit', title: '스푸핑 경보', detail: '추측항법으로 전환' };
+      return {
+        kind: 'crit', title: '스푸핑 경보',
+        detail: e.reason === 'reacq' ? '재획득 검사: 다시 잡힌 위치가 추측항법 예측과 너무 멂 · 추측항법으로 전환' : '추측항법으로 전환',
+      };
+    case 'gps_lost':
+      return { kind: 'gps', title: 'GPS 끊김 (재밍)', detail: '추측항법으로 버팀' };
+    case 'gps_reacquired':
+      return { kind: 'gps', title: 'GPS 다시 잡힘', detail: meta.spoof.type === 'jam_spoof' ? '가짜 신호일 수 있음' : '' };
+    case 'ais_ghost':
+      return { kind: 'warn', title: `유령 선박 출현${name ? ` · ${name}` : ''}`, detail: 'AIS에만 있고 실제로는 없는 배' };
     case 'exceed':
       return { kind: 'muted', title: '잔차 임계 초과', detail: '탐지기가 꺼져 있어 경보 없음' };
     case 'avoid_start':
@@ -818,13 +855,18 @@ function renderSource() {
   else $('sourceBadge').textContent = '가상 시나리오';
   $('sourceBadge').dataset.mode = m;
   $('backToSynthetic').hidden = m !== 'file';
-  for (const input of document.querySelectorAll('#scenarioSeg input, #spoofSeg input')) input.disabled = !generated;
-  $('avoidToggle').disabled = !generated;
+  for (const input of document.querySelectorAll('#scenarioSeg input')) input.disabled = !generated;
+  // 엔진이 없으면 미리 계산한 조합만: 기본 위조는 어디서나, 나머지 공격은 공격 시나리오의 해역에서(회피 켬)만
+  for (const input of document.querySelectorAll('#spoofSeg input')) {
+    input.disabled = !generated || (!ready && !hasPrecomputed(state.scenario, input.value, state.avoidance));
+  }
+  $('attackPreset').disabled = !generated || !attackCatalog;
+  $('avoidToggle').disabled = !generated || (!ready && !BASIC_SPOOFS.includes(state.spoofType));
   // 미리 계산한 데이터는 결합 탐지기만 있으므로 엔진이 없으면 탐지기를 바꿀 수 없다.
   for (const input of document.querySelectorAll('#detectorSeg input')) input.disabled = !generated || !ready;
   $('detectorHint').textContent = ready || !generated ? '오경보 예산으로 보정한 임계값' : '엔진이 준비되면 바꿀 수 있음';
   $('reseed').disabled = !generated || !ready;
-  $('rate').disabled = !generated || !ready || state.spoofType !== 'drift';
+  $('rate').disabled = !generated || !ready || !usesRate(state.spoofType);
   $('seedCount').disabled = !ready;
   $('seedOut').textContent = generated ? `seed ${state.seed}` : '';
   updateRateOut();
@@ -849,25 +891,104 @@ function updateRateOut() {
   $('rateOut').textContent = `${state.rate.toFixed(1)} m/s (${(state.rate * KN).toFixed(1)} kn)${note}`;
 }
 
+// 공격자 의도 카드: 고른 공격 시나리오(있으면)와 공격 방식의 설명
+function renderAttackCard() {
+  const card = $('attackCard');
+  const type = attackType(state.spoofType);
+  if (!type || state.spoofType === 'none' || mode() !== 'synthetic') { card.hidden = true; return; }
+  const preset = presetById(state.preset);
+  card.hidden = false;
+  card.dataset.vector = type.vector.includes('AIS') ? 'ais' : type.vector.includes('재밍') ? 'jam' : 'gps';
+  $('attackTitle').textContent = preset ? `공격 시나리오 · ${preset.title}` : `공격 방식 · ${type.label}`;
+  $('attackVector').textContent = type.vector;
+  $('attackSub').textContent = preset ? `${preset.scenarioLabel} · ${type.label}` : '';
+  $('attackStory').textContent = preset ? preset.story : '';
+  $('attackIntent').textContent = preset ? preset.intent : '';
+  $('attackIntent').parentElement.hidden = !preset;
+  $('attackHow').textContent = type.how;
+  $('attackEffect').textContent = type.effect;
+  $('attackClue').textContent = type.clue;
+}
+
+async function loadAttackCatalog() {
+  try {
+    const res = await fetch('data/attacks.json');
+    if (!res.ok) return;
+    attackCatalog = await res.json();
+  } catch {
+    return;
+  }
+  const sel = $('attackPreset');
+  for (const p of attackCatalog.presets) {
+    const opt = document.createElement('option');
+    opt.value = p.id;
+    opt.textContent = `${p.title} · ${p.scenarioLabel.replace(/ \(.*\)$/, '')}`;
+    sel.append(opt);
+  }
+  renderSource();
+  renderAttackCard();
+}
+
+function clearPreset() {
+  if (!state.preset) return;
+  state.preset = null;
+  $('attackPreset').value = '';
+}
+
+$('attackPreset').addEventListener('change', (e) => {
+  const p = presetById(e.target.value);
+  state.preset = p ? p.id : null;
+  if (p) {
+    const scenarioChanged = state.scenario !== p.scenario;
+    Object.assign(state, { scenario: p.scenario, spoofType: p.spoof, rate: p.rate, seed: p.seed, avoidance: p.avoidance });
+    $(`sc-${p.scenario}`).checked = true;
+    $(`sp-${p.spoof}`).checked = true;
+    $('rate').value = p.rate;
+    $('avoidToggle').checked = p.avoidance;
+    renderAvoidText();
+    if (scenarioChanged) loadCurve();
+  }
+  renderSource();
+  renderAttackCard();
+  regenerate();
+});
 $('scenarioSeg').addEventListener('change', (e) => {
   state.scenario = e.target.value;
+  clearPreset();
+  // 엔진이 없을 때 이 해역에 미리 계산한 결과가 없는 공격이면 서서히 틀기로 돌아간다
+  if (state.engine !== 'ready' && !hasPrecomputed(state.scenario, state.spoofType, state.avoidance)) {
+    state.spoofType = 'drift';
+    $('sp-drift').checked = true;
+  }
+  renderSource();
+  renderAttackCard();
   regenerate();
   loadCurve();
 });
-$('spoofSeg').addEventListener('change', (e) => { state.spoofType = e.target.value; regenerate(); });
+$('spoofSeg').addEventListener('change', (e) => {
+  state.spoofType = e.target.value;
+  clearPreset();
+  renderSource();
+  renderAttackCard();
+  regenerate();
+});
 $('detectorSeg').addEventListener('change', (e) => { state.detector = e.target.value; regenerate({ keepTime: true }); });
 $('avoidToggle').addEventListener('change', (e) => {
   state.avoidance = e.target.checked;
+  clearPreset();
+  renderAttackCard();
   renderAvoidText();
   regenerate({ keepTime: true });
 });
 $('rate').addEventListener('input', (e) => {
   state.rate = Number(e.target.value);
+  clearPreset();
+  renderAttackCard();
   updateRateOut();
   renderCurve();
   regenerate({ keepTime: true });
 });
-$('reseed').addEventListener('click', () => { state.seed += 1; regenerate({ keepTime: true }); });
+$('reseed').addEventListener('click', () => { state.seed += 1; clearPreset(); renderAttackCard(); regenerate({ keepTime: true }); });
 $('seedCount').addEventListener('change', (e) => { state.seeds = Number(e.target.value); loadCurve(); });
 $('viewSeg').addEventListener('change', (e) => {
   state.view = e.target.value;
@@ -1267,6 +1388,7 @@ renderSource();
 renderLiveControls();
 regenerate();
 loadCurve();
+loadAttackCatalog();
 updateCompass();
 document.fonts?.ready.then(() => { refreshChartTokens(); drawCharts(); renderCurve(); });
 requestAnimationFrame(tick);

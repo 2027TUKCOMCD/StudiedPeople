@@ -140,6 +140,31 @@ test.describe('오프라인 모드 (Pyodide 차단)', () => {
     expect(errors).toEqual([]);
   });
 
+  test('공격 시나리오: 고르면 해역·공격 방식이 바뀌고 공격자 의도와 재밍 사건이 보인다', async ({ page, errors }) => {
+    await openViewer(page);
+    const card = page.locator('#attackCard');
+    await expect(card).toBeVisible();                                   // 기본: 서서히 틀기 설명
+    await expect(card).toContainText('GPS 위조');
+    // 엔진이 없으면 미리 계산한 조합만: 정면 조우에는 가속 틀기 결과가 없다
+    await expect(page.locator('#sp-accel')).toBeDisabled();
+    await expect(page.locator('#sp-jam')).toBeEnabled();                // 정면 조우 재밍은 공격 시나리오에 있다
+    await page.locator('#attackPreset').selectOption('jam-capture');
+    await expect(page.locator('#summaryCaption')).toContainText('다중 선박');
+    await expect(page.locator('#summaryCaption')).toContainText('재밍 후 위조');
+    await expect(page.locator('#sc-multi')).toBeChecked();
+    await expect(page.locator('#sp-jam_spoof')).toBeChecked();
+    await expect(card).toContainText('재밍 후 포획');
+    await expect(card).toContainText('의도');
+    await expect(page.locator('#eventLog-on')).toContainText('GPS 끊김');
+    await expect(page.locator('#eventLog-on')).toContainText('재획득 검사');
+    await page.locator('#attackPreset').selectOption('ais-ghost');
+    await expect(page.locator('#summaryCaption')).toContainText('유령 선박');
+    await expect(page.locator('#eventLog-off')).toContainText('유령 선박 출현');
+    await choose(page, 'sp-drift');                                      // 직접 고르면 공격 시나리오 선택이 풀린다
+    await expect(page.locator('#attackPreset')).toHaveValue('');
+    expect(errors).toEqual([]);
+  });
+
   test('탐지 한계 곡선의 요약·표·차트가 그려진다', async ({ page }) => {
     await openViewer(page);
     const curve = await (await page.request.get('/data/curve/headon.json')).json();

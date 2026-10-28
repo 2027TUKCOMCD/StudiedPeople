@@ -390,10 +390,10 @@ export class Panel {
       tr.trail = makeSegTrail(pre, k.target, 2, { height: 2 });
       tr.drift = makeSegTrail(post, k.crit, 2, { dashed: true, height: 2.2 });
       if (tr.drift) { tr.drift.material.dashSize = 14; tr.drift.material.gapSize = 10; }
-      tr.hull = makeShip(k.target);
+      tr.hull = makeShip(k.target, { ghost: !!tm.fake });   // 유령 선박(AIS 위조)은 반투명 윤곽선
       const len = Number(tm.length);
       if (Number.isFinite(len) && len > 0) tr.hull.scale.setScalar(Math.min(2, Math.max(0.6, len / 40)));
-      tr.tag = tag(tm.name, '--target', { side: 'left' });
+      tr.tag = tag(tm.name, '--target', { side: 'left', cls: tm.fake ? 'ghost' : '' });
       tr.tag.position.set(0, 40 / tr.hull.scale.x, 0);
       tr.hull.add(tr.tag);
       for (const obj of [tr.trail, tr.drift, tr.hull]) if (obj) this.dynamic.add(obj);
@@ -500,7 +500,7 @@ export class Panel {
       seg: Math.floor(x),
       x, i0: i, k,
       own: { x: lerp(a.own.x, b.own.x, k), y: lerp(a.own.y, b.own.y, k), hdg: lerpHdg(a.own.hdg, b.own.hdg, k) },
-      gps: { x: lerp(a.gps.x, b.gps.x, k), y: lerp(a.gps.y, b.gps.y, k) },
+      gps: { x: lerp(a.gps.x, b.gps.x, k), y: lerp(a.gps.y, b.gps.y, k), valid: (k > 0.5 ? b : a).gps.valid !== false },
       est: { x: lerp(a.est.x, b.est.x, k), y: lerp(a.est.y, b.est.y, k) },
     };
   }
@@ -537,13 +537,14 @@ export class Panel {
     o.gpsShip.position.copy(toWorld(s.gps.x, s.gps.y, 0.5));
     o.gpsShip.rotation.y = -THREE.MathUtils.degToRad(s.own.hdg);
 
-    // 실제 위치와 GPS 위치가 어긋난 만큼 연결선
+    // 실제 위치와 GPS 위치가 어긋난 만큼 연결선. 재밍으로 GPS가 끊기면 GPS 표시를 숨긴다.
+    o.gpsShip.visible = s.gps.valid;
     const off = Math.hypot(s.gps.x - s.own.x, s.gps.y - s.own.y);
-    o.link.visible = off > 15;
+    o.link.visible = s.gps.valid && off > 15;
     const buf = o.link.geometry.attributes.instanceStart.data;
     buf.array.set([s.own.x, 6, -s.own.y, s.gps.x, 6, -s.gps.y]);
     buf.needsUpdate = true;
-    o.gpsTag.visible = off > 40;
+    o.gpsTag.visible = s.gps.valid && off > 40;
 
     o.ownTrail.geometry.instanceCount = Math.min(s.seg, this.ic);
     if (o.ownDrift) o.ownDrift.geometry.instanceCount = Math.max(0, s.seg - this.ic);

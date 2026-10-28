@@ -140,7 +140,7 @@ function normFrame(f, i, where, ctx) {
   });
 
   const own = { ...f.own, hdg: num(f.own.hdg) ? f.own.hdg : 0, sog: num(f.own.sog) ? f.own.sog : null };
-  const gps = { x: f.gps.x, y: f.gps.y };
+  const gps = { x: f.gps.x, y: f.gps.y, valid: f.gps.valid !== false };   // valid=false: 재밍으로 끊김(좌표는 추측항법)
   const est = isObj(f.est) && num(f.est.x) && num(f.est.y) ? { x: f.est.x, y: f.est.y } : { ...gps };
   const d = isObj(f.det) ? f.det : {};
   const det = { ...d, residual: num(d.residual) ? d.residual : 0, alarm: d.alarm === true, nav: d.nav === 'dr' ? 'dr' : 'gps' };

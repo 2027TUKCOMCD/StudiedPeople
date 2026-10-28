@@ -252,6 +252,27 @@
   .menu-note { margin: 4px 6px 2px; font-size: 12px; color: var(--ink-2); }
   .menu-note:empty { display: none; }
 
+  /* 공격자 의도 */
+  .attack-card {
+    display: grid; gap: 8px; padding: 12px 16px; background: var(--surface); border: 1px solid var(--line);
+    border-left: 3px solid var(--gps); border-radius: 10px;
+  }
+  .attack-card[data-vector="ais"] { border-left-color: var(--avoid); }
+  .attack-card[data-vector="jam"] { border-left-color: var(--warn); }
+  .attack-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+  .attack-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  .attack-sub { color: var(--muted); font-size: 13px; }
+  .attack-story { margin: 0; color: var(--ink-2); max-width: 110ch; }
+  .attack-story:empty { display: none; }
+  .attack-facts { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 24px; }
+  @media (max-width: 760px) { .attack-facts { grid-template-columns: minmax(0, 1fr); } }
+  .attack-facts div { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px; font-size: 13px; }
+  .attack-facts dt { color: var(--muted); }
+  .attack-facts dd { margin: 0; color: var(--ink); }
+  .attack-facts dd:empty::before { content: "–"; color: var(--muted); }
+  #attackPreset { max-width: 260px; }
+  .tag.ghost { border-style: dashed; color: var(--avoid-ink); }
+
   /* 결과 요약 */
   .summary { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .summary-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
@@ -478,10 +499,23 @@
       </div>
     </div>
     <div class="field">
-      <span class="label">위조 방식</span>
+      <label class="label" for="attackPreset">공격 시나리오</label>
+      <select id="attackPreset" aria-describedby="attackPresetHint">
+        <option value="">직접 고르기</option>
+      </select>
+      <span class="hint" id="attackPresetHint">공격자의 의도를 담은 조합(해역 · 공격 방식)</span>
+    </div>
+    <div class="field">
+      <span class="label">공격 방식</span>
       <div class="seg" role="radiogroup" id="spoofSeg">
         <label><input type="radio" name="spoof" id="sp-drift" value="drift" checked><span>서서히 틀기</span></label>
         <label><input type="radio" name="spoof" id="sp-jump" value="jump"><span>점프</span></label>
+        <label><input type="radio" name="spoof" id="sp-accel" value="accel"><span>가속 틀기</span></label>
+        <label><input type="radio" name="spoof" id="sp-sine" value="sine"><span>흔들기</span></label>
+        <label><input type="radio" name="spoof" id="sp-stealth" value="stealth"><span>탐지 회피</span></label>
+        <label><input type="radio" name="spoof" id="sp-jam" value="jam"><span>재밍</span></label>
+        <label><input type="radio" name="spoof" id="sp-jam_spoof" value="jam_spoof"><span>재밍 후 위조</span></label>
+        <label><input type="radio" name="spoof" id="sp-ais_ghost" value="ais_ghost"><span>유령 선박 (AIS)</span></label>
         <label><input type="radio" name="spoof" id="sp-none" value="none"><span>없음 (자연 교란만)</span></label>
       </div>
     </div>
@@ -539,6 +573,21 @@
         </div>
       </details>
     </div>
+  </section>
+
+  <section class="attack-card" id="attackCard" aria-labelledby="attackTitle" hidden>
+    <div class="attack-head">
+      <h2 id="attackTitle"></h2>
+      <span class="badge" id="attackVector"></span>
+      <span class="attack-sub" id="attackSub"></span>
+    </div>
+    <p class="attack-story" id="attackStory"></p>
+    <dl class="attack-facts">
+      <div><dt>의도</dt><dd id="attackIntent"></dd></div>
+      <div><dt>수단</dt><dd id="attackHow"></dd></div>
+      <div><dt>노리는 효과</dt><dd id="attackEffect"></dd></div>
+      <div><dt>방어 쪽 단서</dt><dd id="attackClue"></dd></div>
+    </dl>
   </section>
 
   <section class="summary" aria-labelledby="summaryTitle">
