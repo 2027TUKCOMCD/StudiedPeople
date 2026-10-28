@@ -1,0 +1,135 @@
+# SpoofGuard Sim
+
+무인선박 GPS 스푸핑 내성 검증 시뮬레이터와 Three.js 뷰어.
+
+- **리플레이**: 같은 위조 GPS 신호를 받은 무인선박 두 척(탐지기 OFF/ON)을 나란히 재생한다. 타선 여러 척(AIS), 충돌 회피, COLREG 판정, 충돌·좌초 후 처리, 가상 해도(수심·육지·암초·장애물·부표·조류·바람)까지 함께 보여 준다.
+- **탐지 한계 곡선**: 위조 속도와 잡음 시드를 바꿔 수천 번 돌려 탐지기별 탐지율·오경보, 탐지기 유무별 근접 위험 비율을 낸다.
+- **탐지기 5종 비교**: 규칙(보정 전·보정), CUSUM, 결합, ML(로지스틱 회귀)을 같은 오경보 예산·같은 시드로 비교하고 McNemar 짝 비교로 판정한다. 결과는 [docs/detector-comparison.md](docs/detector-comparison.md).
+- **실험 자동화**: 설정 파일 하나로 시나리오 × 위조 방식 × 속도 × 시드 × 임계값 × 회피 × 탐지기 조합을 돌리고 CSV·JSON·보고서를 쓴다.
+- **로그**: v2 로그(JSON·NDJSON·CSV) 내보내기·검증·변환. 선택 사항으로, 브라우저 밖 프로그램이 쓰는 NDJSON 파일을 WebSocket으로 생중계하는 중계 서버.
+
+시뮬레이터는 Python(numpy) 하나다. 같은 코드를 명령줄에서도, 브라우저 안(Pyodide, WebAssembly)에서도 실행한다.
+설계 계약(로그 스키마 v2, 메시지 형식, 모듈 인터페이스)은 [docs/design-v2.md](docs/design-v2.md)에 있다.
+
+## 실행
+
+```bash
+python3 -m http.server 8765
+```
+
+`http://localhost:8765`에 접속한다. 첫 방문 때 Pyodide(약 10 MB)를 CDN에서 받아 오는 동안 미리 계산한 결과를 먼저 보여 주고,
+엔진이 준비되면(보통 5~10초) 조건을 바꿀 때마다 브라우저에서 다시 계산한다.
+Pyodide를 불러오지 못하는 환경(오프라인, Claude 아티팩트처럼 외부 WebAssembly를 막는 곳)에서는 `data/`의 미리 계산한 결과만 보여 준다.
+
+## Docker
+
+Frontend(nginx: 정적 파일 + `/ws` 리버스 프록시)와 Backend(WebSocket 중계 서버) 두 이미지로 나눴다.
+가상 시나리오 계산은 브라우저 안 Python이 하므로 **기본 구성은 frontend 하나**이고, backend는 `relay` 프로필을 켤 때만 뜬다.
+
+```bash
+docker compose up -d --build                    # 뷰어만: http://localhost:8080 (이 컴퓨터에서만. SPOOFGUARD_PORT·SPOOFGUARD_BIND로 변경)
+docker compose --profile relay up -d --build    # + 중계 서버: ./relay/run.ndjson을 /ws로 생중계
+docker compose --profile relay down
+```
+
+relay 프로필은 브라우저 밖 프로그램(외부 시뮬레이터, 기록 장치)이 `./relay/run.ndjson`(바꾸려면 `SPOOFGUARD_RELAY_DIR`, `SPOOFGUARD_RELAY_FILE`)에
+덧붙여 쓰는 실행을 화면의 실시간 연결로 볼 때만 필요하다. 시험해 보려면 `python -m spoofguard log play data/replay/headon-drift.json -o relay/run.ndjson`을 함께 실행한다.
+
+| 서비스 | 이미지 | 하는 일 | 포트 |
+|---|---|---|---|
+| frontend | `docker/frontend.Dockerfile` (nginx 1.27 alpine) | 뷰어·미리 계산한 데이터·Pyodide용 시뮬레이터 코드 서빙, `/ws` → `backend:8766` 중계(WebSocket Upgrade) | 호스트 127.0.0.1:8080 → 80 (Portal 배포에서는 열지 않음) |
+| backend (선택, `relay`) | `docker/backend.Dockerfile` (Python 3.12 slim) | `python -m spoofguard serve --follow /relay/run.ndjson` (중계 전용, 인증 없음, 파일은 읽기 전용으로 붙임) | **호스트에 열지 않음** (내부 8766) |
+
+- backend는 `internal: true` 네트워크(`backend-net`)에만 붙어 호스트에서 들어오는 길도, 바깥으로 나가는 길도 없다. frontend만 두 네트워크에 붙는다.
+- backend는 uid 10001, 읽기 전용 루트 파일 시스템, 모든 capability 제거, `no-new-privileges`로 돈다.
+- 화면의 실시간 연결 기본 주소는 `config.json`에서 읽는다. 컨테이너는 같은 출처의 `/ws`, 개발 서버는 `ws://127.0.0.1:8766`. relay 프로필이 꺼져 있으면 `/ws`는 502를 돌려준다.
+- 브라우저 안 Python(Pyodide)은 여전히 jsDelivr CDN에서 받는다(사용자 브라우저가 받음).
+- 시뮬레이터나 `data/`를 바꾸면 `docker compose build`로 이미지를 다시 만든다.
+
+### 공개 배포 (Portal 터널 + 서명 링크)
+
+`compose.portal.yaml`을 겹쳐 쓰면 frontend는 호스트 포트를 하나도 열지 않고, gosuda/portal-tunnel이 `--auth credential`로
+사이트 전체를 로그인 뒤에 두고 공개한다. 서명 링크를 연 브라우저만 들어온다. 서버 준비·링크 발급·회수·갱신은 [docs/deploy.md](docs/deploy.md).
+
+```bash
+docker compose -f compose.yaml -f compose.portal.yaml up -d --build
+scripts/portal-issue.sh <subject>               # 서명 링크 → secrets/portal-link-<subject>.txt (권한 600)
+```
+
+## 명령줄 (Python)
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r python/requirements.txt -r python/requirements-server.txt pytest
+cd python
+../.venv/bin/python -m spoofguard export --scenario multi --spoof drift -o ../log.json        # 리플레이 로그 하나(v2)
+../.venv/bin/python -m spoofguard sweep --scenario headon --seeds 100 -o ../curve.json        # 탐지 한계 곡선
+../.venv/bin/python -m spoofguard experiment experiments/quick.json -o ../results/quick       # 실험 자동화
+../.venv/bin/python -m spoofguard log convert ../log.json --to ndjson -o ../log.ndjson        # 로그 변환(json·ndjson·csv)
+../.venv/bin/python -m spoofguard log validate ../log.json                                    # 로그 검증
+../.venv/bin/python -m spoofguard serve --follow ../relay/run.ndjson                         # 중계 서버(선택): 외부 프로그램이 쓰는 NDJSON 생중계
+../.venv/bin/python -m spoofguard log play ../data/replay/headon-drift.json -o ../relay/run.ndjson   # 시험용: 로그를 실시간처럼 덧붙여 쓰기
+../.venv/bin/python -m spoofguard ml dataset -o ../results/ml/dataset.npz                     # ML 학습 데이터(탐지기 OFF 실행의 창 특징·라벨)
+../.venv/bin/python -m spoofguard ml train ../results/ml/dataset.npz                         # 시나리오 빼기 교차 검증 + 학습 → ml_model.json
+../.venv/bin/python -m spoofguard calibrate --budget 0.05 --seeds 400                       # 탐지기 임계값을 오경보 예산으로 보정(ML 포함)
+../.venv/bin/python -m spoofguard compare --seeds 200 -o ../results/compare                  # 탐지기 5종 비교(McNemar) → report.md
+../.venv/bin/python -m spoofguard precompute ../data                                          # 뷰어 기본 데이터 다시 만들기
+```
+
+시뮬레이터를 고쳤으면 `precompute`로 `data/`를 다시 만들어야 Python 엔진 없이 열 때도 같은 결과가 나온다.
+교란 모델이나 특징을 바꿨다면 `ml dataset` → `ml train` → `calibrate` → `precompute` → `compare` 순서로 다시 만든다.
+
+## 테스트
+
+```bash
+.venv/bin/python -m pytest -q python/tests        # 시뮬레이터·COLREG·회피·AIS·실험·로그·서버
+node --test tests/web/unit/                       # 브라우저 모듈 단위 테스트(로그 형식, 실시간 수신, 내보내기)
+npm install && npm run test:e2e                   # 화면 E2E(Playwright, 설치된 Chrome 사용)
+npm test                                          # 셋 다
+```
+
+자세한 구성은 [tests/web/README.md](tests/web/README.md).
+
+## 구성
+
+| 경로 | 역할 |
+|---|---|
+| `python/spoofguard/sim.py` | 시뮬레이터 핵심. 실행 여러 개를 numpy 배열로 한꺼번에 계산하고 v2 로그를 만든다 |
+| `python/spoofguard/scenarios.py` | 시나리오(정면 조우·횡단·추월·다중 선박·암초 유도)와 타선 항적 |
+| `python/spoofguard/dynamics.py` | 자선 운동(Nomoto 1차 선회, 타기 한계, 자동조타기, 속력 지연, 바람 압류) |
+| `python/spoofguard/environment.py` | 가상 해도(육지·암초·침몰선·양식장·부표), 수심, 위험물 거리, 조류장, 바람 돌풍 |
+| `python/spoofguard/colreg.py` | 조우 유형 판정(제13~17조)과 자선의 규칙 위반 감시(참 위치 기준) |
+| `python/spoofguard/avoidance.py` | COLREG를 따르는 규칙 기반 회피(자선이 믿는 위치 기준) |
+| `python/spoofguard/ais.py`, `samples/` | AIS CSV 읽기(NOAA 형식), 위경도↔ENU, 항적 보간, 가상 AIS 샘플 |
+| `python/spoofguard/detectors.py`, `calibrate.py` | 탐지기(규칙·CUSUM·결합·ML)와 오경보 예산 보정(`detector_params.json`) |
+| `python/spoofguard/ml.py`, `ml_model.json` | ML 탐지기: 60 s 창 특징, 데이터셋, numpy 로지스틱 회귀 학습·추론, 가중치 JSON(브라우저도 같은 파일을 읽음) |
+| `python/spoofguard/sweep.py` | 탐지 한계 곡선(같은 오경보 예산에서 탐지기별 비교) |
+| `python/spoofguard/compare.py` | 탐지기 5종 비교 실험: Wilson 구간, 정확 McNemar(Holm 보정), 보고서 |
+| `python/spoofguard/experiments.py`, `python/experiments/` | 실험 자동화와 설정 예시 |
+| `python/spoofguard/logio.py` | 로그 v1→v2 변환, 검증, JSON·NDJSON·CSV |
+| `python/spoofguard/server.py` | WebSocket 중계 서버(선택): 외부 프로그램이 쓰는 NDJSON 파일을 생중계. 시뮬레이션은 하지 않음 |
+| `src/py-worker.js`, `src/engine.js` | 브라우저 안 Python(Pyodide 워커)과 그 창구 |
+| `src/main.js`, `src/scene.js`, `src/chart3d.js`, `src/charts.js`, `src/log.js` | 화면, Three.js 장면, 3D 해도, 차트, 로그 정규화 |
+| `src/logfmt.js`, `src/live.js`, `src/export.js` | 로그 형식 변환, 실시간 수신, 내보내기 |
+| `data/` | `precompute`로 만든 기본 리플레이(시나리오 5 × 위조 방식 3 × 회피 켬/끔)와 곡선 5개 |
+| `tests/web/` | 브라우저 단위 테스트와 E2E |
+| `docker/`, `compose.yaml` | Frontend·Backend 이미지와 compose 구성 |
+
+## 시뮬레이션 가정
+
+- 자선 40 m, 흘수 3 m, 명령 속력 6 m/s(11.7 kn), 계획 항로는 정북 직선. 위치는 GPS(경보 후에는 추측항법)를 믿고 항로를 따라간다.
+- 선박 운동: 자동조타기(PD) → 타(±35°, 초당 2.3°) → Nomoto 1차 선회(K 0.12, T 13 s). 선회·맞바람에 속력이 줄고, 바람 옆 성분만큼 압류된다. 전타 선회 지름 약 120 m.
+- 해도: 가상 항만 접근 수로(서쪽 해안, 동쪽 섬, 암초 3곳, 침몰선, 양식장, IALA B 부표). 흘수보다 얕거나 장애물 안이면 좌초하고 4 s 시간상수로 멈춘다.
+- 조류: 수로 방향 창조류(가운데 0.35 m/s, 가장자리로 갈수록 약함) + 곶 뒤 소용돌이 + 0.2 m/s 배경 조류와 느린 변동 + 10~50 s 구간 조류 변화(자연 교란). 바람: 평균 9 m/s(300°에서) + 돌풍. 추측항법은 조류와 압류를 모른다.
+- 공격자는 지정한 타선(또는 암초 유도에서는 암초) 반대쪽으로 GPS 위치를 틀어서, 자동항법이 자선을 그쪽으로 끌고 가게 만든다.
+- 탐지기: 규칙(잔차가 임계값을 5초 연속 넘음), CUSUM(겉보기 조류 변화 누적), 결합(둘 중 먼저). 기본은 결합. 임계값은 위조 없는 실행의 오경보 5% 예산으로 보정한다([docs/detector-design.md](docs/detector-design.md)). 경보 후에는 GPS를 버리고 추측항법으로 항해.
+- 교란 프로필: 시연용 고정(`fixed`)과 평가용 무작위(`random`: 조류·변화 구간·GPS 튐·센서 오차·위조 시작과 방향을 시드마다 뽑음). 탐지 한계 곡선과 보정은 무작위 프로필을 쓴다.
+- 충돌 회피: 안전 거리 220 m, 300 s 안의 위험만 본다. 자선의 위치와 대지침로·속력(30 s 위치 변화)은 **자선이 믿는 값**을 쓰므로 위조되면 회피도 속는다. 타선은 피하지 않는다.
+  위험물 회피도 믿는 위치 기준이다(250 m 앞을 보고 180 m 여유로 우현 먼저 15~60° 변침). 그래서 위조되면 암초를 못 보고 지나치다 좌초한다.
+- COLREG 판정은 참 위치로 한다. 조우 유형은 위험이 사라질 때까지 고정하고, 제13~17조 위반을 (실행, 타선, 조항)마다 한 번 센다.
+- 충돌은 거리 50 m 이내. 충돌한 두 선박은 15 s 시간상수로 감속하며 조류에 떠밀린다. 근접 위험은 200 m 이내(탐지 한계 곡선의 근접 위험 비율에는 좌초도 넣는다).
+- 다중 선박 시나리오는 가상 AIS 샘플(부산항 접근, 5척)을 쓴다. 실제 AIS 자료가 아니다.
+
+## 로그 형식
+
+v2 로그(`spoofguard.log/2`)는 [docs/design-v2.md](docs/design-v2.md) §2, NDJSON·WebSocket 메시지는 §3에 있다.
+v1 로그(타선 한 척)도 그대로 읽는다. `python -m spoofguard log convert`로 형식을 바꾸고 `log validate`로 검사한다.
