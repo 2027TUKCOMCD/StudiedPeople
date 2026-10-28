@@ -1,0 +1,22 @@
+# 이미지에 넣지 않는 것: 개발 환경, 테스트 결과, 문서
+.venv
+node_modules
+**/__pycache__
+**/*.pyc
+.pytest_cache
+python/.pytest_cache
+tests
+docs
+python/tests
+python/experiments
+results
+*.md
+package.json
+package-lock.json
+playwright.config.mjs
+.claude
+.git
+relay
+secrets
+scripts
+compose*.yaml
