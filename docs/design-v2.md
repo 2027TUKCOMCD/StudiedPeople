@@ -303,6 +303,14 @@ export async function copyText(text) -> boolean
 { "t": 330, "type": "hazard_avoid_end", "hazardId": "R1" }
 ```
 
+가상 공격자(docs/attacks.md):
+- `meta.spoof.type`: `drift` | `jump` | `accel` | `sine` | `stealth` | `jam` | `jam_spoof` | `ais_ghost` | `none`.
+  더한 키: `usesRate`(위조 속도를 쓰는지), `gps`(GPS 위치를 옮기는지), `jam: {t0, t1}`(재밍 구간), `ghostId`, `period`, `stealthScore`.
+- 프레임 `gps.valid: false`: 재밍으로 끊긴 스텝. 좌표는 그때의 추측항법 추정이다. 끊기지 않았으면 키가 없다.
+- `meta.targets[]`의 `fake: true`: 유령 선박(AIS 위조). 회피는 보지만 충돌·근접·COLREG 판정에서는 뺀다.
+- 사건: `{"type": "gps_lost"}`, `{"type": "gps_reacquired"}`, `{"type": "ais_ghost", "targetId": "GHOST"}`,
+  재획득 검사로 난 경보는 `{"type": "alarm", "reason": "reacq"}`.
+
 탐지 한계 곡선: `nearOn`·`nearOff`에 좌초도 넣고(타선 200 m 이내 또는 좌초), `groundingOn` [V][R]과 `groundingOff` [R]을 더했다.
 엔진 호출과 미리 계산한 데이터 경로는 그대로이고 `reef` 시나리오가 늘었다(`data/replay/reef-*.json`, `data/curve/reef.json`).
 
