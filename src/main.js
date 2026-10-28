@@ -13,7 +13,10 @@ const $ = (id) => document.getElementById(id);
 const KN = 1.943844;
 // 미리 계산한 데이터(data/)의 조건. python/spoofguard의 DEFAULT_SEED와 같아야 한다.
 const PRECOMPUTED = { rate: 1.5, seed: 3, seeds: 40 };
-const SCENARIO_LABELS = { headon: '정면 조우', crossing: '횡단', overtaking: '추월', multi: '다중 선박 (AIS)', reef: '암초 유도' };
+const SCENARIO_LABELS = {
+  headon: '정면 조우', crossing: '횡단', overtaking: '추월', multi: '다중 선박 (AIS)', reef: '암초 유도',
+  nyc: '뉴욕항 (실제 해도·AIS)', sf: '금문교 (실제 해도·AIS)',
+};
 const SPOOF_LABELS = { drift: '서서히 틀기', jump: '점프', none: '위조 없음' };
 const LIVE_REFRESH_MS = 250; // 실시간 수신 중 화면 갱신은 1초에 최대 4번
 const HAZARD_WARN_M = 100;   // 위험물(얕은 곳·장애물)까지 이보다 가까우면 상태를 '좌초 위험'으로
@@ -652,6 +655,8 @@ function renderSummary() {
   if (meta.targets.length > 1) parts.push(`타선 ${meta.targets.length}척`);
   const wind = meta.environment?.wind;
   if (wind && isNum(wind.speed)) parts.push(`바람 ${pad3(wind.from)}°에서 ${wind.speed.toFixed(0)} m/s`);
+  // 실제 해역: 해도 출처(항해용 아님)를 밝힌다
+  if (meta.environment?.source) parts.push(`해도 ${meta.environment.place ?? ''} NOAA ENC(항해용 아님)`.replace('  ', ' '));
   if (mode() === 'synthetic' && meta.seed !== null) parts.push(`seed ${meta.seed}`);
   $('summaryCaption').textContent = parts.join(' · ');
 }

@@ -4,7 +4,8 @@ const PYODIDE_URL = 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/';
 // 브라우저에서 쓰는 시뮬레이터 모듈과 AIS 샘플. 서버·로그 변환 모듈은 필요 없다.
 const FILES = ['__init__.py', 'sim.py', 'scenarios.py', 'sweep.py', 'colreg.py', 'avoidance.py', 'ais.py',
   'detectors.py', 'ml.py', 'calibrate.py', 'environment.py', 'dynamics.py', 'detector_params.json', 'ml_model.json',
-  'samples/busan_approach.csv'];
+  'samples/busan_approach.csv', 'samples/nyc_upper_bay.csv', 'samples/sf_golden_gate.csv',
+  'charts/nyc_upper_bay.json', 'charts/sf_golden_gate.json'];
 const FUNCS = { simulate: 'simulate_json', sweep: 'limit_curve_json' };
 
 // 워커가 떴다는 신호. 이게 오지 않으면 화면은 곧바로 미리 계산한 데이터로 넘어간다.
@@ -18,6 +19,7 @@ async function boot() {
   await py.loadPackage('numpy');
   stage('spoofguard');
   py.FS.mkdirTree('/home/pyodide/spoofguard/samples');
+  py.FS.mkdirTree('/home/pyodide/spoofguard/charts');
   for (const name of FILES) {
     const res = await fetch(new URL(`../python/spoofguard/${name}`, self.location.href));
     if (!res.ok) throw new Error(`${name}을(를) 불러오지 못했습니다 (HTTP ${res.status})`);

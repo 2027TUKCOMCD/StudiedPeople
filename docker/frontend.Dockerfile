@@ -10,6 +10,7 @@ COPY data ./data
 # 브라우저 안 Python(Pyodide 워커)이 읽는 시뮬레이터 코드와 AIS 샘플, 탐지기 보정값, ML 가중치
 COPY python/spoofguard/*.py python/spoofguard/detector_params.json python/spoofguard/ml_model.json ./python/spoofguard/
 COPY python/spoofguard/samples ./python/spoofguard/samples
+COPY python/spoofguard/charts ./python/spoofguard/charts
 # 실시간 연결 기본 주소를 같은 출처의 /ws로 바꾼다(개발 서버용 config.json을 덮어씀).
 COPY docker/config.json ./config.json
 

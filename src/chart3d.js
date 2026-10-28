@@ -122,6 +122,7 @@ function buildLand(env, k, g) {
     // 이름표는 꼭짓점 평균 위치(해안선처럼 오목한 다각형도 대개 육지 안쪽)
     const cx = land.polygon.reduce((acc, p) => acc + p[0], 0) / land.polygon.length;
     const cy = land.polygon.reduce((acc, p) => acc + p[1], 0) / land.polygon.length;
+    if (!land.name) continue;   // 실제 해도의 이름 없는 육지
     const label = hazardTag(land.name, 'land');
     label.position.copy(toWorld(cx, cy, LAND_HEIGHT + 30));
     g.add(label);
@@ -145,6 +146,7 @@ function buildReefs(env, k, g) {
       rock.userData.role = 'rock';
       g.add(rock);
     }
+    if (rf.label === false) continue;   // 실제 해도의 이름 없는 작은 암초는 이름표를 줄인다
     const label = hazardTag(`${rf.name} · ${rf.top} m`);
     label.position.copy(toWorld(rf.x, rf.y, 46));
     g.add(label);
@@ -169,10 +171,12 @@ function buildObstacles(env, k, g) {
       ring.position.copy(toWorld(ob.x, ob.y, 0.5));
       ring.userData.role = 'danger';
       g.add(ring);
-      const label = hazardTag(`${ob.name}${Number.isFinite(ob.depth) ? ` · ${ob.depth} m` : ''}`);
-      label.position.copy(toWorld(ob.x, ob.y, 40));
-      g.add(label);
-      g.userData.tags[ob.id] = label;
+      if (ob.label !== false) {
+        const label = hazardTag(`${ob.name}${Number.isFinite(ob.depth) ? ` · ${ob.depth} m` : ''}`);
+        label.position.copy(toWorld(ob.x, ob.y, 40));
+        g.add(label);
+        g.userData.tags[ob.id] = label;
+      }
     } else if (Array.isArray(ob.polygon)) {
       const outline = new THREE.LineLoop(
         new THREE.BufferGeometry().setFromPoints(ob.polygon.map(([x, y]) => toWorld(x, y, 1))),
