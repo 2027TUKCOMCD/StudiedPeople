@@ -1,0 +1,40 @@
+{
+  "schema": "spoofguard.log/2",
+  "meta": {
+    "scenario": "headon",
+    "dt": 1,
+    "duration": 2
+  },
+  "runs": {
+    "off": {
+      "frames": [
+        {
+          "t": 0,
+          "own": {
+            "x": 0,
+            "y": 0,
+            "hdg": 0
+          },
+          "gps": {
+            "x": 0,
+            "y": 0
+          },
+          "targets": []
+        },
+        {
+          "t": 1,
+          "own": {
+            "x": 0,
+            "y": 6,
+            "hdg": 0
+          },
+          "gps": {
+            "x": 0,
+            "y": 6
+          },
+          "targets": []
+        }
+      ]
+    }
+  }
+}

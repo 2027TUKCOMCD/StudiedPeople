@@ -1,0 +1,7 @@
+scenario,threshold,rate,detect,delay_median,collision_on,near_on,collision_off,near_off,false_alarm,min_rate,variant
+headon,15,0.5,0.5,60.5,0,0.25,0.75,1,0.25,0.5,
+headon,15,1,1,20,0,0,1,1,0.25,0.5,
+headon,15,1.5,1,12,0,0,1,1,0.25,0.5,
+headon,35,0.5,0,,0.5,1,0.75,1,0,,
+headon,35,1,0.75,80.25,0.25,0.5,1,1,0,,
+headon,35,1.5,1,30,0,0,1,1,0,,
