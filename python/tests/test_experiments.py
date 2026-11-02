@@ -184,9 +184,11 @@ def test_config_requires_core_keys_and_object():
         ex.validate_config({"name": "x", "scenarios": ["headon"]})
     with pytest.raises(ex.ConfigError, match="객체"):
         ex.validate_config([1, 2])
-    # '_'로 시작하는 키는 주석으로 허용, "all"은 전부
+    # '_'로 시작하는 키는 주석으로 허용, "all"은 전부(표본이 저장소에 없는 로컬 시나리오는 빼고)
     cfg = ex.validate_config({**SMALL, "_note": "주석", "scenarios": "all", "spoof_types": "all"})
-    assert cfg["scenarios"] == list(ex.available_scenarios())
+    assert cfg["scenarios"] == [k for k, sc in ex.available_scenarios().items() if not sc.get("local")]
+    assert "oresund" not in cfg["scenarios"]
+    assert ex.validate_config({**SMALL, "scenarios": ["oresund"]})["scenarios"] == ["oresund"]
     assert cfg["spoof_types"] == list(ex.available_spoof_types())
 
 

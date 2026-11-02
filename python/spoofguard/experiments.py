@@ -196,6 +196,14 @@ def _names(v, key, available):
     return list(items)
 
 
+def _scenario_names(v):
+    """"all"은 저장소만으로 돌아가는 시나리오를 고른다. 로컬 시나리오는 이름을 적어야 한다."""
+    scs = available_scenarios()
+    if v == "all":
+        return [k for k, sc in scs.items() if not sc.get("local")]
+    return _names(v, "scenarios", scs)
+
+
 def _numbers(v, key, unit):
     items = _as_list(v, key)
     for x in items:
@@ -273,7 +281,7 @@ def _normalize(config):
     cfg = {
         "name": name.strip(),
         "description": desc,
-        "scenarios": _names(config["scenarios"], "scenarios", available_scenarios()),
+        "scenarios": _scenario_names(config["scenarios"]),
         "spoof_types": _names(config["spoof_types"], "spoof_types", available_spoof_types()),
         "rates": _numbers(config.get("rates", []), "rates", "m/s"),
         "seeds": _seeds(config["seeds"]),

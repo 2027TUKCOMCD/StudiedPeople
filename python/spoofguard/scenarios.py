@@ -82,6 +82,21 @@ SCENARIOS["sf"] = {
     "aim": {"target": None, "side": -1.0, "cap": 300.0},
 }
 
+# 실제 AIS 항적 + 지형 없는 해도. "local"은 원자료를 다시 배포하지 못해 저장소·이미지·미리 계산 데이터에서 빼는 시나리오다.
+# 샘플은 tools/dma_sample.py로 만들고, 타선은 곧게 간 남행 화물선 한 척만 재생한다(실제 상대인 페리와 주변 선박은 뺐다).
+SCENARIOS["oresund"] = {
+    "label": "외레순 횡단 (실제 AIS, 지형 없음)",
+    "rule": "COLREG 제15조 · 자선이 피항선 · 2025-03-12 08:08 CET 실제 항적",
+    "chart": "oresund_flat",
+    # 헬싱보리 쪽에서 헬싱외르 쪽으로 서남서 258°. 타선 뒤 약 370 m를 지나 공격이 없으면 회피도 위반도 없도록 놓았다.
+    # 여유가 270 m이면 공격이 없어도 시드 12개 중 3개에서 규칙 위반이 난다.
+    "route": ((2459.0, 778.0), (-1061.0, 28.0)),
+    "ais": "oresund_helsingor",
+    "local": True,
+    "spoof_start": 60.0,
+    "aim": {"target": None, "side": -1.0, "cap": 540.0},
+}
+
 _CACHE = {}
 
 

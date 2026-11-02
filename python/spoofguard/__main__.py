@@ -42,6 +42,8 @@ def _precompute(outdir):
     os.makedirs(os.path.join(outdir, "replay"), exist_ok=True)
     os.makedirs(os.path.join(outdir, "curve"), exist_ok=True)
     for sc in SCENARIOS:
+        if SCENARIOS[sc].get("local"):
+            continue
         for sp in BASIC_SPOOFS:
             _write(to_json(simulate(sc, sp, 1.5, DEFAULT_SEED, avoidance=True)),
                    os.path.join(outdir, "replay", f"{sc}-{sp}.json"))
