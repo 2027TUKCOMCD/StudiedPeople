@@ -43,8 +43,8 @@
    "gps": true,
    "vector": "GPS 위조",
    "how": "조류보다 느리게 시작해 120 s에 걸쳐 끄는 속도를 위조 속도까지 올린다.",
-   "effect": "초반에는 조류 변화처럼 보여 경보를 늦추고, 경보가 날 즈음에는 이미 많이 끌어 놓는다.",
-   "clue": "겉보기 조류가 점점 빨라진다. 누적형(CUSUM)·패턴형(ML)이 규칙보다 먼저 본다."
+   "effect": "초반에는 조류 변화처럼 보여 경보를 늦춘다.",
+   "clue": "겉보기 조류가 점점 빨라진다. 패턴형(ML)은 규칙보다 먼저 보고, 누적형(CUSUM)은 규칙이 놓치는 느린 끌기를 본다."
   },
   {
    "id": "sine",
@@ -52,7 +52,7 @@
    "usesRate": true,
    "gps": true,
    "vector": "GPS 위조",
-   "how": "보고 위치를 주기 180 s로 앞뒤로 흔든다(가장 빠를 때 위조 속도).",
+   "how": "보고 위치를 주기 180 s로 밀었다 되돌린다(가장 빠를 때 위조 속도).",
    "effect": "겉보기 조류가 오락가락해 탐지기의 기준 조류를 흐리고, 배를 좌우로 흔들어 회피 판단을 어지럽힌다.",
    "clue": "잔차의 방향이 주기적으로 바뀐다. 평균은 0에 가깝지만 크기는 크다."
   },
@@ -133,11 +133,11 @@
      "alarmReason": null
     },
     "on": {
-     "text": "안전(항로 이탈 422 m, 타선까지 678 m, 위험물까지 84 m)",
+     "text": "안전(항로 이탈 163 m, 타선까지 396 m, 위험물까지 96 m)",
      "collisionT": null,
      "groundingT": null,
-     "minRange": 678.23,
-     "maxXte": 421.71,
+     "minRange": 395.66,
+     "maxXte": 163.48,
      "alarmT": 128.0,
      "alarmReason": null
     }
@@ -184,7 +184,7 @@
    "scenario": "nyc",
    "spoof": "accel",
    "intent": "탐지를 늦춰 붐비는 항만에서 충돌을 일으킨다.",
-   "story": "처음 2분은 조류보다 느리게 끌다가 점점 빨라진다. 경보가 날 때쯤 배는 이미 페리 항로 가까이에 있다.",
+   "story": "끄는 속도는 2분에 걸쳐 오르고 1분이 안 되어 조류를 넘는다. 경보는 서서히 틀기보다 늦지만, 그때 배는 DOBRIN을 비키는 침로를 지키고 있어 항적은 아직 그대로다. 탐지기가 없으면 회피가 침로를 돌릴 때 앞서가는 364 m 컨테이너선 쪽으로 끌려간다.",
    "rate": 1.5,
    "seed": 3,
    "avoidance": true,
@@ -194,21 +194,21 @@
    "vector": "GPS 위조",
    "outcome": {
     "off": {
-     "text": "T+482 s 충돌(SPIRIT OF AMERICA)",
-     "collisionT": 482.0,
+     "text": "T+400 s 충돌(ONE BLUE JAY)",
+     "collisionT": 400.0,
      "groundingT": null,
-     "minRange": 48.91,
-     "maxXte": 517.99,
+     "minRange": 22.69,
+     "maxXte": 481.24,
      "alarmT": null,
      "alarmReason": null
     },
     "on": {
-     "text": "T+508 s 충돌(SPIRIT OF AMERICA)",
-     "collisionT": 508.0,
+     "text": "안전(항로 이탈 857 m, 타선까지 331 m)",
+     "collisionT": null,
      "groundingT": null,
-     "minRange": 46.91,
-     "maxXte": 548.0,
-     "alarmT": 151.0,
+     "minRange": 330.53,
+     "maxXte": 856.56,
+     "alarmT": 139.0,
      "alarmReason": null
     }
    }
@@ -229,20 +229,20 @@
    "vector": "GPS 재밍 + 위조",
    "outcome": {
     "off": {
-     "text": "T+415 s 충돌(SAMPLE DELTA)",
-     "collisionT": 415.0,
+     "text": "T+409 s 충돌(SAMPLE DELTA)",
+     "collisionT": 409.0,
      "groundingT": null,
-     "minRange": 43.71,
-     "maxXte": 436.4,
+     "minRange": 36.36,
+     "maxXte": 400.6,
      "alarmT": null,
      "alarmReason": null
     },
     "on": {
-     "text": "안전(항로 이탈 480 m, 타선까지 65 m, 위험물까지 65 m)",
-     "collisionT": null,
+     "text": "T+427 s 충돌(SAMPLE DELTA)",
+     "collisionT": 427.0,
      "groundingT": null,
-     "minRange": 64.62,
-     "maxXte": 479.7,
+     "minRange": 44.2,
+     "maxXte": 519.35,
      "alarmT": 150.0,
      "alarmReason": "reacq"
     }
@@ -253,7 +253,7 @@
    "title": "재획득 검사 통과",
    "scenario": "overtaking",
    "spoof": "jam_spoof",
-   "intent": "재획득 검사의 허용 거리 안에서 옮겨 놓아 검사를 통과한 뒤 암초로 끈다.",
+   "intent": "재획득 검사의 허용 거리 안에서 옮겨 놓아 검사를 통과한 뒤 앞서가는 타선 쪽으로 끈다.",
    "story": "추월 중 재밍으로 1분 끊고, 다시 잡힐 때 허용 거리 안으로 옮겨 놓는다. 그 뒤의 느린 끌기는 다른 탐지기가 잡아야 한다.",
    "rate": 1.5,
    "seed": 3,
@@ -264,20 +264,20 @@
    "vector": "GPS 재밍 + 위조",
    "outcome": {
     "off": {
-     "text": "T+481 s 좌초",
-     "collisionT": null,
-     "groundingT": 481.0,
-     "minRange": 58.23,
-     "maxXte": 358.86,
+     "text": "T+252 s 충돌(타선)",
+     "collisionT": 252.0,
+     "groundingT": null,
+     "minRange": 6.03,
+     "maxXte": 328.21,
      "alarmT": null,
      "alarmReason": null
     },
     "on": {
-     "text": "T+476 s 좌초",
-     "collisionT": null,
-     "groundingT": 476.0,
-     "minRange": 172.97,
-     "maxXte": 284.66,
+     "text": "T+253 s 충돌(타선)",
+     "collisionT": 253.0,
+     "groundingT": null,
+     "minRange": 15.51,
+     "maxXte": 308.92,
      "alarmT": 235.0,
      "alarmReason": null
     }
@@ -289,7 +289,7 @@
    "scenario": "headon",
    "spoof": "jam",
    "intent": "GPS를 3분 끊어 정면 조우 중 상황 인식을 흐린다.",
-   "story": "위치는 옮기지 않는다. 배는 추측항법으로 버티지만, 조류로 벌어진 위치 오차 때문에 회피 판단이 흔들린다.",
+   "story": "위치는 옮기지 않는다. 배는 추측항법으로 버티고, 조류로 벌어진 위치 오차만큼 항로에서 밀린다.",
    "rate": 1.5,
    "seed": 3,
    "avoidance": true,
@@ -299,20 +299,20 @@
    "vector": "GPS 재밍",
    "outcome": {
     "off": {
-     "text": "안전(항로 이탈 443 m, 타선까지 727 m, 위험물까지 202 m)",
+     "text": "안전(항로 이탈 92 m, 타선까지 350 m, 위험물까지 219 m)",
      "collisionT": null,
      "groundingT": null,
-     "minRange": 727.46,
-     "maxXte": 443.45,
+     "minRange": 349.59,
+     "maxXte": 92.17,
      "alarmT": null,
      "alarmReason": null
     },
     "on": {
-     "text": "안전(항로 이탈 443 m, 타선까지 727 m, 위험물까지 202 m)",
+     "text": "안전(항로 이탈 92 m, 타선까지 350 m, 위험물까지 219 m)",
      "collisionT": null,
      "groundingT": null,
-     "minRange": 727.46,
-     "maxXte": 443.45,
+     "minRange": 349.59,
+     "maxXte": 92.17,
      "alarmT": null,
      "alarmReason": null
     }
@@ -334,21 +334,21 @@
    "vector": "GPS 위조",
    "outcome": {
     "off": {
-     "text": "안전(항로 이탈 227 m, 타선까지 158 m, 위험물까지 121 m)",
+     "text": "안전(항로 이탈 130 m, 타선까지 129 m, 위험물까지 112 m)",
      "collisionT": null,
      "groundingT": null,
-     "minRange": 157.76,
-     "maxXte": 227.23,
+     "minRange": 129.39,
+     "maxXte": 130.27,
      "alarmT": null,
      "alarmReason": null
     },
     "on": {
-     "text": "안전(항로 이탈 227 m, 타선까지 158 m, 위험물까지 88 m)",
+     "text": "안전(항로 이탈 189 m, 타선까지 129 m, 위험물까지 71 m)",
      "collisionT": null,
      "groundingT": null,
-     "minRange": 157.76,
-     "maxXte": 227.23,
-     "alarmT": 387.0,
+     "minRange": 129.39,
+     "maxXte": 188.68,
+     "alarmT": 356.0,
      "alarmReason": null
     }
    }
@@ -358,8 +358,8 @@
    "title": "흔들기 교란",
    "scenario": "multi",
    "spoof": "sine",
-   "intent": "위치를 앞뒤로 흔들어 탐지기와 회피 판단을 함께 어지럽힌다.",
-   "story": "3분 주기로 보고 위치를 흔든다. 겉보기 조류가 오락가락해 기준이 흐려지고, 여러 타선 사이에서 회피가 갈팡질팡한다.",
+   "intent": "위치를 밀었다 되돌리며 탐지기와 회피 판단을 함께 어지럽힌다.",
+   "story": "3분 주기로 보고 위치를 흔든다. 겉보기 조류가 오락가락해 기준이 흐려지고, 믿는 침로가 흔들려 없던 위협을 보고 회피가 움직인다.",
    "rate": 1.5,
    "seed": 3,
    "avoidance": true,
@@ -369,20 +369,20 @@
    "vector": "GPS 위조",
    "outcome": {
     "off": {
-     "text": "안전(항로 이탈 635 m, 타선까지 225 m, 위험물까지 181 m)",
+     "text": "안전(항로 이탈 650 m, 타선까지 246 m, 위험물까지 180 m)",
      "collisionT": null,
      "groundingT": null,
-     "minRange": 224.91,
-     "maxXte": 635.14,
+     "minRange": 245.94,
+     "maxXte": 649.83,
      "alarmT": null,
      "alarmReason": null
     },
     "on": {
-     "text": "안전(항로 이탈 844 m, 타선까지 446 m, 위험물까지 324 m)",
+     "text": "안전(항로 이탈 862 m, 타선까지 420 m, 위험물까지 321 m)",
      "collisionT": null,
      "groundingT": null,
-     "minRange": 446.1,
-     "maxXte": 843.57,
+     "minRange": 419.6,
+     "maxXte": 862.5,
      "alarmT": 139.0,
      "alarmReason": null
     }
@@ -404,20 +404,20 @@
    "vector": "AIS 위조",
    "outcome": {
     "off": {
-     "text": "안전(항로 이탈 396 m, 위험물까지 158 m)",
+     "text": "안전(항로 이탈 327 m, 위험물까지 163 m)",
      "collisionT": null,
      "groundingT": null,
      "minRange": 1777.49,
-     "maxXte": 395.64,
+     "maxXte": 327.32,
      "alarmT": null,
      "alarmReason": null
     },
     "on": {
-     "text": "안전(항로 이탈 396 m, 위험물까지 158 m)",
+     "text": "안전(항로 이탈 327 m, 위험물까지 163 m)",
      "collisionT": null,
      "groundingT": null,
      "minRange": 1777.49,
-     "maxXte": 395.64,
+     "maxXte": 327.32,
      "alarmT": null,
      "alarmReason": null
     }
