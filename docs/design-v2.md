@@ -120,7 +120,7 @@ ENCOUNTER_LABELS = {"headon": "정면 조우", ...}
 
 def cpa_tcpa(own_pos, own_vel, tgt_pos, tgt_vel) -> tuple[np.ndarray, np.ndarray]   # dcpa(m), tcpa(s)
 def relative_bearing(own_pos, own_hdg, tgt_pos) -> np.ndarray                      # 0~360
-def classify(own_pos, own_hdg, own_vel, tgt_pos, tgt_hdg, tgt_vel) -> np.ndarray   # ENCOUNTERS 인덱스(int)
+def classify(own_pos, own_hdg, own_vel, tgt_pos, tgt_hdg, tgt_vel) -> np.ndarray   # ENCOUNTERS 인덱스(int). tgt_hdg는 타선의 이동 방향(AIS는 COG)
 
 class ColregMonitor:
     def __init__(self, n_runs: int, n_targets: int, params: dict | None = None, record_events: bool = False): ...
@@ -152,8 +152,8 @@ def read_ais_csv(source) -> list[dict]   # NOAA MarineCadastre 열(MMSI, BaseDat
                                            # 또는 최소 열(mmsi, timestamp, lat, lon, sog, cog, heading, name)
 def latlon_to_enu(lat, lon, lat0, lon0) -> tuple[np.ndarray, np.ndarray]
 def enu_to_latlon(x, y, lat0, lon0) -> tuple[np.ndarray, np.ndarray]
-def build_tracks(rows, lat0, lon0, t_start, duration, dt, max_gap=180.0) -> list[dict]
-    # 각 dict: id, mmsi, name, length, x, y, hdg, sog, valid (길이 n+1 numpy 배열)
+def build_tracks(rows, lat0, lon0, t_start, duration, dt, max_gap=180.0, extrap=EXTRAP_S) -> list[dict]
+    # 각 dict: id, mmsi, name, length, x, y, hdg, cog, sog, valid (길이 n+1 numpy 배열). hdg는 화면의 선체 방향, 이동 방향은 cog
 def load_sample(name="busan_approach") -> dict   # {"origin": (lat0, lon0), "t_start": epoch_s, "rows": [...]} 패키지 샘플
 ```
 
