@@ -1,3 +1,4 @@
+import importlib.util
 import io
 import math
 import os
@@ -310,3 +311,18 @@ def test_still_vessel_stays_on_screen_between_sparse_reports():
 def test_moving_vessel_still_drops_out_during_a_long_gap():
     tr = ais.build_tracks(_moored_rows(184.0, drift_per_report=500.0), LAT0, LON0, T0, 900, 1.0)[0]
     assert not tr["valid"].all()
+
+
+def test_sample_selection_stops_the_own_ship_at_the_route_end():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "ais_sample.py")
+    spec = importlib.util.spec_from_file_location("ais_sample", path)
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    lat, lon = ais.enu_to_latlon(np.zeros(11), np.full(11, 700.0), LAT0, LON0)      # 항로 끝에서 100 m 더 간 곳
+    lines = ["mmsi,timestamp,lat,lon,sog,cog,heading,name"]
+    lines += [f"1,{T0 + 60.0 * k},{lat[k]:.7f},{lon[k]:.7f},0.0,0.0,511,PAST END" for k in range(11)]
+    rows = ais.read_ais_csv("\n".join(lines) + "\n")
+    chart = {"origin": {"lat": LAT0, "lon": LON0}}
+    picks = tool.select(rows, chart, "2024-05-01T09:00:00Z", [[0.0, 0.0], [0.0, 600.0]], 500.0, 5, 600.0)
+    assert [p["name"] for p in picks] == ["PAST END"]
+    assert picks[0]["cpa"] == pytest.approx(100.0, abs=2.0)

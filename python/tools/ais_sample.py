@@ -2,8 +2,8 @@
 
 1. 일별 파일(zip, 약 350 MB)을 받으며 바로 풀어 해도 범위 안의 행만 남긴다(results/ais-cache/에 캐시).
    원본 zip은 디스크에 남기지 않는다. curl과 tar(bsdtar 또는 GNU tar)가 필요하다.
-2. 시작 시각부터 540 s 동안 자선이 계획 항로를 6 m/s로 갈 때, 그 경로에 가장 가까이 오는 거리(CPA)가
-   max_cpa 안인 선박을 가까운 순으로 max_vessels척 고른다.
+2. 시작 시각부터 시나리오의 평가 길이(scenarios.py의 "duration") 동안 자선이 계획 항로를 6 m/s로 갈 때,
+   그 경로에 가장 가까이 오는 거리(CPA)가 max_cpa 안인 선박을 가까운 순으로 max_vessels척 고른다.
 3. 고른 선박의 보고(시작 1분 전 ~ 끝 1분 뒤)를 NOAA 열 그대로 쓴다.
 
 NOAA AIS는 미국 정부 자료(퍼블릭 도메인)이고 2015년 이후 일별 파일은 선박마다 1분 간격으로 걸러져 있다.
@@ -26,23 +26,26 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from spoofguard import ais  # noqa: E402
+from spoofguard.scenarios import SCENARIOS  # noqa: E402
 
 CACHE = os.path.join(HERE, "..", "..", "results", "ais-cache")
 CHARTS = os.path.join(HERE, "..", "spoofguard", "charts")
 NOAA = "https://coast.noaa.gov/htdata/CMSP/AISDataHandler/{year}/AIS_{date}.zip"
 OWN_SPEED = 6.0
-DURATION = 540.0
+MIN_SEEN = 270.0      # s, 창 안에서 이만큼은 보고가 있는 선박만 고른다
 
 SPECS = {
     "nyc_upper_bay": {
+        "scenario": "nyc",
         "chart": "nyc_upper_bay",
         "date": "2023-06-01",
         "start": "2023-06-01T18:02:00Z",          # 현지 14:02(동부 서머타임)
         "route": [[-1000.0, -1300.0], [-300.0, 3300.0]],
         "max_cpa": 500.0,
-        "max_vessels": 10,
+        "max_vessels": 20,
     },
     "sf_golden_gate": {
+        "scenario": "sf",
         "chart": "sf_golden_gate",
         "date": "2023-06-01",
         "start": "2023-06-01T12:56:00Z",          # 현지 05:56(태평양 서머타임)
@@ -94,18 +97,18 @@ def fetch_day(date, name, chart):
     return path
 
 
-def select(rows, chart, start, route, max_cpa, max_vessels, dt=5.0):
-    """자선 계획 경로(항로 시작점에서 OWN_SPEED)에 가장 가까이 오는 선박을 고른다."""
+def select(rows, chart, start, route, max_cpa, max_vessels, duration, dt=5.0):
+    """자선 계획 경로(항로 시작점에서 OWN_SPEED, 항로 끝에서 멈춤)에 가장 가까이 오는 선박을 고른다."""
     lat0, lon0 = chart["origin"]["lat"], chart["origin"]["lon"]
-    tracks = ais.build_tracks(rows, lat0, lon0, ais.parse_time(start), DURATION, dt)
+    tracks = ais.build_tracks(rows, lat0, lon0, ais.parse_time(start), duration, dt)
     (ax, ay), (bx, by) = route
     length = math.hypot(bx - ax, by - ay)
     t = np.arange(len(tracks[0]["x"])) * dt if tracks else np.zeros(0)
-    own = np.array([ax, ay]) + OWN_SPEED * t[:, None] * np.array([(bx - ax) / length, (by - ay) / length])
+    own = np.array([ax, ay]) + np.minimum(OWN_SPEED * t, length)[:, None] * np.array([(bx - ax) / length, (by - ay) / length])
     picks = []
     for tr in tracks:
         v = tr["valid"]
-        if v.sum() < 0.5 * v.size:
+        if v.sum() * dt < MIN_SEEN:
             continue
         d = np.where(v, np.hypot(tr["x"] - own[:, 0], tr["y"] - own[:, 1]), np.inf)
         k = int(np.argmin(d))
@@ -116,7 +119,7 @@ def select(rows, chart, start, route, max_cpa, max_vessels, dt=5.0):
     return picks[:max_vessels]
 
 
-def write_sample(src_path, picks, start, out_path):
+def write_sample(src_path, picks, start, duration, out_path):
     t0 = ais.parse_time(start)
     keep = {p["mmsi"] for p in picks}
     n = 0
@@ -125,7 +128,7 @@ def write_sample(src_path, picks, start, out_path):
         w = csv.writer(out, lineterminator="\n")
         w.writerow(next(r))
         for row in r:
-            if row[0] in keep and t0 - 60 <= ais.parse_time(row[1]) <= t0 + DURATION + 60:
+            if row[0] in keep and t0 - 60 <= ais.parse_time(row[1]) <= t0 + duration + 60:
                 w.writerow(row)
                 n += 1
     return n
@@ -148,9 +151,10 @@ def main(argv=None):
         chart = json.load(fh)
     src = fetch_day(spec["date"], spec["chart"], chart)
     rows = ais.read_ais_csv(src)
-    picks = select(rows, chart, spec["start"], spec["route"], spec["max_cpa"], spec["max_vessels"])
+    duration = SCENARIOS[spec["scenario"]]["duration"]
+    picks = select(rows, chart, spec["start"], spec["route"], spec["max_cpa"], spec["max_vessels"], duration)
     out = os.path.join(ais.SAMPLE_DIR, f"{a.name}.csv")
-    n = write_sample(src, picks, spec["start"], out)
+    n = write_sample(src, picks, spec["start"], duration, out)
     for p in picks:
         print(f"  {p['mmsi']} {p['name'] or '-':<22} CPA {p['cpa']:5.0f} m @ {p['tcpa']:3.0f} s  최대 {p['sog']:.1f} m/s",
               file=sys.stderr)
