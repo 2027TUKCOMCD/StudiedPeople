@@ -184,7 +184,7 @@
    "scenario": "nyc",
    "spoof": "accel",
    "intent": "탐지를 늦춰 붐비는 항만에서 충돌을 일으킨다.",
-   "story": "끄는 속도는 2분에 걸쳐 오르고 1분이 안 되어 조류를 넘는다. 경보는 서서히 틀기보다 늦지만, 그때 배는 DOBRIN을 비키는 침로를 지키고 있어 항적은 아직 그대로다. 탐지기가 없으면 회피가 침로를 돌릴 때 앞서가는 364 m 컨테이너선 쪽으로 끌려간다.",
+   "story": "끄는 속도는 2분에 걸쳐 오르고 1분이 안 되어 조류를 넘는다. 경보는 서서히 틀기보다 늦지만, 그때 배는 DOBRIN을 비키는 침로를 지키고 있어 항적은 아직 그대로다. 탐지기가 없으면 정박한 LINCOLN SEA 옆 76 m까지 끌려가지만, 이 시드에서는 부딪히지 않고 항로 끝에 닿는다.",
    "rate": 1.5,
    "seed": 3,
    "avoidance": true,
@@ -194,20 +194,20 @@
    "vector": "GPS 위조",
    "outcome": {
     "off": {
-     "text": "T+400 s 충돌(ONE BLUE JAY)",
-     "collisionT": 400.0,
+     "text": "안전(항로 이탈 816 m, 타선까지 76 m)",
+     "collisionT": null,
      "groundingT": null,
-     "minRange": 22.69,
-     "maxXte": 481.24,
+     "minRange": 75.85,
+     "maxXte": 815.82,
      "alarmT": null,
      "alarmReason": null
     },
     "on": {
-     "text": "안전(항로 이탈 857 m, 타선까지 331 m)",
+     "text": "안전(항로 이탈 911 m, 타선까지 109 m)",
      "collisionT": null,
      "groundingT": null,
-     "minRange": 330.53,
-     "maxXte": 856.56,
+     "minRange": 108.97,
+     "maxXte": 911.22,
      "alarmT": 139.0,
      "alarmReason": null
     }

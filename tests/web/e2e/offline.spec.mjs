@@ -119,19 +119,19 @@ test.describe('오프라인 모드 (Pyodide 차단)', () => {
     expect(errors).toEqual([]);
   });
 
-  test('실제 해역 시나리오(뉴욕항): NOAA 해도·AIS로 OFF는 컨테이너선과 충돌하고 ON은 피한다', async ({ page, errors }) => {
+  test('실제 해역 시나리오(뉴욕항): NOAA 해도·AIS로 OFF는 예인선과 충돌하고 ON은 피한다', async ({ page, errors }) => {
     await openViewer(page);
     await choose(page, 'sc-nyc');
     const caption = page.locator('#summaryCaption');
     await expect(caption).toContainText('뉴욕항');
     await expect(caption).toContainText('NOAA ENC');
-    await expect(caption).toContainText('타선 9척');
+    await expect(caption).toContainText('타선 13척');
     const rows = page.locator('#summaryBody tr');
     const result = rows.filter({ has: page.locator('th', { hasText: /^결과$/ }) }).locator('td');
     await expect(result.nth(0)).toContainText('충돌');
     await expect(result.nth(1)).not.toContainText('충돌');
     const target = rows.filter({ has: page.locator('th', { hasText: '충돌 대상' }) }).locator('td');
-    await expect(target.nth(0)).toContainText('ONE BLUE JAY');
+    await expect(target.nth(0)).toContainText('MISTER T');
     await expect(page.locator('#eventLog-off')).toContainText('DOBRIN');           // 위조 전에 시작한 출항선 회피
     await choose(page, 'sc-sf');
     await expect(caption).toContainText('금문교');
