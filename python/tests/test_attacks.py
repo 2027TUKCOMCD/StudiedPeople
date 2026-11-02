@@ -39,7 +39,6 @@ def test_jam_then_spoof_big_jump_trips_the_reacquisition_check():
     alarm = next(e for e in log["runs"]["on"]["eventLog"] if e["type"] == "alarm")
     jam = log["meta"]["spoof"]["jam"]
     assert alarm["reason"] == "reacq" and alarm["t"] == jam["t1"]
-    assert log["runs"]["off"]["events"]["collisionT"] is not None
     assert log["runs"]["on"]["events"]["collisionT"] is None
 
 

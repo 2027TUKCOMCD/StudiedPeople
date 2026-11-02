@@ -6,6 +6,9 @@ import numpy as np
 import pytest
 
 from spoofguard import ais
+from spoofguard.colreg import ColregMonitor
+from spoofguard.scenarios import scenario_targets
+from spoofguard.sim import make_noise, run_batch
 
 LAT0, LON0 = 35.05, 129.10
 T0 = 1714554000.0   # 2024-05-01T09:00:00Z
@@ -150,6 +153,59 @@ def test_build_tracks_interpolates_extrapolates_and_marks_gaps():
     assert b["valid"][:131].all() and not b["valid"][131:].any()
     assert np.allclose(b["hdg"][b["valid"]], 90.0)         # Heading 없으면 COG
     assert abs(b["x"][50] - 250.0) < 0.05 and abs(b["y"][50] + 50.0) < 0.05
+
+
+def test_build_tracks_course_comes_from_cog_not_heading():
+    rows = _rows_moving_east("440000041", [0, 100], heading=270.0, cog=90.0)     # 양끝 페리: 선수와 반대로 간다
+    tr = ais.build_tracks(rows, LAT0, LON0, T0, 100, 1.0)[0]
+    assert np.allclose(tr["hdg"][tr["valid"]], 270.0)
+    assert np.allclose(tr["cog"][tr["valid"]], 90.0)
+
+
+def test_build_tracks_missing_cog_uses_movement_not_heading():
+    rows = _rows_moving_east("440000042", [0, 100], heading=270.0, cog=None)
+    tr = ais.build_tracks(rows, LAT0, LON0, T0, 100, 1.0)[0]
+    assert abs(ais._wrap180(tr["cog"][50] - 90.0)) < 1.0
+
+
+def test_build_tracks_still_vessel_ignores_noisy_cog():
+    rows = _rows_moving_east("440000043", [0, 100], speed=0.0, heading=205.0, cog=17.0)
+    tr = ais.build_tracks(rows, LAT0, LON0, T0, 100, 1.0)[0]
+    assert np.allclose(tr["cog"][tr["valid"]], 205.0)
+
+
+@pytest.mark.parametrize("scenario", ["nyc", "sf", "multi"])
+def test_target_velocity_follows_the_recorded_track(monkeypatch, scenario):
+    """시뮬레이터가 쓰는 타선 속도는 항적이 실제로 움직인 방향과 맞아야 한다(양끝 페리·옆으로 가는 예인선 포함)."""
+    seen = []
+    update = ColregMonitor.update
+
+    def spy(self, t, own_pos, own_hdg, own_vel, tgt_pos, tgt_course, tgt_vel, tgt_valid):
+        seen.append((np.array(tgt_course[0]), np.array(tgt_vel[0])))
+        update(self, t, own_pos, own_hdg, own_vel, tgt_pos, tgt_course, tgt_vel, tgt_valid)
+
+    monkeypatch.setattr(ColregMonitor, "update", spy)
+    run_batch(scenario, "none", 0.0, np.arange(1), False, make_noise(range(1, 2), 540, "random"), avoidance=False)
+    course = np.stack([c for c, _ in seen], axis=1)
+    vel = np.stack([v for _, v in seen], axis=1)                   # (타선, 시간, 2)
+
+    trk = scenario_targets(scenario, 1.0, 540)
+    vx, vy = vel[..., 0], vel[..., 1]
+    dx, dy = np.gradient(trk["x"], axis=1), np.gradient(trk["y"], axis=1)
+    moving = trk["valid"] & (trk["sog"] > 2.0) & (np.hypot(dx, dy) > 1.0)
+    angle = np.degrees(np.abs(np.arctan2(vx * dy - vy * dx, vx * dx + vy * dy)))
+    assert moving.sum() > 500
+    assert np.percentile(angle[moving], 95) < 90.0
+    # COLREG 판정이 받는 침로도 같은 이동 방향이다(선수 방향이 아니다)
+    off = (course - np.degrees(np.arctan2(vx, vy)) + 180.0) % 360.0 - 180.0
+    assert np.abs(off[moving]).max() < 1e-6
+
+
+def test_build_tracks_missing_cog_without_movement_uses_heading():
+    rows = _rows_moving_east("440000044", [0, 100], speed=8.0, heading=270.0, cog=None)
+    rows[1]["lat"], rows[1]["lon"] = rows[0]["lat"], rows[0]["lon"]
+    tr = ais.build_tracks(rows, LAT0, LON0, T0, 100, 1.0)[0]
+    assert np.allclose(tr["cog"][tr["valid"]], 270.0)
 
 
 def test_build_tracks_heading_interpolates_through_north():

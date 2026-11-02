@@ -21,6 +21,7 @@ import numpy as np
 
 KN = 1852.0 / 3600.0   # 1노트 = m/s
 EXTRAP_S = 30.0        # 마지막 보고 뒤 COG/SOG로 내다보는 최대 시간(s)
+STILL_SOG = 0.3        # m/s, 이보다 느리면 COG는 잡음이라 이동 방향으로 쓰지 않는다
 
 # WGS84 타원체
 _A = 6378137.0
@@ -257,12 +258,14 @@ def build_tracks(rows, lat0, lon0, t_start, duration, dt, max_gap=180.0, extrap=
     """AIS 행을 MMSI별 항적으로 만든다. 시간 격자는 t_start + i·dt (i = 0..n, n = duration/dt).
 
     - 보고 사이 위치·속력은 선형 보간, 침로는 짧은 쪽으로 보간한다.
-    - 침로(hdg)는 Heading이 있으면 Heading, 없으면 COG. sog는 m/s.
+    - 선수 방향(hdg)은 Heading이 있으면 Heading, 없으면 COG. sog는 m/s.
+    - 이동 방향(cog)은 COG, 없으면 보고 사이 이동 방향. Heading은 선체가 향한 쪽이라 쓰지 않는다
+      (양끝 페리는 뒤로 가는 쪽이 Heading이고, 끄는 예인선은 옆으로 간다). 느린 배는 hdg를 쓴다.
     - 첫 보고 전, max_gap보다 긴 보고 공백, 마지막 보고 뒤는 valid=False. 다만 보고 직후
       extrap초까지는 COG/SOG로 내다본다(valid=True).
-    - valid=False인 칸의 x, y, hdg는 가장 가까운 유효 값을 유지하고 sog는 0이다(NaN 없음).
+    - valid=False인 칸의 x, y, hdg, cog는 가장 가까운 유효 값을 유지하고 sog는 0이다(NaN 없음).
     - 시간 창 안에 유효한 칸이 하나도 없는 선박은 빠진다. 결과는 MMSI 순.
-    반환: [{"id", "mmsi", "name", "length", "x", "y", "hdg", "sog", "valid"}] (배열 길이 n+1)
+    반환: [{"id", "mmsi", "name", "length", "x", "y", "hdg", "cog", "sog", "valid"}] (배열 길이 n+1)
     """
     n = int(round(duration / dt))
     tt = np.arange(n + 1) * float(dt)          # t_start 기준 상대 시각
@@ -299,8 +302,9 @@ def build_tracks(rows, lat0, lon0, t_start, duration, dt, max_gap=180.0, extrap=
             move_hdg, move_spd = np.zeros(1), np.zeros(1)
         hdg_r = _fill_nearest(hdg_r)
         hdg_r = np.where(np.isnan(hdg_r), move_hdg, hdg_r)
-        cog_r = np.where(np.isnan(cog_r), hdg_r, cog_r)
+        cog_r = np.where(np.isnan(cog_r), np.where(move_spd > 0.0, move_hdg, hdg_r), cog_r)
         sog_r = np.where(np.isnan(sog_r), move_spd, sog_r)
+        cog_r = np.where(sog_r < STILL_SOG, hdg_r, cog_r)
 
         k = np.searchsorted(ts, tt, side="right") - 1      # 직전 보고
         kc, k1 = np.clip(k, 0, m - 1), np.clip(k + 1, 0, m - 1)
@@ -315,6 +319,7 @@ def build_tracks(rows, lat0, lon0, t_start, duration, dt, max_gap=180.0, extrap=
         x = np.where(interp, xs[kc] + w * (xs[k1] - xs[kc]), xs[kc] + sog_r[kc] * np.sin(c) * since)
         y = np.where(interp, ys[kc] + w * (ys[k1] - ys[kc]), ys[kc] + sog_r[kc] * np.cos(c) * since)
         hdg = np.where(interp, (hdg_r[kc] + w * _wrap180(hdg_r[k1] - hdg_r[kc])) % 360.0, hdg_r[kc])
+        cog = np.where(interp, (cog_r[kc] + w * _wrap180(cog_r[k1] - cog_r[kc])) % 360.0, cog_r[kc])
         sog = np.where(interp, sog_r[kc] + w * (sog_r[k1] - sog_r[kc]), sog_r[kc])
         if not valid.any():
             continue
@@ -332,6 +337,7 @@ def build_tracks(rows, lat0, lon0, t_start, duration, dt, max_gap=180.0, extrap=
             "x": x[hold],
             "y": y[hold],
             "hdg": hdg[hold],
+            "cog": cog[hold],
             "sog": np.where(valid, sog, 0.0),
             "valid": valid,
         })

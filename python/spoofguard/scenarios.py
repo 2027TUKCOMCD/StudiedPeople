@@ -86,7 +86,10 @@ _CACHE = {}
 
 
 def scenario_targets(name, dt, duration):
-    """시나리오의 타선 항적: (meta 목록, x, y, hdg, sog, valid 배열 [N, n+1]), 원점, aim."""
+    """시나리오의 타선 항적: (meta 목록, x, y, hdg, cog, sog, valid 배열 [N, n+1]), 원점, aim.
+
+    hdg는 화면에 그릴 선수 방향이고, 속도와 COLREG 판정은 이동 방향 cog를 쓴다.
+    """
     key = (name, dt, duration)
     if key in _CACHE:
         return _CACHE[key]
@@ -105,6 +108,7 @@ def scenario_targets(name, dt, duration):
         x = np.stack([tr["x"] for tr in tracks])
         y = np.stack([tr["y"] for tr in tracks])
         hdg = np.stack([tr["hdg"] for tr in tracks])
+        cog = np.stack([tr["cog"] for tr in tracks])
         sog = np.stack([tr["sog"] for tr in tracks])
         valid = np.stack([tr["valid"] for tr in tracks]).astype(bool)
         origin = {"lat": float(lat0), "lon": float(lon0)}
@@ -119,7 +123,9 @@ def scenario_targets(name, dt, duration):
             ss.append(np.full(n + 1, float(tg["speed"])))
             meta.append({"id": tg["id"], "name": tg["name"], "source": "synthetic", "mmsi": None, "length": tg["length"]})
         x, y, hdg, sog = np.stack(xs), np.stack(ys), np.stack(hs), np.stack(ss)
+        cog = hdg
         valid = np.ones_like(x, dtype=bool)
-    out = {"meta": meta, "x": x, "y": y, "hdg": hdg, "sog": sog, "valid": valid, "origin": origin, "aim": aim}
+    out = {"meta": meta, "x": x, "y": y, "hdg": hdg, "cog": cog, "sog": sog, "valid": valid, "origin": origin,
+           "aim": aim}
     _CACHE[key] = out
     return out

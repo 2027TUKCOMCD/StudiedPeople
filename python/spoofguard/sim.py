@@ -385,10 +385,12 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
         # 타선: 항적 배열에서 읽고, 충돌한 타선만 실행별 상태로 바꾼다.
         base_pos = np.stack([trk["x"][:, i], trk["y"][:, i]], axis=1)
         base_hdg = trk["hdg"][:, i]
-        base_vel = trk["sog"][:, i][:, None] * _unit(base_hdg)
+        base_cog = trk["cog"][:, i]
+        base_vel = trk["sog"][:, i][:, None] * _unit(base_cog)
         tgt_pos = np.where(tgt_free[..., None], free_pos, base_pos[None])
         tgt_vel = np.where(tgt_free[..., None], free_vel, base_vel[None])
         tgt_hdg = np.broadcast_to(base_hdg, (r, nt))
+        tgt_cog = np.broadcast_to(base_cog, (r, nt))
         tgt_valid = np.broadcast_to(trk["valid"][:, i], (r, nt)) | tgt_free
         # 회피가 보는 타선(AIS 화면) = 실제 타선 + 유령 선박. 충돌·근접·COLREG 판정은 실제 타선만 본다.
         if ghost:
@@ -499,7 +501,7 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
 
         # COLREG 판정은 참 위치로 한다(충돌·좌초 뒤에는 멈춤).
         if mon is not None:
-            mon.update(t, p, hdg, own_vel, tgt_pos, tgt_hdg, tgt_vel, tgt_valid & ~after[:, None])
+            mon.update(t, p, hdg, own_vel, tgt_pos, tgt_cog, tgt_vel, tgt_valid & ~after[:, None])
 
         # 자동항법: 항로 추종(LOS) + 회피. 둘 다 자선이 '믿는' 위치(GPS 또는 추측항법)를 쓴다.
         e = (nav - origin) @ right

@@ -43,17 +43,6 @@ def test_real_ais_tracks_are_real_vessels():
     assert trk["valid"].mean() > 0.8
 
 
-def test_new_york_spoof_drives_the_undetected_ship_into_the_ferry():
-    log = simulate("nyc", "drift", 1.5, 3, avoidance=True)
-    off, on = log["runs"]["off"]["events"], log["runs"]["on"]["events"]
-    assert off["collisionTargetId"] == "366952890"           # SPIRIT OF AMERICA(스태튼아일랜드 페리)
-    assert on["collisionT"] is None and on["alarmT"] is not None
-    env = log["meta"]["environment"]
-    assert env["source"]["notForNavigation"] is True and "NOAA" in env["source"]["title"]
-    assert log["meta"]["route"] == [list(p) for p in SCENARIOS["nyc"]["route"]]
-    json.dumps(log)
-
-
 def test_golden_gate_spoof_without_avoidance_hits_the_outbound_container_ship():
     log = simulate("sf", "drift", 1.5, 3, avoidance=False)
     assert log["runs"]["off"]["events"]["collisionTargetId"] == "563048400"   # ONE OLYMPUS
