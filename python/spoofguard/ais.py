@@ -53,7 +53,7 @@ SAMPLES = {
     "nyc_upper_bay": {
         "origin": (40.6450, -74.0450),
         "start": "2023-06-01T18:02:00Z",
-        "spoof_target": "366999422",          # DOBRIN: 남쪽으로 출항하며 자선과 정면으로 만난다
+        "spoof_target": "431080000",          # ONE BLUE JAY: 364 m 컨테이너선, 같은 방향으로 가며 자선이 앞지른다
         "label": "뉴욕항 내항 2023-06-01 14:02 EDT (NOAA AIS 실제 기록)",
         "source": "NOAA MarineCadastre AIS, AIS_2023_06_01",
     },

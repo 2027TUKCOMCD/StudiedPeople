@@ -39,8 +39,21 @@ def test_real_ais_tracks_are_real_vessels():
     trk = scenario_targets("nyc", 1.0, 540)
     names = {m["name"] for m in trk["meta"]}
     assert {"DOBRIN", "ONE BLUE JAY", "SPIRIT OF AMERICA"} <= names
-    assert trk["aim"]["target"] == "366999422"
+    assert trk["aim"]["target"] == "431080000"
     assert trk["valid"].mean() > 0.8
+
+
+@pytest.mark.parametrize("spoof", ["drift", "accel"])
+def test_new_york_spoof_drives_the_undetected_ship_into_the_container_ship(spoof):
+    # 시드 3 시연. 시드를 모으면 부딪히는 배는 ONE BLUE JAY와 페리가 반반이다.
+    log = simulate("nyc", spoof, 1.5, 3, avoidance=True)
+    off, on = log["runs"]["off"]["events"], log["runs"]["on"]["events"]
+    assert off["collisionTargetId"] == "431080000"           # ONE BLUE JAY(앞서가는 364 m 컨테이너선)
+    assert on["collisionT"] is None and on["alarmT"] is not None
+    env = log["meta"]["environment"]
+    assert env["source"]["notForNavigation"] is True and "NOAA" in env["source"]["title"]
+    assert log["meta"]["route"] == [list(p) for p in SCENARIOS["nyc"]["route"]]
+    json.dumps(log)
 
 
 def test_golden_gate_spoof_without_avoidance_hits_the_outbound_container_ship():

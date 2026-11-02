@@ -322,10 +322,12 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
 
     trk = scenario_targets(scenario, DT, DURATION)
     nt = len(trk["meta"])
-    side, cap = trk["aim"]["side"], trk["aim"]["cap"]
-    # 위조 시작과 방향: 고정 프로필은 시나리오 값(타선 쪽으로 끌어가는 옆 방향), 무작위 프로필은 시드마다 뽑은 값.
+    aim = trk["aim"]
+    cap = aim["cap"]
+    # 위조 시작과 방향: 고정 프로필은 시나리오 값(옆으로 끌거나 항로 앞뒤로 민다), 무작위 프로필은 시드마다 뽑은 값.
     start = noise["spoof_t0"][seed_idx] if "spoof_t0" in noise else np.full(r, float(sc["spoof_start"]))
-    sdir = _unit(np.degrees(noise["spoof_ang"][seed_idx])) if "spoof_ang" in noise else np.tile(-side * right, (r, 1))
+    sdir = (_unit(np.degrees(noise["spoof_ang"][seed_idx])) if "spoof_ang" in noise
+            else np.tile(aim.get("along", 0.0) * _unit(bearing) - aim["side"] * right, (r, 1)))
     stealth_mag = np.zeros(r)
     # AIS 위조: 자선의 AIS 화면(회피가 보는 타선 목록)에만 있는 유령 선박을 하나 덧붙인다
     ghost = spoof_type == "ais_ghost"

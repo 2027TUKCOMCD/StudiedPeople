@@ -67,8 +67,8 @@ SCENARIOS["nyc"] = {
     "route": ((-1000.0, -1300.0), (-300.0, 3300.0)),
     "ais": "nyc_upper_bay",
     "spoof_start": 60.0,
-    # 출항하는 DOBRIN과 정면으로 만나는 길목에서, 자선을 그 배 쪽(좌현)으로 끌어간다.
-    "aim": {"target": None, "side": -1.0, "cap": 250.0},
+    # 앞서가는 ONE BLUE JAY를 추월하는 길목에서 자선을 그 배 쪽(좌현)으로 끌어간다. 보고 위치를 항로 오른쪽 앞 45°로 민다.
+    "aim": {"target": None, "side": -0.7071, "along": 0.7071, "cap": 350.0},
 }
 SCENARIOS["sf"] = {
     "label": "금문교 (실제 해도·AIS)",
