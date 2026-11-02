@@ -220,6 +220,7 @@ export async function copyText(text) -> boolean
 
 `headon`, `crossing`, `overtaking`(기존, 타선 1척) + `multi`(AIS 샘플 `busan_approach` 기반, 타선 4~6척).
 자선 항로와 시간은 기존과 같다: (0, -1800) → (0, 2600), 6 m/s, 540 s, dt 1 s.
+실제 해역은 시나리오의 `duration`까지 돌고, 참 위치가 항로 끝 수직선을 지나면 그 실행의 평가가 끝나고 배가 멈춘다. 두 실행이 끝나면(한쪽이라도 도착) 로그도 맺으므로 `meta.duration`이 시나리오 값보다 짧을 수 있다.
 `multi`에서 위조 공격은 가장 위험한 타선(id는 시나리오에 지정) 쪽으로 자선을 끌어간다.
 `reef`(v2.2): 정박선 한 척(멀리, 정지)과 해도의 암초 R1. 위조는 자선을 암초 쪽으로 끌어가 좌초시키는 것이 목표다(`spoof.hazardId`).
 
@@ -292,7 +293,7 @@ export async function copyText(text) -> boolean
          "depth": 18.6, "hazardDist": 93, "hazardId": "R1" } // 자선 위치 수심, 가장 가까운 위험물까지 거리(m, 안쪽이면 음수)
 ```
 
-요약(`events`)에 더한 키: `groundingT`, `groundingHazardId`, `minHazardDist`, `minHazardT`, `minHazardId`.
+요약(`events`)에 더한 키: `groundingT`, `groundingHazardId`, `minHazardDist`, `minHazardT`, `minHazardId`, `arrivalT`(항로 끝에 닿은 시각, 없으면 null).
 `avoidActiveS`는 타선 회피와 위험물 회피 시간을 합친 값이다.
 
 사건(`eventLog`):
