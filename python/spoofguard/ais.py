@@ -57,6 +57,14 @@ SAMPLES = {
         "label": "뉴욕항 내항 2023-06-01 14:02 EDT (NOAA AIS 실제 기록)",
         "source": "NOAA MarineCadastre AIS, AIS_2023_06_01",
     },
+    # 덴마크 DMA 자료로 만든 로컬 샘플. 저장소에 없고 tools/dma_sample.py로 만든다(다시 배포하지 않는다).
+    "oresund_helsingor": {
+        "origin": (56.0350, 12.6360),
+        "start": "2025-03-12T07:08:10Z",
+        "spoof_target": "212900000",          # 남행 화물선 88 m. 곧게 간 항적이고, 자선이 동쪽에서 그 뒤를 가로지른다
+        "label": "외레순 헬싱외르 앞 2025-03-12 08:08 CET (DMA AIS 실제 기록)",
+        "source": "Danish Maritime Authority AIS, aisdk-2025-03-12",
+    },
     "sf_golden_gate": {
         "origin": (37.8100, -122.4900),
         "start": "2023-06-01T12:56:00Z",
@@ -360,7 +368,10 @@ def load_sample(name="busan_approach"):
     if name not in SAMPLES:
         raise ValueError(f"AIS 샘플 '{name}'이(가) 없습니다. 있는 샘플: {', '.join(SAMPLES)}")
     info = SAMPLES[name]
-    rows = read_ais_csv(os.path.join(SAMPLE_DIR, f"{name}.csv"))
+    path = os.path.join(SAMPLE_DIR, f"{name}.csv")
+    if not os.path.exists(path):
+        raise ValueError(f"AIS 샘플 파일이 없습니다: {path}. 로컬 샘플은 tools/dma_sample.py로 만듭니다")
+    rows = read_ais_csv(path)
     return {
         "origin": tuple(info["origin"]),
         "t_start": parse_time(info["start"]),

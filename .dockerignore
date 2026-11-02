@@ -20,3 +20,5 @@ relay
 secrets
 scripts
 compose*.yaml
+# DMA 원자료로 만든 샘플: 이용 조건이 확인될 때까지 이미지에 넣지 않는다
+python/spoofguard/samples/oresund_*.csv
