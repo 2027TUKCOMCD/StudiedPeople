@@ -31,11 +31,14 @@ COLLISION_M = 50.0    # 이 거리 안이면 충돌로 판정
 DANGER_M = 200.0      # 근접 위험 경계
 OWN_SPEED = 6.0       # m/s ≈ 11.7 kn
 STOP_TAU = 15.0       # 충돌한 두 선박이 멈출 때까지의 감속 시간상수(s)
-# 회피·COLREG 판정의 안전 거리. 시나리오의 계획 통과 거리(250~300 m)보다 작게 둬야
-# 위조가 없을 때는 회피가 나서지 않고, 위조로 항로가 밀릴 때 회피가 제 역할을 하는지 볼 수 있다.
+# 회피·COLREG 판정의 안전 거리. 시나리오의 계획 통과 거리(250~300 m)보다 작게 둬서, 조류로 실제 통과 거리가
+# 이 안에 들어오거나 위조로 항로가 밀릴 때만 회피가 나선다.
 D_SAFE = 220.0       # m
 T_HORIZON = 300.0    # s, 이보다 먼 위험은 아직 회피하지 않는다(멀리 내다볼수록 침로 오차가 커진다)
 COG_BASE = 30        # 스텝, 위치 변화로 대지침로·속력을 추정할 때의 기준 구간(GPS 잡음을 누른다)
+MOTION_SIGMA = 0.2   # m/s, 믿는 대지속도 오차. 측정한 DCPA 오차 ÷ TCPA = 0.18~0.23. 회피 시작 게이트의 여유
+CONFIRM_S = 10       # s, GPS 튐(최대 8 s)보다 길게 위협이 이어져야 회피를 시작한다
+COG_CLIP = 10.0      # m, 한 스텝의 예측 대비 변화를 이 값으로 자른다(GPS 튐·항법 출처 전환이 COG를 30 s 밀지 못하게)
 
 # 탐지기는 detectors.py에 있다. 이 값은 예전 코드(규칙 기반, 임계 35 m)와의 호환용이다.
 DETECTOR = {"gain": _det.BASE["gain"], "threshold": _det.LEGACY_THRESHOLD, "hold_steps": _det.BASE["hold_steps"]}
@@ -359,7 +362,8 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
     decay = math.exp(-DT / STOP_TAU)
 
     use_avoid = _avoidance is not None and bool(avoid_on.any())
-    av = _avoidance.Avoidance(r, nt_all, {"d_safe": D_SAFE, "t_horizon": T_HORIZON}) if use_avoid else None
+    av = _avoidance.Avoidance(r, nt_all, {"d_safe": D_SAFE, "t_horizon": T_HORIZON, "motion_sigma": MOTION_SIGMA,
+                                          "confirm_s": CONFIRM_S}) if use_avoid else None
     mon = _colreg.ColregMonitor(r, nt, {"d_safe": D_SAFE}, record_events=record) if _colreg is not None else None
     # 회피는 레이더처럼 자선이 믿는 위치의 변화로 대지침로·속력을 잡는다(위조되면 이것도 틀린다).
     nav_hist = []
@@ -440,8 +444,10 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
         gps = np.where(gps_ok[:, None], gps, est)
         nav = np.where(nav_dr[:, None], est, gps)
         # 기준 구간이 다 차기 전에는 속력계·자이로 값을 쓴다(짧은 구간의 GPS 차분은 잡음이 크다).
-        cog_vel = (nav - nav_hist[0]) / (len(nav_hist) * DT) if len(nav_hist) >= COG_BASE else vel_meas_or_route()
-        nav_hist.append(nav)
+        cog_pos = nav if i == 0 else cog_pos + cog_vel * DT + np.clip(nav - nav_prev - cog_vel * DT, -COG_CLIP, COG_CLIP)
+        nav_prev = nav
+        cog_vel = (cog_pos - nav_hist[0]) / (len(nav_hist) * DT) if len(nav_hist) >= COG_BASE else vel_meas_or_route()
+        nav_hist.append(cog_pos)
         if len(nav_hist) > COG_BASE:
             nav_hist.pop(0)
 

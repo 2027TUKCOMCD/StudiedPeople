@@ -4,8 +4,11 @@
 GPS가 위조되면 이 판단도 함께 틀린다. 실제 위치는 여기서 절대 쓰지 않는다.
 
 - 위협: DCPA < d_safe 이고 0 < TCPA < t_horizon. 그중 가장 급한(TCPA 최소) 타선을 고른다.
+- 시작 게이트: 믿는 대지침로의 오차는 TCPA에 비례해 DCPA를 흔든다. 그래서 위협이 그 여유를 둬도 남거나 항로
+  침로로 예측해도 남고, 그 상태가 confirm_s 이어질 때만 시작한다. 이미 시작한 회피는 그대로 유지한다.
 - 정면 조우·횡단 피항선·추월: 우현 변침(추월·피추월은 더 넓게 비킬 수 있는 쪽).
 - 유지선: 침로 유지. DCPA < d_critical 이고 TCPA < t_critical 이면 제17조(b) 마지막 순간 동작(우현).
+  피항선도 TCPA < t_critical 안에서는 이 조건일 때만 새로 시작한다(늦은 변침은 타선 선수로 파고든다).
 - 변침량: turn_step 간격 후보 중 모든 타선에 대해 예측 DCPA ≥ d_safe 인 가장 작은 값(min_turn 이상).
 - 고른 침로는 대상 타선이 지나가고(TCPA < 0) d_safe 밖으로 멀어질 때까지 유지한다. 그 뒤에는 안전한
   침로 중 항로 침로에 가장 가까운 쪽으로 돌아가다가, 항로 침로 자체가 안전해지면 항로 침로를 돌려준다.
@@ -28,7 +31,10 @@ DEFAULT_PARAMS = {"d_safe": 300.0, "t_horizon": 600.0, "d_critical": 150.0, "t_c
                   "replan_frac": 0.9,      # 유지 침로의 예측 DCPA가 d_safe × 이 값보다 작아지면 다시 계획
                   "release_factor": 1.0,   # 해제 거리 = d_safe × 이 값
                   "release_margin": 1.2,   # 복귀 침로는 예측 DCPA ≥ d_safe × 이 값이어야 한다
-                  "still_speed": 0.3}      # m/s, 이보다 느린 타선은 멈춘 배로 본다
+                  "still_speed": 0.3,      # m/s, 이보다 느린 타선은 멈춘 배로 본다
+                  # 시작 게이트(기본은 끔). 믿는 대지속도 오차는 DCPA를 motion_sigma × TCPA만큼 흔든다
+                  "motion_sigma": 0.0,     # m/s, DCPA에 더하는 TCPA 비례 여유
+                  "confirm_s": 1}          # 스텝, 위협이 이만큼 이어져야 시작한다
 
 _SIDES = np.array([1.0, -1.0])  # 우현, 좌현
 
@@ -78,6 +84,7 @@ class Avoidance:
         self.side = np.ones(r)        # +1 우현, -1 좌현
         self.delta = np.zeros(r)      # 변침량(도)
         self.hold_hdg = np.zeros(r)   # 유지하는 회피 침로
+        self.confirm = np.zeros((r, self.n_targets), dtype=int)  # 타선별 위협 연속 시간(스텝)
 
     def _plan(self, rx, ry, tvx, tvy, v0x, v0y, valid, speed, ref, min_delta, side_mask):
         """가장 작은 안전 변침량과 방향. side_mask: (M, 2) [우현 허용, 좌현 허용]."""
@@ -108,6 +115,7 @@ class Avoidance:
         route = np.broadcast_to(np.asarray(route_hdg_cmd, float), (r,))
         en = np.broadcast_to(np.asarray(enabled, bool), (r,))
         if n == 0 or not en.any():
+            self.confirm[:] = 0
             self.active[:] = False
             self.target_idx[:] = -1
             self.encounter[:] = NONE
@@ -128,6 +136,13 @@ class Avoidance:
         dcpa, tcpa = _cpa_xy(rx, ry, tvx - v0x[:, None], tvy - v0y[:, None])
         rng = np.hypot(rx, ry)
         threat = valid & (dcpa < d_safe) & (tcpa > 0.0) & (tcpa < t_h)
+        # 위협이 TCPA에 비례한 여유를 둬도 남거나, 항로 침로로 예측해도 남아야 믿는다(COG 오차와 무관한 두 번째 의견)
+        rr = np.radians(route)
+        d_route, t_route = _cpa_xy(rx, ry, tvx - (spd * np.sin(rr))[:, None], tvy - (spd * np.cos(rr))[:, None])
+        firm = (dcpa + p["motion_sigma"] * tcpa < d_safe) | ((d_route < d_safe) & (t_route > 0.0) & (t_route < t_h))
+        threat = threat & firm & en[:, None]
+        self.confirm = np.where(threat, self.confirm + 1, 0)
+        threat = threat & (self.confirm >= p["confirm_s"])
 
         # 믿는 위치로 본 조우 유형. 거의 멈춘 타선은 자선과 같은 침로로 본다(추월처럼 넓은 쪽으로 비킴).
         tspd = np.hypot(tvx, tvy)
@@ -136,7 +151,8 @@ class Avoidance:
                               thdg - hdg[:, None], self._cparams)
         standon = (enc == STANDON) | (enc == OVERTAKEN)
         critical = (dcpa < p["d_critical"]) & (tcpa < p["t_critical"])
-        actionable = threat & (~standon | critical)
+        # TCPA가 t_critical 안이면 피항선도 마지막 순간 동작만 한다(늦은 변침은 타선 선수로 파고든다)
+        actionable = threat & ((~standon & (tcpa > p["t_critical"])) | critical)
 
         rows = np.arange(r)
         act = self.active & en

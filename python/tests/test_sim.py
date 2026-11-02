@@ -1,9 +1,13 @@
+import copy
 import importlib.util
+import math
 
+import numpy as np
 import pytest
 
 from spoofguard import DEFAULT_SEED, limit_curve, simulate
-from spoofguard.sim import SCHEMA
+from spoofguard.scenarios import SCENARIOS
+from spoofguard.sim import DT, DURATION, SCHEMA, _route_frame, make_noise, run_batch
 
 has = lambda name: importlib.util.find_spec(f"spoofguard.{name}") is not None
 
@@ -48,14 +52,78 @@ def test_default_scenarios_show_the_demo_outcome():
 
 @pytest.mark.skipif(not has("avoidance"), reason="회피 모듈 없음")
 def test_spoofed_position_defeats_avoidance():
-    # 회피를 켜도 믿는 위치가 위조되면: 정면 조우는 충돌, 추월은 타선을 피하려다 암초에 좌초한다. 탐지기 ON은 둘 다 피한다.
-    head = simulate("headon", "drift", 1.5, DEFAULT_SEED, avoidance=True)
-    assert head["runs"]["off"]["events"]["collisionT"] is not None
-    over = simulate("overtaking", "drift", 1.5, DEFAULT_SEED, avoidance=True)
-    assert over["runs"]["off"]["events"]["groundingHazardId"] == "R1"
-    for log in (head, over):
+    # 회피를 켜도 믿는 위치가 위조되면 타선과 부딪힌다. 시드 3 시연에서 탐지기 ON은 셋 다 사고를 피한다(추월은 간신히).
+    for sc in ("headon", "crossing", "overtaking"):
+        log = simulate(sc, "drift", 1.5, DEFAULT_SEED, avoidance=True)
+        assert log["runs"]["off"]["events"]["collisionT"] is not None, sc
         on = log["runs"]["on"]["events"]
-        assert on["collisionT"] is None and on["groundingT"] is None and on["minRange"] >= 200
+        assert on["collisionT"] is None and on["groundingT"] is None, sc
+
+
+def _clean_runs(scenario, n=200, seed0=1001):
+    noise = make_noise(range(seed0, seed0 + n), int(round(DURATION / DT)), "random")
+    return run_batch(scenario, "none", 0.0, np.arange(n), False, noise, avoidance=True)
+
+
+def _variant(monkeypatch, base, name, **target):
+    sc = copy.deepcopy(SCENARIOS[base])
+    sc["targets"][0].update(target)
+    monkeypatch.setitem(SCENARIOS, name, sc)
+    return name
+
+
+@pytest.mark.skipif(not has("avoidance"), reason="회피 모듈 없음")
+@pytest.mark.parametrize("sc,limit", [("headon", 0.02), ("overtaking", 0.15), ("multi", 0.15)])
+def test_gps_noise_alone_does_not_start_avoidance(sc, limit):
+    # 계획상 안전한 조우. 믿는 대지침로의 잡음만으로 회피가 움직이면 안 된다(게이트 전에는 70~100%였다).
+    assert (_clean_runs(sc)["avoid_active_s"] > 0).mean() <= limit
+
+
+@pytest.mark.skipif(not has("avoidance"), reason="회피 모듈 없음")
+@pytest.mark.parametrize("base,start", [("headon", (0.0, 2100.0)), ("crossing", (1750.0, 300.0)),
+                                        ("overtaking", (0.0, -900.0))], ids=["headon", "crossing", "overtaking"])
+def test_real_collision_courses_are_still_avoided(monkeypatch, base, start):
+    res = _clean_runs(_variant(monkeypatch, base, f"t_course_{base}", start=start))
+    assert np.isnan(res["collision_t"]).all() and res["min_range"].min() > 100.0
+
+
+@pytest.mark.skipif(not has("avoidance"), reason="회피 모듈 없음")
+@pytest.mark.parametrize("base,target", [("headon", {"start": (220.0, 2100.0)}),
+                                         ("crossing", {"start": (-1450.0, 300.0), "hdg": 90.0}),
+                                         ("headon", {"start": (-600.0, 1500.0), "hdg": 135.0, "speed": 3.0})],
+                         ids=["headon220", "port1450", "diag600"])
+def test_late_turn_does_not_cut_in_front_of_a_passing_ship(monkeypatch, base, target):
+    # 안전하게 지나갈 배에게 TCPA 수십 초 전에 90도 변침하면 타선 선수로 파고든다(금지가 없으면 5%).
+    # 마지막 순간 동작 때문에 드물게 남을 수 있어(세 칸 36,000 실행에 9건) 정확히 0을 요구하지는 않는다.
+    name = _variant(monkeypatch, base, "t_late_" + "_".join(str(v) for v in target.values()), **target)
+    n = 200
+    noise = make_noise(range(1001, 1001 + n), int(round(DURATION / DT)), "random")
+    off = run_batch(name, "none", 0.0, np.arange(n), False, noise, avoidance=False)
+    on = run_batch(name, "none", 0.0, np.arange(n), False, noise, avoidance=True)
+    assert np.isfinite(on["collision_t"]).sum() <= np.isfinite(off["collision_t"]).sum() + 2
+
+
+@pytest.mark.skipif(not has("avoidance"), reason="회피 모듈 없음")
+def test_alarm_jump_in_nav_does_not_spike_the_course_estimate():
+    # 경보 순간 믿는 위치가 추측항법으로 뛴다. 이 점프가 30 s 차분 COG에 들어가면 없던 위협이 보여 회피가 시작된다.
+    # COG_CLIP이 없으면 추월 조준 공격에서 탐지기 ON의 회피 시작이 32~40%로 오른다(자르면 8~16%).
+    n = 200
+    side = SCENARIOS["overtaking"]["aim"]["side"]
+    v = -side * _route_frame(SCENARIOS["overtaking"].get("route", ((0.0, -1800.0), (0.0, 2600.0))))["right"]
+    noise = dict(make_noise(range(1001, 1001 + n), int(round(DURATION / DT)), "random"))
+    noise["spoof_ang"] = np.full(n, math.atan2(v[0], v[1]))
+    res = run_batch("overtaking", "drift", 1.0, np.arange(n), np.ones(n, bool), noise, avoidance=True)
+    assert (res["avoid_active_s"] > 0).mean() <= 0.25
+
+
+@pytest.mark.skipif(not has("avoidance"), reason="회피 모듈 없음")
+def test_gate_still_lets_the_spoof_fool_avoidance():
+    # 게이트가 위협 판단을 너무 조이면 위조가 회피를 움직이지 못해 조준 공격이 약해진다(MOTION_SIGMA 0.4면 사고 55%, 1.0이면 6%).
+    n = 200
+    noise = dict(make_noise(range(1001, 1001 + n), int(round(DURATION / DT)), "random"))
+    noise.pop("spoof_ang")
+    res = run_batch("multi", "drift", 1.0, np.arange(n), False, noise, avoidance=True)
+    assert (np.isfinite(res["collision_t"]) | np.isfinite(res["ground_t"])).mean() >= 0.7
 
 
 def test_reef_scenario_grounds_the_spoofed_ship():

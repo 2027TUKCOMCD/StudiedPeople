@@ -39,7 +39,18 @@ def test_jam_then_spoof_big_jump_trips_the_reacquisition_check():
     alarm = next(e for e in log["runs"]["on"]["eventLog"] if e["type"] == "alarm")
     jam = log["meta"]["spoof"]["jam"]
     assert alarm["reason"] == "reacq" and alarm["t"] == jam["t1"]
-    assert log["runs"]["on"]["events"]["collisionT"] is None
+    assert log["runs"]["off"]["events"]["collisionT"] is not None
+
+
+def test_detector_cuts_jam_then_spoof_accidents():
+    # 시드 하나의 결과는 복귀 경로에 따라 갈린다. 탐지기 전체의 효과는 시드를 모아 본다(재획득 검사 하나의 효과가 아니다).
+    n = 200
+    noise = make_noise(range(70001, 70001 + n), 540, "random")
+    bad = {}
+    for on in (False, True):
+        res = run_batch("multi", "jam_spoof", 1.5, np.arange(n), np.full(n, on), noise, avoidance=True)
+        bad[on] = (np.isfinite(res["collision_t"]) | np.isfinite(res["ground_t"])).mean()
+    assert bad[True] < 0.5 * bad[False]
 
 
 def test_reacquisition_check_tolerance_grows_with_the_gap():

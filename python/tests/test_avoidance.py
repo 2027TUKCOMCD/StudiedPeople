@@ -3,6 +3,8 @@ import pytest
 
 from spoofguard.avoidance import DEFAULT_PARAMS, Avoidance
 from spoofguard.colreg import GIVEWAY, HEADON, NONE, OVERTAKING, STANDON, ColregMonitor, cpa_tcpa
+from spoofguard.sim import CONFIRM_S, MOTION_SIGMA
+from spoofguard.sim import D_SAFE as SIM_D_SAFE
 
 D_SAFE = DEFAULT_PARAMS["d_safe"]
 SPEED = 6.0
@@ -95,6 +97,67 @@ def test_no_threat_disabled_or_invalid_passes_route_through():
     assert _one_shot([far], route=7.0) == [7.0, False, -1, NONE]
     assert _one_shot([HEADON_PORT], route=7.0, enabled=False) == [7.0, False, -1, NONE]
     assert _one_shot([HEADON_PORT], route=7.0, valid=[False]) == [7.0, False, -1, NONE]
+
+
+# 시작 게이트: 시뮬레이터와 같은 조정값. 정면 조우 상대 속도 11 m/s라 y = 2200이면 TCPA 200 s, 1100이면 100 s다.
+GATE = {"d_safe": SIM_D_SAFE, "motion_sigma": MOTION_SIGMA}
+
+
+def _steps(valid_seq, target=HEADON_PORT, params=None):
+    tg = np.array(target, float).reshape(1, 4)
+    av = Avoidance(1, 1, {**GATE, "confirm_s": CONFIRM_S, **(params or {})})
+    return [bool(av.command(float(i), [(0.0, 0.0)], [0.0], [SPEED], [0.0], tg[:, :2], _vel(tg[:, 2], tg[:, 3]),
+                            [ok], True)[1][0]) for i, ok in enumerate(valid_seq)]
+
+
+def test_threat_must_last_confirm_s_before_starting():
+    assert _steps([True] * CONFIRM_S) == [False] * (CONFIRM_S - 1) + [True]
+
+
+def test_short_threat_blip_does_not_start_and_resets_the_count():
+    # GPS 튐(최대 8 s)처럼 위협이 잠깐 나타났다 사라지면 시작하지 않고, 처음부터 다시 센다
+    assert not any(_steps([True] * 8 + [False] + [True] * 9))
+
+
+def test_confirmed_avoidance_keeps_going_when_the_threat_flickers():
+    tg = np.array(HEADON_PORT, float).reshape(1, 4)
+    av = Avoidance(1, 1, {**GATE, "confirm_s": CONFIRM_S})
+    step = lambda pos: av.command(0.0, [(0.0, 0.0)], [0.0], [SPEED], [0.0], pos, _vel(tg[:, 2], tg[:, 3]), [True], True)[1][0]
+    assert [step(tg[:, :2]) for _ in range(CONFIRM_S)][-1]
+    assert step(tg[:, :2] + [900.0, 0.0])      # 위협이 잠깐 사라져도 시작한 회피는 그대로 간다
+
+
+def test_threat_within_motion_margin_needs_the_route_course_to_agree():
+    # 믿는 침로 0°로는 DCPA 200 m지만 TCPA 200 s면 침로 오차로 ±40 m 흔들린다. 항로 침로 +10°는 타선에서 멀어진다.
+    assert not _one_shot([(-200, 2200, 180, 5)], route=10.0, params=GATE)[1]
+    assert _one_shot([(-150, 2200, 180, 5)], route=10.0, params=GATE)[1]     # 여유를 둬도 남는 위협
+    assert _one_shot([(200, 2200, 180, 5)], route=10.0, params=GATE)[1]      # 항로 침로로 가도 위협
+
+
+def test_route_course_opinion_counts_only_ahead_inside_the_horizon():
+    # 항로 침로가 180°면 타선이 앞서 멀어져 TCPA < 0이다. 그 예측은 두 번째 의견이 될 수 없다.
+    assert not _one_shot([(-200, 2200, 180, 5)], route=180.0, params=GATE)[1]
+    # 타선이 더 빠르면 항로 침로로 다가오긴 하지만 상대 속도 1 m/s라 TCPA가 t_horizon 밖이다.
+    assert not _one_shot([(-200, 2200, 180, 7)], route=180.0, params=GATE)[1]
+
+
+def test_confirm_counts_only_while_enabled_and_zero_needs_a_real_threat():
+    tg = np.array(HEADON_PORT, float).reshape(1, 4)
+    av = Avoidance(2, 1, {**GATE, "confirm_s": CONFIRM_S})
+    for _ in range(CONFIRM_S):
+        av.command(0.0, [(0.0, 0.0)] * 2, [0.0] * 2, [SPEED] * 2, [0.0] * 2, tg[:, :2], _vel(tg[:, 2], tg[:, 3]),
+                   [True], [False, True])
+    assert av.confirm[:, 0].tolist() == [0, CONFIRM_S]
+    av.command(0.0, [(0.0, 0.0)] * 2, [0.0] * 2, [SPEED] * 2, [0.0] * 2, tg[:, :2], _vel(tg[:, 2], tg[:, 3]), [True], False)
+    assert av.confirm[:, 0].tolist() == [0, 0]
+    far = (0, -3000, 0, 5)                                                   # 뒤쪽에서 멀어지는 배
+    assert not _one_shot([far], valid=[False], params={**GATE, "confirm_s": 0})[1]
+
+
+def test_no_new_turn_inside_t_critical_unless_last_moment():
+    # TCPA 100 s에 DCPA 200 m는 그대로 지나간다. 지금 크게 꺾으면 타선 선수로 파고든다.
+    assert not _one_shot([(200, 1100, 180, 5)], params=GATE)[1]
+    assert _one_shot([(120, 1100, 180, 5)], params=GATE)[1]                  # DCPA < d_critical: 마지막 순간 동작
 
 
 def test_decision_uses_believed_position():
