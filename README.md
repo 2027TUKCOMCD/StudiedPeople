@@ -87,7 +87,7 @@ cd python
 ## 테스트
 
 ```bash
-.venv/bin/python -m pytest -q python/tests        # 시뮬레이터·COLREG·회피·AIS·실험·로그·서버
+npm run test:py                                   # 시뮬레이터·COLREG·회피·AIS·실험·로그·서버
 node --test tests/web/unit/                       # 브라우저 모듈 단위 테스트(로그 형식, 실시간 수신, 내보내기)
 npm install && npm run test:e2e                   # 화면 E2E(Playwright, 설치된 Chrome 사용)
 npm test                                          # 셋 다
