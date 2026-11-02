@@ -12,7 +12,7 @@ import numpy as np
 
 from . import detectors
 from .calibrate import wilson
-from .sim import DANGER_M, DT, DURATION, SCENARIOS, make_noise, run_batch
+from .sim import DANGER_M, SCENARIOS, make_noise, run_batch, run_steps
 
 RATES = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 1.0, 1.2, 1.5, 2.0, 2.5, 3.0)  # m/s
 VARIANTS = (
@@ -40,7 +40,7 @@ def variant_runs(scenario, seeds, rates, variants, avoidance=True, profile="rand
     짝 비교(McNemar)에 쓸 수 있다.
     """
     s, nr, nv = int(seeds), len(rates), len(variants)
-    noise = make_noise(range(seed0, seed0 + s), int(round(DURATION / DT)), profile)
+    noise = make_noise(range(seed0, seed0 + s), run_steps(scenario), profile)
     seed_ids = np.arange(s)
     v_det = np.array([v["detector"] for v in variants])
     v_thr = np.array([v.get("threshold", np.nan) for v in variants], dtype=float)

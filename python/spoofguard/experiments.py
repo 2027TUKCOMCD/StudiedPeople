@@ -995,7 +995,7 @@ def _report(cfg, runs, summary, meta):
     if f["false_alarm"]:
         basis = f["false_alarm"][0]["basis"]
         L += ["", f"## {sec}. 오경보율", "",
-              f"위조 없는 실행({getattr(sim, 'DURATION', 540):g} s 전 구간) 기준." if basis == "none" else
+              "위조 없는 실행 전 구간 기준." if basis == "none" else
               "위조 없는 실행이 없어 위조 시작 전 구간의 경보로 셌다.", ""]
         sec += 1
         rows = []

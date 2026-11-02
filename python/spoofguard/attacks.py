@@ -23,7 +23,7 @@ import numpy as np
 from . import detectors
 from .calibrate import wilson
 from .scenarios import CORE, SCENARIOS
-from .sim import (ATTACK, DANGER_M, DT, DURATION, GPS_SPOOFS, RATE_SPOOFS, SPOOF_TYPES, make_noise, run_batch,
+from .sim import (ATTACK, DANGER_M, GPS_SPOOFS, RATE_SPOOFS, SPOOF_TYPES, make_noise, run_batch, run_steps,
                   simulate)
 from .sweep import CURVE_SEED0, VARIANTS
 
@@ -193,7 +193,7 @@ def attack_matrix(seeds=100, scenarios=None, rates=(0.5, 1.0), types=None, varia
     types = list(types or [t for t in SPOOF_TYPES if t in GPS_SPOOFS] + ["jam"])
     variants = [dict(v) for v in variants]
     s, nv = int(seeds), len(variants)
-    noise = make_noise(range(CURVE_SEED0, CURVE_SEED0 + s), int(round(DURATION / DT)), "random")
+    noises = {}
     v_det = np.array([v["detector"] for v in variants])
     v_thr = np.array([v.get("threshold", np.nan) for v in variants], dtype=float)
     combos = [(t, r) for t in types for r in (rates if t in RATE_SPOOFS else (None,))]
@@ -201,6 +201,10 @@ def attack_matrix(seeds=100, scenarios=None, rates=(0.5, 1.0), types=None, varia
                                "off_coll", "off_ground", "off_near", "off_offset")} for c in combos}
     t0 = time.perf_counter()
     for scn in scenarios:
+        steps = run_steps(scn)
+        if steps not in noises:
+            noises[steps] = make_noise(range(CURVE_SEED0, CURVE_SEED0 + s), steps, "random")
+        noise = noises[steps]
         for typ, rate in combos:
             rr = 0.0 if rate is None else rate
             # 변형마다 ON 실행 s개 + OFF 실행 s개

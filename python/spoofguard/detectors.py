@@ -112,6 +112,7 @@ class Detector:
         self.g = np.zeros(r)
         self.alarm_t = np.full(r, np.nan)
         self.exceed_t = np.full(r, np.nan)
+        self.stopped = np.zeros(r, dtype=bool)   # 평가가 끝난(항로 끝에 닿은) 실행은 경보하지 않는다
         # 보정용 통계: 경보가 안 나려면 임계값이 이보다 커야 한다
         self.rule_stat_max = np.zeros(r)     # max_t (최근 hold_steps개 잔차의 최솟값)
         self.cusum_stat_max = np.zeros(r)    # max_t g_t
@@ -215,7 +216,7 @@ class Detector:
         is_rule, is_cusum, is_ml = self.kind == 0, self.kind == 1, self.kind == 3
         trig = np.select([is_rule, is_cusum, is_ml], [rule_trig, cusum_trig, ml_trig], rule_trig | cusum_trig)
         self.reacq_alarm |= np.isnan(self.alarm_t) & reacq_trig & self.on
-        trig = trig | reacq_trig
+        trig = (trig | reacq_trig) & ~self.stopped
         self.exceed_t = np.where(np.isnan(self.exceed_t) & trig, t, self.exceed_t)
         self.alarm_t = np.where(np.isnan(self.alarm_t) & trig & self.on, t, self.alarm_t)
 

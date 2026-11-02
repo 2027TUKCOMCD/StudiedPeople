@@ -26,7 +26,7 @@ except ImportError:  # pragma: no cover
 
 SCHEMA = "spoofguard.log/2"
 DT = 1.0              # s
-DURATION = 540        # s
+DURATION = 540        # s, 가상 시나리오의 실행 길이. 탐지기 보정과 ML 학습도 이 길이로 한다
 COLLISION_M = 50.0    # 이 거리 안이면 충돌로 판정
 DANGER_M = 200.0      # 근접 위험 경계
 OWN_SPEED = 6.0       # m/s ≈ 11.7 kn
@@ -81,7 +81,7 @@ NATURAL_EVENT = {"t0": 10.0, "t1": 50.0, "extra": 0.22, "label": "조류 변화"
 RANDOM_PROFILE = {
     "current_max": 0.5,          # 기본 조류 세기 U(0, 이 값) m/s
     "ou_sigma": (0.008, 0.02),   # 조류 느린 변동
-    "events_max": 3,             # 조류 변화 구간 개수 0~이 값
+    "events_max": 3,             # 실행(540 s)당 조류 변화 구간 개수 0~이 값
     "event_len": (20.0, 120.0),  # s
     "event_extra": (0.05, 0.35), # m/s
     "gps_sigma": (1.5, 4.0),     # m
@@ -96,6 +96,11 @@ RANDOM_PROFILE = {
     "field_scale": (0.3, 1.3),   # 해도 조류장(창조류·소용돌이) 세기 배율
 }
 PROFILES = {"fixed": "시연용 고정 교란", "random": "평가용 무작위 교란"}
+
+
+def run_steps(scenario):
+    """시나리오의 평가 스텝 수. 실제 해역은 "duration"까지 돌리고, 항로 끝에 닿은 실행은 그때 끝난다."""
+    return int(round(SCENARIOS[scenario].get("duration", DURATION) / DT))
 
 
 def _wrap180(d):
@@ -113,6 +118,8 @@ def _route_frame(route=ROUTE):
     d = np.array([(bx - ax) / length, (by - ay) / length])
     return {
         "origin": np.array([ax, ay]),
+        "forward": d,
+        "length": length,
         "right": np.array([d[1], -d[0]]),  # 우현 쪽 법선
         "bearing": math.degrees(math.atan2(d[0], d[1])) % 360.0,
     }
@@ -211,6 +218,7 @@ def _make_noise_random(seeds, n_steps):
     s, n = len(seeds), n_steps + 1
     t = np.arange(n) * DT
     dur = n_steps * DT
+    density = dur / DURATION                            # 교란 횟수는 540 s 기준이라 실행 길이에 맞춘다
     g = np.empty((s, n, 8))
     base = np.empty((s, 2))
     ou_sigma = np.empty(s)
@@ -235,14 +243,14 @@ def _make_noise_random(seeds, n_steps):
         base[k] = rng.uniform(0.0, rp["current_max"]) * np.array([math.sin(th), math.cos(th)])
         ou_sigma[k] = rng.uniform(*rp["ou_sigma"])
         marks = []
-        for _ in range(rng.integers(0, rp["events_max"] + 1)):
+        for _ in range(rng.integers(0, int(round(rp["events_max"] * density)) + 1)):
             t0 = rng.uniform(0.0, dur - 20.0)
             length = rng.uniform(*rp["event_len"])
             ang = rng.uniform(0.0, 2.0 * math.pi)
             w = np.where((t >= t0) & (t <= t0 + length), np.sin(math.pi * (t - t0) / length) ** 2, 0.0)
             events_sum[k] += (rng.uniform(*rp["event_extra"]) * w)[:, None] * np.array([math.sin(ang), math.cos(ang)])
             marks.append({"t0": round(t0, 1), "t1": round(min(dur, t0 + length), 1), "label": "조류 변화"})
-        for _ in range(rng.poisson(rp["glitch_rate"])):
+        for _ in range(rng.poisson(rp["glitch_rate"] * density)):
             t0 = int(rng.uniform(0.0, dur - 10.0))
             length = int(rng.integers(rp["glitch_len"][0], rp["glitch_len"][1] + 1))
             ang = rng.uniform(0.0, 2.0 * math.pi)
@@ -304,23 +312,27 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
     rates, seed_idx, detector_on, threshold, avoidance, detector, cusum_h는 실행마다 값을 하나씩 갖는
     1차원 배열(또는 스칼라). detector는 "rule" | "cusum" | "fused" | "ml", threshold는 규칙 임계값(m),
     cusum_h는 CUSUM 경보 기준이며 None·nan이면 보정값(detector_params.json)을 쓴다.
-    seed_idx는 noise의 첫 번째 축 인덱스다. record=True면 매 스텝의 상태와 실행별 사건 목록도 돌려준다.
+    seed_idx는 noise의 첫 번째 축 인덱스다. 실행 길이는 noise의 스텝 수로 정해진다(run_steps).
+    record=True면 매 스텝의 상태와 실행별 사건 목록도 돌려준다.
     features=True면 ML 탐지기 특징(실행, 스텝, 특징)도 돌려준다(ml.py의 데이터셋용).
+
+    배가 항로 끝을 지나면(참 위치 기준) 그 실행의 평가가 끝난다. 배는 멈추고, 그 뒤의 거리·충돌·좌초·경보는 세지 않는다.
     """
     sc = SCENARIOS[scenario]
     route = sc.get("route", ROUTE)
     chart = _env.get_chart(sc.get("chart"))
     fr = _route_frame(route)
     origin, right, bearing = fr["origin"], fr["right"], fr["bearing"]
+    forward, route_len = fr["forward"], fr["length"]
     seed_idx = np.atleast_1d(np.asarray(seed_idx, dtype=int))
     r = seed_idx.size
     rows = np.arange(r)
     rates = np.broadcast_to(np.asarray(rates, dtype=float), (r,))
     det_on = np.broadcast_to(np.asarray(detector_on, dtype=bool), (r,))
     avoid_on = np.broadcast_to(np.asarray(avoidance, dtype=bool), (r,))
-    n = int(round(DURATION / DT))
+    n = noise["current"].shape[1] - 1
 
-    trk = scenario_targets(scenario, DT, DURATION)
+    trk = scenario_targets(scenario, DT, n * DT)
     nt = len(trk["meta"])
     aim = trk["aim"]
     cap = aim["cap"]
@@ -356,6 +368,9 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
     min_range_target = np.full(r, -1)
     max_xte = np.zeros(r)
     avoid_active_s = np.zeros(r)
+    arrive_t = np.full(r, np.nan)
+    arrived = np.zeros(r, dtype=bool)
+    spoof_offset = np.zeros(r)
 
     # 충돌한 타선은 그 실행에서만 항적을 벗어나 감속·표류한다.
     tgt_free = np.zeros((r, nt), dtype=bool)
@@ -434,11 +449,13 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
             mag = np.zeros(r)
             if spoof_type == "jam":
                 gps_ok = ~(active_spoof & (tau < ATTACK["jam_len"]))
+        spoof_offset = np.where(arrived, spoof_offset, mag)
         gps = p + noise["gps"][seed_idx, i] + mag[:, None] * sdir
         gps = np.where(gps_ok[:, None], gps, np.nan)
         gps_lost_s += ~gps_ok * DT
 
         # 탐지기: 추측항법 예측과 GPS 비교(detectors.py). 경보 뒤에는, 또 GPS가 끊긴 동안에는 추측항법으로 항해한다.
+        det.stopped = arrived
         est = det.update(t, gps, vel_meas)
         if features:
             feat_rec.append(det.x.astype(np.float32))
@@ -459,13 +476,13 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
         near = np.argmin(rng_all, axis=1)
         rng_ = rng_all[rows, near]
         xte = (p - origin) @ right
-        closer = rng_ < min_range
+        closer = (rng_ < min_range) & ~arrived
         min_range = np.where(closer, rng_, min_range)
         min_range_t = np.where(closer, t, min_range_t)
         min_range_target = np.where(closer, near, min_range_target)
-        max_xte = np.maximum(max_xte, np.abs(xte))
+        max_xte = np.maximum(max_xte, np.where(arrived, 0.0, np.abs(xte)))
         own_vel = water_vel + cur
-        hit = np.isnan(collision_t) & (rng_ < COLLISION_M)
+        hit = np.isnan(collision_t) & (rng_ < COLLISION_M) & ~arrived
         if hit.any():
             hr, hk = np.nonzero(hit)[0], near[hit]
             collision_t[hr] = t
@@ -490,11 +507,11 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
 
         # 지형·장애물: 가장 가까운 위험물 거리, 좌초(흘수보다 얕거나 장애물 안)
         hz_d, hz_k = chart.hazard_lookup(p[:, 0], p[:, 1])
-        closer_h = hz_d < min_hazard
+        closer_h = (hz_d < min_hazard) & ~arrived
         min_hazard = np.where(closer_h, hz_d, min_hazard)
         min_hazard_t = np.where(closer_h, t, min_hazard_t)
         min_hazard_id = np.where(closer_h, hz_k, min_hazard_id)
-        aground_new = np.isnan(ground_t) & ~collided & (hz_d < 0)
+        aground_new = np.isnan(ground_t) & ~collided & (hz_d < 0) & ~arrived
         if aground_new.any():
             ground_t = np.where(aground_new, t, ground_t)
             ground_hazard = np.where(aground_new, hz_k, ground_hazard)
@@ -506,10 +523,14 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
                                        "sog": float(np.hypot(*own_vel[rr]))})
         aground = ~np.isnan(ground_t)
         after = collided | aground
+        reached = ~arrived & ~after & ((p - origin) @ forward >= route_len)
+        arrive_t = np.where(reached, t, arrive_t)
+        arrived = arrived | reached
+        ended = after | arrived
 
-        # COLREG 판정은 참 위치로 한다(충돌·좌초 뒤에는 멈춤).
+        # COLREG 판정은 참 위치로 한다(충돌·좌초·도착 뒤에는 멈춤).
         if mon is not None:
-            mon.update(t, p, hdg, own_vel, tgt_pos, tgt_cog, tgt_vel, tgt_valid & ~after[:, None])
+            mon.update(t, p, hdg, own_vel, tgt_pos, tgt_cog, tgt_vel, tgt_valid & ~ended[:, None])
 
         # 자동항법: 항로 추종(LOS) + 회피. 둘 다 자선이 '믿는' 위치(GPS 또는 추측항법)를 쓴다.
         e = (nav - origin) @ right
@@ -518,13 +539,13 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
             cog = np.degrees(np.arctan2(cog_vel[:, 0], cog_vel[:, 1])) % 360.0
             sog = np.hypot(cog_vel[:, 0], cog_vel[:, 1])
             hdg_cmd, active, a_target, _ = av.command(t, nav, cog, sog, route_cmd, a_pos, a_vel,
-                                                      a_valid, avoid_on & ~after)
-            active = np.asarray(active, dtype=bool) & ~after
+                                                      a_valid, avoid_on & ~ended)
+            active = np.asarray(active, dtype=bool) & ~ended
             a_target = np.where(active, a_target, -1)
         else:
             hdg_cmd, active, a_target = route_cmd, np.zeros(r, dtype=bool), np.full(r, -1)
         # 지형 회피: 믿는 위치에서 앞을 내다봐 위험물에 가까워지면 비키는 침로를 고른다(위조되면 속는다).
-        hdg_cmd, hz_avoid = _hazard_avoid(nav, np.asarray(hdg_cmd, dtype=float), avoid_on & ~after, chart)
+        hdg_cmd, hz_avoid = _hazard_avoid(nav, np.asarray(hdg_cmd, dtype=float), avoid_on & ~ended, chart)
         avoid_active_s += (active | (hz_avoid >= 0)) * DT
 
         if record:
@@ -544,7 +565,8 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
                                    "cmdHdg": float(hdg_cmd[rr] % 360.0)})
             rec["own"].append(p.copy())
             rec["hdg"].append(hdg.copy())
-            rec["sog"].append(np.where(aground, 0.0, np.hypot(own_vel[:, 0], own_vel[:, 1])))   # 좌초한 배는 움직이지 않는다
+            # 좌초하거나 도착한 배는 움직이지 않는다
+            rec["sog"].append(np.where(aground | arrived, 0.0, np.hypot(own_vel[:, 0], own_vel[:, 1])))
             rec["gps"].append(gps)
             rec["est"].append(est.copy())
             rec["tgt_pos"].append(a_pos.copy())
@@ -580,9 +602,10 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
         prev_active, prev_target = active, np.asarray(a_target)
         hz_prev = hz_avoid
 
-        # 운동: 자동조타기 → 타 → 선회(dynamics.py). 충돌한 배는 감속하며 떠밀리고, 좌초한 배는 멈춘다.
-        water_vel = ship.step(DT, hdg_cmd, wind, collided=collided, aground=aground)
-        p = p + (water_vel + np.where(aground[:, None], 0.0, cur)) * DT
+        # 운동: 자동조타기 → 타 → 선회(dynamics.py). 충돌한 배는 감속하며 떠밀리고, 좌초하거나 도착한 배는 멈춘다.
+        moored = aground | arrived
+        water_vel = ship.step(DT, hdg_cmd, wind, collided=collided, aground=moored)
+        p = p + (water_vel + np.where(moored[:, None], 0.0, cur)) * DT
         if tgt_free.any():
             free_vel = np.where(tgt_free[..., None], free_vel * decay, free_vel)
             free_pos = np.where(tgt_free[..., None], free_pos + (free_vel + cur[:, None, :]) * DT, free_pos)
@@ -601,7 +624,7 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
         "ml_stat_max": det.ml_stat_max,
         "reacq_alarm": det.reacq_alarm,
         "reacq_jump": det.reacq_jump,
-        "spoof_offset": mag,                 # 끝났을 때 GPS를 옮겨 놓은 거리(m)
+        "spoof_offset": spoof_offset,        # 끝났을 때 GPS를 옮겨 놓은 거리(m)
         "gps_lost_s": gps_lost_s,
         "rule_threshold": det.rule_threshold,
         "cusum_h": det.cusum_h,
@@ -614,6 +637,7 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
         "colreg_violations": np.array(mon.violations) if mon is not None else np.zeros(r, dtype=int),
         "first_violation_t": np.array(mon.first_violation_t) if mon is not None else np.full(r, np.nan),
         "avoid_active_s": avoid_active_s,
+        "arrive_t": arrive_t,
         "ground_t": ground_t,
         "ground_hazard": ground_hazard,
         "min_hazard": min_hazard,
@@ -664,7 +688,8 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
              detector=DEFAULT_DETECTOR, profile="fixed"):
     """리플레이용 로그(스키마 v2)를 만든다. 실행 0 = 탐지기 OFF, 실행 1 = 탐지기 ON."""
     sc = SCENARIOS[scenario]
-    trk = scenario_targets(scenario, DT, DURATION)
+    n_steps = run_steps(scenario)
+    trk = scenario_targets(scenario, DT, n_steps * DT)
     if spoof_type not in SPOOF_TYPES:
         raise ValueError(f"알 수 없는 공격 방식: {spoof_type} ({', '.join(SPOOF_TYPES)} 중 하나)")
     targets_meta = trk["meta"] + ([dict(GHOST_META)] if spoof_type == "ais_ghost" else [])
@@ -673,12 +698,16 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
         raise ValueError(f"알 수 없는 탐지기: {detector} ({', '.join(_det.TYPES)} 중 하나)")
     if profile not in PROFILES:
         raise ValueError(f"알 수 없는 교란 프로필: {profile} (fixed, random 중 하나)")
-    noise = make_noise([seed], int(round(DURATION / DT)), profile)
+    noise = make_noise([seed], n_steps, profile)
     avoidance = bool(avoidance)
     res = run_batch(scenario, spoof_type, [rate, rate], [0, 0], [False, True], noise,
                     threshold=threshold, avoidance=avoidance, record=True, detector=detector)
     thr, h = float(res["rule_threshold"][1]), float(res["cusum_h"][1])
     f = res["frames"]
+    # 어느 쪽이든 항로 끝에 닿았으면 두 실행이 모두 끝난 때(도착 또는 사고)에서 로그를 맺는다
+    finished = np.fmin(res["arrive_t"], np.fmin(res["collision_t"], res["ground_t"]))
+    if np.isfinite(res["arrive_t"]).any() and np.isfinite(finished).all():
+        n_steps = int(round(finished.max() / DT))
     enc_names = list(_colreg.ENCOUNTERS) if _colreg is not None else ["none"]
     spoof_start = None if spoof_type == "none" else float(res["spoof_start"][0])
     r2 = lambda v: round(float(v), 2)
@@ -714,7 +743,7 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
 
     def run(k):
         frames = []
-        for i in range(f["own"].shape[0]):
+        for i in range(n_steps + 1):
             frames.append({
                 "t": r2(i * DT),
                 "own": {"x": r1(f["own"][i, k, 0]), "y": r1(f["own"][i, k, 1]),
@@ -770,6 +799,7 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
             "maxXte": r2(res["max_xte"][k]),
             "colregViolations": int(res["colreg_violations"][k]),
             "avoidActiveS": r2(res["avoid_active_s"][k]),
+            "arrivalT": _num(res["arrive_t"][k]),
             "groundingT": _num(res["ground_t"][k]),
             "groundingHazardId": hid(res["ground_hazard"][k]),
             "minHazardDist": r2(res["min_hazard"][k]),
@@ -787,7 +817,7 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
             "rule": sc["rule"],
             "seed": seed,
             "dt": DT,
-            "duration": DURATION,
+            "duration": n_steps * DT,
             "route": [list(pt) for pt in route],
             "origin": trk["origin"] or chart.origin,
             "targets": targets_meta,

@@ -24,13 +24,12 @@ import numpy as np
 from . import detectors, ml
 from .calibrate import wilson
 from .scenarios import CORE, scenario_targets
-from .sim import DANGER_M, DT, DURATION, SCENARIOS, run_batch
+from .sim import DANGER_M, DT, SCENARIOS, run_batch, run_steps
 from .sweep import CURVE_SEED0, RATES, TARGET_DETECT, VARIANTS, variant_runs
 
 SCHEMA = "spoofguard.compare/1"
 BLIND = (0.3, 0.8)          # 규칙 탐지기의 사각지대로 본 속도 구간(m/s, 양 끝 포함)
 REPORT_RATES = (0.5, 1.0)   # 지연·위치 오차를 표에 적을 속도
-RUN_HOURS = DURATION / 3600.0
 
 
 def mcnemar(a, b):
@@ -82,9 +81,9 @@ def _min_rate(detect, rates):
     return found
 
 
-def _per_hour(p):
-    """실행(540 s)당 오경보 비율 → 시간당 오경보 횟수(포아송 근사)."""
-    return None if p is None or p >= 1.0 else round(-math.log(1.0 - p) / RUN_HOURS, 2)
+def _per_hour(p, run_s):
+    """실행(평균 run_s초)당 오경보 비율 → 시간당 오경보 횟수(포아송 근사)."""
+    return None if p is None or p >= 1.0 else round(-math.log(1.0 - p) / (run_s / 3600.0), 2)
 
 
 def run_compare(seeds=200, scenarios=None, rates=RATES, variants=VARIANTS, avoidance=True, profile="random",
@@ -96,12 +95,13 @@ def run_compare(seeds=200, scenarios=None, rates=RATES, variants=VARIANTS, avoid
     v_det = np.array([v["detector"] for v in variants])
     v_thr = np.array([v.get("threshold", np.nan) for v in variants], dtype=float)
     acc = {k: [] for k in ("det", "delay", "err", "coll", "near", "ground", "coll_off", "near_off", "ground_off",
-                           "fa", "jump_det", "jump_delay")}
+                           "fa", "run_s", "jump_det", "jump_delay")}
     t0 = time.perf_counter()
     for scn in scenarios:
         vr = variant_runs(scn, s, rates, variants, avoidance, profile)
         on, off, clean = vr["on"], vr["off"], vr["clean"]
-        cap = scenario_targets(scn, DT, DURATION)["aim"]["cap"]
+        steps = run_steps(scn)
+        cap = scenario_targets(scn, DT, steps * DT)["aim"]["cap"]
         det = on["alarm_t"] >= on["spoof_start"]
         delay = np.where(det, on["alarm_t"] - on["spoof_start"], np.nan)
         acc["det"].append(det)
@@ -114,6 +114,7 @@ def run_compare(seeds=200, scenarios=None, rates=RATES, variants=VARIANTS, avoid
         acc["near_off"].append((off["min_range"] < DANGER_M) | ~np.isnan(off["ground_t"]))
         acc["ground_off"].append(~np.isnan(off["ground_t"]))
         acc["fa"].append(~np.isnan(clean["alarm_t"]))
+        acc["run_s"].append(np.where(np.isnan(clean["arrive_t"]), steps * DT, clean["arrive_t"]))
         jv = np.repeat(np.arange(nv), s)
         jump = run_batch(scn, "jump", 0.0, np.tile(np.arange(s), nv), True, vr["noise"], threshold=v_thr[jv],
                          detector=v_det[jv], avoidance=avoidance)
@@ -146,7 +147,7 @@ def run_compare(seeds=200, scenarios=None, rates=RATES, variants=VARIANTS, avoid
             "threshold": v.get("threshold"), "h": v.get("h"), "z": v.get("z"),
             "falseAlarm": fa_p,
             "overBudget": bool(detectors.PARAMS.get("budget") is not None and fa_p["ci95"][0] > detectors.PARAMS["budget"]),
-            "falseAlarmPerHour": _per_hour(fa_p["rate"]),
+            "falseAlarmPerHour": _per_hour(fa_p["rate"], float(a["run_s"][:, j].mean())),
             "falseAlarmByScenario": [_prop(fa[j, k])["rate"] for k in range(len(scenarios))],
             "detect": [_prop(det[j, :, i]) for i in range(len(rates))],
             "minRate": _min_rate(detect, rates),
