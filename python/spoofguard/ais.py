@@ -22,6 +22,7 @@ import numpy as np
 KN = 1852.0 / 3600.0   # 1노트 = m/s
 EXTRAP_S = 30.0        # 마지막 보고 뒤 COG/SOG로 내다보는 최대 시간(s)
 STILL_SOG = 0.3        # m/s, 이보다 느리면 COG는 잡음이라 이동 방향으로 쓰지 않는다
+STILL_GAP = 360.0      # s, 제자리에 있던 배는 이만큼 보고가 없어도 있는 것으로 본다(정박선 보고 간격 3분)
 
 # WGS84 타원체
 _A = 6378137.0
@@ -270,7 +271,7 @@ def build_tracks(rows, lat0, lon0, t_start, duration, dt, max_gap=180.0, extrap=
     - 이동 방향(cog)은 COG, 없으면 보고 사이 이동 방향. Heading은 선체가 향한 쪽이라 쓰지 않는다
       (양끝 페리는 뒤로 가는 쪽이 Heading이고, 끄는 예인선은 옆으로 간다). 느린 배는 hdg를 쓴다.
     - 첫 보고 전, max_gap보다 긴 보고 공백, 마지막 보고 뒤는 valid=False. 다만 보고 직후
-      extrap초까지는 COG/SOG로 내다본다(valid=True).
+      extrap초까지는 COG/SOG로 내다본다(valid=True). 공백 앞뒤 위치가 거의 같으면 STILL_GAP까지 잇는다.
     - valid=False인 칸의 x, y, hdg, cog는 가장 가까운 유효 값을 유지하고 sog는 0이다(NaN 없음).
     - 시간 창 안에 유효한 칸이 하나도 없는 선박은 빠진다. 결과는 MMSI 순.
     반환: [{"id", "mmsi", "name", "length", "x", "y", "hdg", "cog", "sog", "valid"}] (배열 길이 n+1)
@@ -318,7 +319,8 @@ def build_tracks(rows, lat0, lon0, t_start, duration, dt, max_gap=180.0, extrap=
         kc, k1 = np.clip(k, 0, m - 1), np.clip(k + 1, 0, m - 1)
         gap = ts[k1] - ts[kc]
         since = tt - ts[kc]
-        interp = (k >= 0) & (k < m - 1) & (gap <= max_gap)
+        still = (np.hypot(xs[k1] - xs[kc], ys[k1] - ys[kc]) <= STILL_SOG * gap) & (gap <= STILL_GAP)
+        interp = (k >= 0) & (k < m - 1) & ((gap <= max_gap) | still)
         ahead = (k >= 0) & ~interp & (since <= extrap)
         valid = interp | ahead
 

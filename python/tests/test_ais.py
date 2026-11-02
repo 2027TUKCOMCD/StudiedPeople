@@ -291,3 +291,22 @@ def test_sample_encounters_match_design():
     for tr in tracks.values():
         if tr["id"] != "440999102":
             assert tr["valid"].all()
+
+
+def _moored_rows(gap, drift_per_report=0.0):
+    """위도 방향으로 drift_per_report m씩 옮기며 gap초마다 보고하는 배."""
+    t = np.arange(6) * gap
+    lat, lon = ais.enu_to_latlon(np.zeros(6), np.arange(6) * drift_per_report, LAT0, LON0)
+    lines = ["mmsi,timestamp,lat,lon,sog,cog,heading,name"]
+    lines += [f"1,{T0 + a},{b:.7f},{c:.7f},0.0,0.0,511,MOORED" for a, b, c in zip(t, lat, lon)]
+    return ais.read_ais_csv("\n".join(lines) + "\n")
+
+
+def test_still_vessel_stays_on_screen_between_sparse_reports():
+    tr = ais.build_tracks(_moored_rows(184.0), LAT0, LON0, T0, 900, 1.0)[0]
+    assert tr["valid"].all(), "정박선은 3분 간격으로 보고해도 그 자리에 있다"
+
+
+def test_moving_vessel_still_drops_out_during_a_long_gap():
+    tr = ais.build_tracks(_moored_rows(184.0, drift_per_report=500.0), LAT0, LON0, T0, 900, 1.0)[0]
+    assert not tr["valid"].all()
