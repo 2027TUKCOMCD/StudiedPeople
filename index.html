@@ -446,6 +446,155 @@
   details td, details th { padding: 6px 12px; font-family: var(--font-data); font-variant-numeric: tabular-nums; font-size: 12px; text-align: right; }
   details th:first-child, details td:first-child { text-align: left; }
 
+  /* 서버 실험과 통계 (src/lab.js) */
+  .lab { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
+  .lab[hidden], .lab [hidden] { display: none !important; }
+  .lab-lead { margin: -4px 0 0; color: var(--ink-2); max-width: 110ch; }
+  .lab-grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 12px 16px; align-items: start; }
+  @media (max-width: 1000px) { .lab-grid { grid-template-columns: minmax(0, 1fr); } }
+  .lab-card {
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start; min-width: 0;
+    padding: 14px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+  }
+  .lab-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+  .lab-card h3 { margin: 0; font-size: 15px; font-weight: 600; }
+  .lab-card h3 small { font-weight: 400; color: var(--muted); font-size: 13px; margin-left: 8px; }
+  .lab-subhead { margin: 4px 0 -4px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+  .lab-hint { margin: 0; font-size: 12px; color: var(--ink-2); max-width: 90ch; }
+  .lab-muted { color: var(--muted); }
+  p.lab-muted { margin: 0; font-size: 13px; }
+  .lab-warn { color: var(--crit-ink); font-weight: 500; }
+  .lab a { color: var(--own); text-underline-offset: 2px; }
+  .lab-inline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; color: var(--ink-2); min-width: 0; max-width: 100%; }
+  .lab select { max-width: 100%; min-width: 0; }
+  .lab input[type="text"], .lab input[type="number"] {
+    font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+    padding: 5px 8px; min-height: 32px; min-width: 0; max-width: 100%;
+  }
+  .lab input[type="number"] { width: 104px; font-family: var(--font-data); font-variant-numeric: tabular-nums; }
+  .lab input[type="text"]:disabled { opacity: 0.5; }
+  .lab input[aria-invalid="true"] { border-color: var(--crit); }
+  #labRates { width: 140px; font-family: var(--font-data); }
+  #labExpName { width: 160px; }
+  .lab-small { min-height: 28px; padding: 2px 10px; font-size: 12px; }
+  .lab-primary { background: var(--ink); color: var(--surface); border-color: var(--ink); font-weight: 500; }
+  .lab-primary:hover:not(:disabled) { border-color: var(--ink); opacity: 0.88; }
+
+  /* 새 작업 */
+  .lab-form-wrap { display: grid; gap: 10px; margin: 0; }
+  .lab-form { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: flex-start; }
+  .lab-form > .lab-hint, .lab-form > .lab-full { flex-basis: 100%; }
+  .lab-grow { flex: 1 1 200px; }
+  .lab-grow input { width: 100%; }
+  .lab-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .lab-chips label { position: relative; }
+  .lab-chips input { position: absolute; opacity: 0; pointer-events: none; }
+  .lab-chips span {
+    display: inline-flex; align-items: center; gap: 7px; padding: 3px 11px 3px 9px; min-height: 30px; border-radius: 999px;
+    border: 1px solid var(--line); color: var(--ink-2); cursor: pointer; font-size: 13px; white-space: nowrap;
+  }
+  .lab-chips span::before {
+    content: ""; flex: none; width: 10px; height: 10px; border-radius: 3px; border: 1.5px solid var(--muted);
+  }
+  .lab-chips span:hover { border-color: var(--muted); }
+  .lab-chips input:checked + span { color: var(--ink); border-color: var(--own); background: color-mix(in srgb, var(--own) 10%, transparent); }
+  .lab-chips input:checked + span::before { background: var(--own); border-color: var(--own); box-shadow: inset 0 0 0 2px var(--surface); }
+  .lab-chips input:focus-visible + span { outline: 2px solid var(--own); outline-offset: 2px; }
+  .lab-submit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding-top: 2px; }
+  .lab-estimate { font-size: 13px; color: var(--ink-2); min-width: 0; }
+  .lab-estimate b { font-weight: 600; color: var(--ink); }
+  .lab-estimate[data-tone="error"], .lab-estimate[data-tone="error"] b { color: var(--crit-ink); }
+  .lab-status { margin: 0; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+  .lab-status:empty { display: none; }
+  .lab-status[data-tone="error"], .lab-note[data-tone="error"] { color: var(--crit-ink); }
+  .lab-status[data-tone="warn"] { color: var(--warn-ink); }
+  .lab-status[data-tone="good"] { color: var(--good-ink); }
+  .lab-note { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--wash); border: 1px solid var(--line); font-size: 13px; color: var(--ink-2); }
+  .lab-note[data-tone="warn"] { border-color: color-mix(in srgb, var(--warn) 50%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--ink); }
+
+  /* 작업 목록 */
+  .lab-jobs { list-style: none; margin: 0; padding: 0; display: grid; border: 1px solid var(--line); border-radius: 8px; max-height: 560px; overflow-y: auto; }
+  .lab-jobs li { display: grid; gap: 4px; padding: 9px 12px; border-bottom: 1px solid var(--line); min-width: 0; transition: background 0.6s; }
+  .lab-jobs li:last-child { border-bottom: 0; }
+  .lab-jobs li.lab-flash { background: color-mix(in srgb, var(--own) 9%, transparent); }
+  .lab-jobs .lab-empty { color: var(--muted); font-size: 13px; }
+  .lab-job-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; }
+  .lab-job-label { font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
+  .lab-job-meta { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .lab-state { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; white-space: nowrap; color: var(--muted); }
+  .lab-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .lab-state[data-status="running"] { color: var(--own); }
+  .lab-state[data-status="done"] { color: var(--good-ink); }
+  .lab-state[data-status="failed"] { color: var(--crit-ink); }
+  .lab-progress { height: 4px; border-radius: 2px; background: var(--wash); overflow: hidden; margin-top: 2px; }
+  .lab-progress i { display: block; height: 100%; width: 0; background: var(--own); border-radius: 2px; transition: width 0.3s; }
+  .lab-job-msg { font: 12px/1.45 var(--font-data); color: var(--ink-2); overflow-wrap: anywhere; }
+  .lab-job-msg[data-tone="error"] { font-family: var(--font-ui); color: var(--crit-ink); }
+  .lab-job-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 2px; }
+  .lab-files { display: inline-flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; font-family: var(--font-data); }
+  .lab-files .lab-main-link { font-family: var(--font-ui); font-weight: 500; }
+  @media (prefers-reduced-motion: reduce) { .lab-jobs li, .lab-progress i { transition: none; } }
+
+  /* 실험 결과 */
+  .lab-exp-info { display: grid; gap: 6px; min-width: 0; }
+  .lab-exp-info:empty { display: none; }
+  .lab-exp-meta { margin: 0; font-size: 12px; color: var(--muted); }
+  .lab-exp-desc { margin: 0; color: var(--ink-2); font-size: 13px; }
+  .lab-highlights { margin: 2px 0 0; padding-left: 18px; display: grid; gap: 3px; font-size: 13px; color: var(--ink); max-width: 120ch; }
+  .lab-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; font-size: 13px; }
+  .lab-links a:not(.lab-main-link) { font-family: var(--font-data); font-size: 12px; }
+  .lab-links .lab-main-link { font-weight: 500; }
+  .lab-cond-box { display: grid; gap: 8px; min-width: 0; }
+  .lab-cond-box:empty { display: none; }
+  .lab-cap { margin: -2px 0 0; font-size: 12px; }
+  .lab-explain { margin: 0; font-size: 12px; line-height: 1.6; color: var(--ink-2); max-width: 120ch; }
+
+  /* 실험 표 공통 */
+  .lab-table { font-size: 13px; }
+  .lab-table th, .lab-table td { padding: 6px 10px; }
+  .lab-table tbody th { width: auto; color: var(--ink); font-weight: 500; white-space: nowrap; }
+  .lab-table thead th { vertical-align: bottom; line-height: 1.35; }
+  .lab-table thead th small { display: block; margin: 1px 0 0; font-size: 11px; color: var(--muted); font-weight: 400; letter-spacing: 0; }
+  .lab-table td small, .lab-table th small { color: var(--muted); font-size: 11px; margin-left: 5px; font-weight: 400; }
+  .lab-table .n { text-align: right; white-space: nowrap; font-family: var(--font-data); font-variant-numeric: tabular-nums; }
+  .lab-table thead .n { font-family: var(--font-ui); }
+  .lab-table thead .lab-grp { text-align: center; border-bottom: 1px solid var(--line); }
+  .lab-table td[title], .lab-table td span[title] { cursor: help; }
+  .lab-cond { min-width: 1080px; }
+  .lab-cond tbody tr.lab-group:not(:first-child) > * { border-top: 1px solid var(--grid-major); }
+  .lab-cond td:nth-child(2), .lab-cond td:nth-child(3) { white-space: nowrap; }
+  .lab-good { color: var(--good-ink); font-weight: 600; }
+  .lab-bad { color: var(--crit-ink); }
+  .lab-sig { font-weight: 600; color: var(--ink); }
+  .lab-play { white-space: nowrap; }
+  .lab-play button + button { margin-left: 6px; }
+  .lab-cmp { min-width: 640px; }
+  .lab-cmp tbody th { font-weight: 400; color: var(--ink-2); }
+  .lab-cmp-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+  .lab-cmp-controls select { width: 300px; }
+  .lab-pair { margin: 0; display: grid; gap: 2px; font-size: 13px; }
+  .lab-pair div { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 8px; }
+  .lab-pair dt { color: var(--muted); }
+  .lab-pair dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+  #labCmpResult { display: grid; gap: 8px; min-width: 0; }
+  #labCmpResult:empty { display: none; }
+
+  /* 모델과 탐지기 매개변수 */
+  .lab-ver { min-width: 720px; }
+  .lab-ver tbody th small { display: block; margin: 0; font-size: 11px; }
+  .lab-ver td small { display: block; margin: 0; }
+  .lab-ver td.n small { text-align: right; }
+  .lab-lines span { display: block; white-space: nowrap; font-family: var(--font-data); font-size: 12px; }
+  .lab-active { color: var(--good-ink); border-color: currentColor; font-weight: 500; }
+  .lab-active-row > * { background: color-mix(in srgb, var(--good) 5%, transparent); }
+
+  @media (max-width: 560px) {
+    .lab-card { padding: 12px; }
+    .lab-cmp-controls .lab-inline, .lab-cmp-controls select { width: 100%; }
+    .lab-card-head .lab-inline, .lab-card-head .lab-inline select { width: 100%; }
+    .lab-form { gap: 12px 14px; }
+  }
+
   @media (max-width: 560px) {
     .menu[open] { flex-basis: 100%; }
     .menu-panel { position: static; width: auto; margin-top: 6px; box-shadow: none; }
@@ -467,7 +616,7 @@
       <p>같은 위조 GPS 신호를 받은 무인선박 두 척을 나란히 재생합니다. 왼쪽은 탐지기 없이, 오른쪽은 고른 탐지기를 켜고 항해합니다.</p>
     </div>
     <div class="source">
-      <span class="badge" id="engineBadge" data-state="loading" title=""><span class="dot"></span><span id="engineText">Python 엔진 불러오는 중</span></span>
+      <span class="badge" id="engineBadge" data-state="loading" title=""><span class="dot"></span><span id="engineText">서버 계산 확인 중</span></span>
       <span class="badge" id="sourceBadge">가상 데이터</span>
       <button type="button" id="backToSynthetic" hidden>가상 시나리오로 돌아가기</button>
       <label class="filebtn" title="OFF/ON 실행이 담긴 JSON 또는 NDJSON 로그(v1·v2)를 재생합니다">로그 불러오기<input type="file" id="logFile" accept=".json,.ndjson,.jsonl,application/json,application/x-ndjson"></label>
@@ -566,10 +715,10 @@
         <summary id="liveHelpSummary">언제 필요한가요? 외부 프로그램의 실행을 볼 때만</summary>
         <div class="live-help-body">
           <p><b>필요한 경우</b> 브라우저 밖의 프로그램(팀이 만든 외부 시뮬레이터, 실험 장비·기록 장치 등)이 실행 결과를 NDJSON 파일에 계속 써 나가고, 그걸 이 화면에서 생중계로 보고 싶을 때.</p>
-          <p><b>필요 없는 경우</b> 조우 상황·위조 방식·탐지기를 바꿔 보는 가상 시나리오와 탐지 한계 곡선은 브라우저 안 Python이 계산하므로 연결 없이 됩니다. 저장된 로그 파일은 위의 <b>로그 불러오기</b>로 엽니다.</p>
+          <p><b>필요 없는 경우</b> 조우 상황·위조 방식·탐지기를 바꿔 보는 가상 시나리오와 탐지 한계 곡선은 서버 api가 계산하므로 연결 없이 됩니다. 저장된 로그 파일은 위의 <b>로그 불러오기</b>로 엽니다.</p>
           <p><b>쓰는 법</b> 중계 서버를 켜고 위 주소로 연결합니다. 서버는 파일을 처음부터 보낸 뒤 새로 붙는 줄을 이어서 보냅니다.</p>
           <pre><code>python -m spoofguard serve --follow run.ndjson</code></pre>
-          <p>Docker로 띄웠다면 <code>docker compose --profile relay up</code>(주소는 같은 서버의 <code>/ws</code>). 시험해 보려면 저장된 로그를 실시간처럼 덧붙여 쓰는 <code>python -m spoofguard log play 로그.json -o run.ndjson</code>을 함께 실행하세요.</p>
+          <p>Docker로 띄웠다면 api가 같은 서버의 <code>/ws</code>에서 <code>relay/run.ndjson</code>을 중계합니다(따로 켤 것 없음). 시험해 보려면 저장된 로그를 실시간처럼 덧붙여 쓰는 <code>python -m spoofguard log play 로그.json -o relay/run.ndjson</code>을 실행하세요.</p>
         </div>
       </details>
     </div>
@@ -698,6 +847,7 @@
             <option value="20">20개</option>
             <option value="40" selected>40개</option>
             <option value="100">100개</option>
+            <option value="200">200개 (서버 작업)</option>
           </select>
         </label>
         <span id="curveStatus"></span>
@@ -710,14 +860,186 @@
     </div>
   </section>
 
+  <section class="lab" id="lab" aria-labelledby="labTitle" hidden>
+    <div class="summary-head">
+      <h2 id="labTitle">서버 실험과 통계</h2>
+      <span id="labCaption"></span>
+    </div>
+    <p class="lab-lead">시드를 여러 개 돌리는 실험, 탐지기 비교, 학습과 보정은 서버 worker가 차례로 실행합니다. 결과는 DB에 남아 언제든 다시 열 수 있습니다.</p>
+
+    <div class="lab-grid">
+      <article class="lab-card" id="labNewCard" aria-labelledby="labNewTitle">
+        <div class="lab-card-head"><h3 id="labNewTitle">새 작업</h3></div>
+        <div class="field">
+          <span class="label" id="labKindLabel">작업 종류</span>
+          <div class="seg" role="radiogroup" aria-labelledby="labKindLabel" id="labKindSeg">
+            <label><input type="radio" name="labKind" value="experiment" checked><span>실험</span></label>
+            <label><input type="radio" name="labKind" value="compare"><span>탐지기 비교</span></label>
+            <label><input type="radio" name="labKind" value="attacks"><span>공격 평가</span></label>
+            <label><input type="radio" name="labKind" value="ml_train"><span>ML 학습</span></label>
+            <label><input type="radio" name="labKind" value="calibrate"><span>탐지기 보정</span></label>
+          </div>
+        </div>
+        <form id="labForm" class="lab-form-wrap" novalidate>
+          <div class="lab-form" data-kind="experiment">
+            <p class="lab-hint">고른 조건마다 ① 위조 없음, ② 위조·탐지기 없음, ③ 위조·탐지기 있음을 같은 시드로 돌려 충돌률을 비교합니다.</p>
+            <div class="field">
+              <label class="label" for="labExpName">이름</label>
+              <input type="text" id="labExpName" value="demo" maxlength="60" spellcheck="false" autocomplete="off">
+            </div>
+            <div class="field lab-grow">
+              <label class="label" for="labExpDesc">설명 <span class="optional">선택 사항</span></label>
+              <input type="text" id="labExpDesc" maxlength="200" autocomplete="off">
+            </div>
+            <div class="field lab-full">
+              <span class="label" id="labScnLabel">시나리오</span>
+              <div class="lab-chips" id="labScenarios" role="group" aria-labelledby="labScnLabel"></div>
+            </div>
+            <div class="field lab-full">
+              <span class="label" id="labSpoofLabel">위조 방식</span>
+              <div class="lab-chips" id="labSpoofs" role="group" aria-labelledby="labSpoofLabel" aria-describedby="labSpoofHint"></div>
+              <span class="hint" id="labSpoofHint">없음(자연 교란만)은 비교 기준 ①입니다.</span>
+            </div>
+            <div class="field">
+              <label class="label" for="labRates">위조 속도 (m/s)</label>
+              <input type="text" id="labRates" value="0.5, 1.5" inputmode="decimal" spellcheck="false" autocomplete="off" aria-describedby="labRatesHint">
+              <span class="hint" id="labRatesHint">서서히·가속 틀기, 흔들기, 탐지 회피, 재밍 후 위조에 씁니다 · 쉼표로 여러 개</span>
+            </div>
+            <div class="field">
+              <label class="label" for="labSeeds">시드 수</label>
+              <input type="number" id="labSeeds" value="20" min="1" max="500" step="1" inputmode="numeric">
+            </div>
+            <div class="field">
+              <span class="label" id="labAvoidLabel">충돌 회피</span>
+              <div class="seg" role="radiogroup" aria-labelledby="labAvoidLabel">
+                <label><input type="radio" name="labAvoid" value="off"><span>끔</span></label>
+                <label><input type="radio" name="labAvoid" value="on"><span>켬</span></label>
+                <label><input type="radio" name="labAvoid" value="both" checked><span>둘 다</span></label>
+              </div>
+            </div>
+            <div class="field">
+              <label class="label" for="labDetector">탐지기 (③ 쪽)</label>
+              <select id="labDetector"></select>
+            </div>
+            <div class="field">
+              <label class="label" for="labProfile">자연 교란</label>
+              <select id="labProfile"></select>
+            </div>
+          </div>
+
+          <div class="lab-form" data-kind="compare" hidden>
+            <p class="lab-hint">기본 시나리오 다섯 개에서 탐지기 변형(보정 전 규칙, 규칙, CUSUM, 결합, ML)을 같은 시드로 돌려 위조 속도별 탐지율과 오경보율을 비교합니다. 결과는 보고서로 받습니다.</p>
+            <div class="field">
+              <label class="label" for="labJobCmpSeeds">시드 수</label>
+              <input type="number" id="labJobCmpSeeds" value="40" min="1" max="1000" step="1" inputmode="numeric">
+            </div>
+            <div class="field">
+              <span class="label">충돌 회피</span>
+              <label class="switch" for="labJobCmpAvoid"><input type="checkbox" id="labJobCmpAvoid" role="switch" checked><span>켬</span></label>
+            </div>
+          </div>
+
+          <div class="lab-form" data-kind="attacks" hidden>
+            <p class="lab-hint">공격 방식(서서히 틀기, 점프, 가속 틀기, 흔들기, 탐지 회피, 재밍 등)마다 탐지기별 탐지율·탐지 지연·피해를 같은 시드로 잽니다. 평가용 무작위 교란에 회피를 켜고 돌립니다.</p>
+            <div class="field">
+              <label class="label" for="labJobAtkSeeds">시드 수</label>
+              <input type="number" id="labJobAtkSeeds" value="20" min="1" max="500" step="1" inputmode="numeric">
+            </div>
+          </div>
+
+          <div class="lab-form" data-kind="ml_train" hidden>
+            <p class="lab-hint">기본 시나리오에서 데이터셋을 만들어 ML 탐지기(로지스틱 회귀)를 학습하고, 시나리오 하나 빼기 교차 검증을 합니다. 새 모델은 아래 목록에서 사용을 눌러야 적용됩니다.</p>
+            <div class="field">
+              <label class="label" for="labJobMlSeeds">시나리오마다 시드 수</label>
+              <input type="number" id="labJobMlSeeds" value="60" min="8" max="400" step="1" inputmode="numeric">
+            </div>
+            <div class="field">
+              <label class="label" for="labJobMlBudget">오경보 예산</label>
+              <input type="number" id="labJobMlBudget" value="0.05" min="0.001" max="0.5" step="0.01" inputmode="decimal" aria-describedby="labJobMlBudgetHint">
+              <span class="hint" id="labJobMlBudgetHint">0.05 = 위조 없는 실행의 5%</span>
+            </div>
+          </div>
+
+          <div class="lab-form" data-kind="calibrate" hidden>
+            <p class="lab-hint">위조 없는 실행으로 오경보 예산에 맞춰 탐지기 경보 기준(임계값)을 다시 정하고, 따로 뽑은 검증 시드로 오경보율을 확인합니다. 새 매개변수는 아래 목록에서 사용을 눌러야 적용됩니다.</p>
+            <div class="field">
+              <label class="label" for="labJobCalBudget">오경보 예산</label>
+              <input type="number" id="labJobCalBudget" value="0.05" min="0.001" max="0.5" step="0.01" inputmode="decimal" aria-describedby="labJobCalBudgetHint">
+              <span class="hint" id="labJobCalBudgetHint">0.05 = 위조 없는 실행의 5%</span>
+            </div>
+            <div class="field">
+              <label class="label" for="labJobCalSeeds">보정 시드 수</label>
+              <input type="number" id="labJobCalSeeds" value="200" min="20" max="2000" step="1" inputmode="numeric">
+            </div>
+            <div class="field">
+              <label class="label" for="labJobCalVal">검증 시드 수</label>
+              <input type="number" id="labJobCalVal" value="100" min="20" max="2000" step="1" inputmode="numeric">
+            </div>
+          </div>
+
+          <div class="lab-submit">
+            <button type="submit" class="lab-primary" id="labSubmit">작업 등록</button>
+            <span class="lab-estimate" id="labEstimate" aria-live="polite"></span>
+          </div>
+          <p class="lab-status" id="labEstimateNote"></p>
+          <p class="lab-status" id="labNewStatus" role="status"></p>
+        </form>
+      </article>
+
+      <article class="lab-card" id="labJobsCard" aria-labelledby="labJobsTitle">
+        <div class="lab-card-head">
+          <h3 id="labJobsTitle">작업 목록<small>최근 20개</small></h3>
+          <button type="button" class="lab-small" id="labJobsRefresh">새로 고침</button>
+        </div>
+        <p class="lab-status" id="labJobsStatus" role="status"></p>
+        <ol class="lab-jobs" id="labJobs"></ol>
+      </article>
+    </div>
+
+    <article class="lab-card" id="labExpCard" aria-labelledby="labExpTitle">
+      <div class="lab-card-head">
+        <h3 id="labExpTitle">실험 결과</h3>
+        <label class="lab-inline" for="labExpSelect">실험
+          <select id="labExpSelect"><option value="">불러오는 중…</option></select>
+        </label>
+      </div>
+      <p class="lab-status" id="labExpListStatus" role="status"></p>
+      <div id="labExpInfo" class="lab-exp-info"></div>
+      <div id="labCond" class="lab-cond-box"></div>
+    </article>
+
+    <article class="lab-card" id="labCmpCard" aria-labelledby="labCmpTitle">
+      <div class="lab-card-head"><h3 id="labCmpTitle">탐지기 비교<small>두 실험의 탐지기 ON 실행을 짝지어 비교</small></h3></div>
+      <p class="lab-hint">탐지기 종류만 다르고 나머지 설정(시나리오·위조·속도·회피·시드)이 같은 실험 두 개를 돌린 뒤 비교하세요. 같은 조건·같은 시드끼리 짝을 지어 McNemar 정확 검정을 하고, 조건이 여러 개라 Holm 방법으로 p값을 보정합니다. 위조 없음 조건은 오경보율, 나머지는 탐지율을 비교합니다.</p>
+      <div class="lab-cmp-controls">
+        <label class="lab-inline" for="labCmpA">A <select id="labCmpA"><option value="">불러오는 중…</option></select></label>
+        <label class="lab-inline" for="labCmpB">B <select id="labCmpB"><option value="">불러오는 중…</option></select></label>
+        <button type="button" id="labCmpRun" disabled>비교</button>
+      </div>
+      <p class="lab-status" id="labCmpStatus" role="status"></p>
+      <div id="labCmpResult"></div>
+    </article>
+
+    <article class="lab-card" id="labVerCard" aria-labelledby="labVerTitle">
+      <div class="lab-card-head"><h3 id="labVerTitle">모델과 탐지기 매개변수<small>활성 버전은 이 서버의 모든 계산에 쓰입니다</small></h3></div>
+      <p class="lab-status" id="labVerStatus" role="status"></p>
+      <h4 class="lab-subhead">ML 모델</h4>
+      <div id="labModels"></div>
+      <p class="lab-hint">새 모델을 쓰면 ML 탐지기 경보 기준(z)은 보정(탐지기 보정 작업)으로 다시 맞추세요.</p>
+      <h4 class="lab-subhead">탐지기 매개변수</h4>
+      <div id="labParams"></div>
+      <p class="lab-hint">ML 학습·탐지기 보정 작업이 만든 버전은 사용을 눌러야 적용됩니다. 칸에 마우스를 올리면 검증 실행 수와 신뢰구간이 나옵니다.</p>
+    </article>
+  </section>
+
   <footer>
-    시뮬레이터는 python/spoofguard 패키지(numpy)입니다. 같은 코드를 명령줄에서도, 이 페이지의 브라우저 안(Pyodide, WebAssembly)에서도 실행합니다.
+    시뮬레이터는 python/spoofguard 패키지(numpy)입니다. 같은 코드를 명령줄에서도, 이 페이지 뒤의 서버 api·worker에서도 실행합니다(브라우저는 Python을 돌리지 않습니다).
     자선은 자동조타기 → 타(±35°) → Nomoto 1차 선회로 움직이고, 바람에 압류되며 조류에 떠밀립니다. 기본 시나리오의 해도는 가상 항만 접근 수로(육지·암초·침몰선·양식장·부표)이고,
     뉴욕항·금문교는 NOAA 전자해도(ENC, 항해용 아님)와 2023-06-01 NOAA AIS 실제 기록으로 만든 실제 해역입니다(조류는 근사값).
     흘수 3 m보다 얕거나 장애물 안에 들어가면 좌초합니다. 탐지기는 규칙·CUSUM·결합·ML(로지스틱 회귀) 중 고를 수 있고, 충돌은 두 선박 거리 50 m 이내로 판정합니다.
     충돌·위험물 회피는 자선이 믿는 위치(GPS 또는 추측항법)로 판단하므로, GPS가 위조되면 회피 판단도 틀릴 수 있습니다. COLREG 판정은 실제 위치 기준입니다.
     충돌·좌초 뒤 선박은 감속해 멈춥니다(충돌한 배는 조류에 떠밀림).
-    Python 엔진을 불러오지 못하면 미리 계산한 결과(위조 속도 1.5 m/s, seed 3)만 보여 줍니다.
+    서버 api에 닿지 못하면 미리 계산한 결과(위조 속도 1.5 m/s, seed 3)만 보여 줍니다.
   </footer>
 
   <div class="player" role="group" aria-label="재생">

@@ -11,7 +11,8 @@ export const ROOT = normalize(join(E2E_DIR, '..', '..', '..'));
 export const FIXTURES = join(E2E_DIR, 'fixtures');
 export const OFFLINE = !!process.env.OFFLINE && process.env.OFFLINE !== '0';
 
-const PYODIDE = 'https://cdn.jsdelivr.net/pyodide/**';
+// 서버 api(같은 출처의 /api/...). 'blocked' 모드에서 끊으면 화면이 미리 계산한 데이터로 돌아간다.
+const API_PATH = /^\/api(\/|$)/;
 const THREE_DIR = join(ROOT, 'node_modules', 'three');
 const THREE_VERSION = existsSync(join(THREE_DIR, 'package.json'))
   ? JSON.parse(readFileSync(join(THREE_DIR, 'package.json'), 'utf8')).version
@@ -20,7 +21,8 @@ const MIME = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'ap
 
 /**
  * 페이지 라우팅.
- * - engine: 'blocked'이면 Pyodide CDN 요청을 끊어 화면이 미리 계산한 데이터(data/)로 돌아가게 한다.
+ * - engine: 'blocked'이면 서버 api(/api/...) 요청을 끊어 화면이 미리 계산한 데이터(data/)로 돌아가게 한다.
+ *   'api'이면 그대로 둔다(api.spec: `python -m spoofguard api --static .`가 페이지와 api를 함께 준다).
  * - Three.js(jsDelivr)는 node_modules/three에 같은 버전이 있으면 그것을 대신 준다(빠르고 망이 없어도 됨).
  * - OFFLINE=1이면 나머지 외부 요청은 모두 끊고, Google Fonts CSS는 빈 파일로 대신한다.
  * - 로컬 서버(127.0.0.1:8790) 요청은 Playwright가 대신 받아 그대로 돌려준다(응답·상태 코드·MIME은 서버 그대로).
@@ -60,7 +62,7 @@ export async function installRoutes(page, { engine = 'blocked' } = {}) {
     return route.fallback();
   });
   if (engine === 'blocked') {
-    await page.route(PYODIDE, (route) => {
+    await page.route((url) => API_PATH.test(url.pathname), (route) => {
       blocked.push(route.request().url());
       return route.abort('blockedbyclient');
     });
@@ -82,7 +84,7 @@ export const test = base.extend({
       if (msg.type() !== 'error') return;
       const url = msg.location()?.url ?? '';
       // 우리가 일부러 끊은 요청 때문에 생기는 "Failed to load resource"는 무시한다
-      if (/Failed to load resource/.test(msg.text()) && (blockedUrls.includes(url) || url.startsWith('https://cdn.jsdelivr.net/pyodide/'))) return;
+      if (/Failed to load resource/.test(msg.text()) && blockedUrls.includes(url)) return;
       errors.push(`console.error: ${msg.text()}${url ? ` (${url})` : ''}`);
     });
     await use(errors);

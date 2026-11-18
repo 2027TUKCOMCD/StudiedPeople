@@ -4,14 +4,34 @@
 #   scripts/portal-issue.sh <subject>      # 서명 링크 발급 → secrets/portal-link-<subject>.txt
 #
 # - frontend는 호스트 포트를 하나도 열지 않는다. 바깥에서 닿는 길은 Portal 터널뿐이라 인증 관문을 돌아갈 수 없다.
-# - --auth credential: 사이트 전체(정적 파일·/ws 포함)가 Portal 로그인 뒤에 있다. 서명 링크를 연 브라우저만
+# - --auth credential: 사이트 전체(정적 파일·/api·/ws 포함)가 Portal 로그인 뒤에 있다. 서명 링크를 연 브라우저만
 #   24시간짜리 세션 쿠키를 받는다.
 # - --auth-allow에 적은 subject만 들어온다. 줄을 지우고 `up -d portal`로 다시 띄우면 그 사람의 링크가 막힌다.
 #   비워 두면 이 identity로 발급한 링크는 누구 것이든 통과하므로 비우지 않는다.
+# - --auth-identity-headers: Portal이 요청마다 X-Portal-User(링크의 subject)를 붙이고, 손님이 보낸 X-Portal-*는 지운다.
+#   --auth-identity-proof(AUTH_IDENTITY_PROOF)를 주면 X-Portal-Proof에 그 비밀도 붙인다. api는 같은 비밀을
+#   Docker secret으로 받아 X-Portal-Proof가 맞는 요청만 받는다(내부 네트워크의 다른 컨테이너가 헤더를 꾸며도 막힌다).
+#   Portal은 이 비밀을 파일로 받지 못하고, 명령줄에 쓰면 ps에 보이므로 env_file(서버에만 있는 secrets/)로 준다.
 # - identity(서명 키·이름)는 portal-identity 볼륨에 있다. 지우면 주소가 바뀌고 발급한 링크가 모두 무효가 된다.
+#
+# 처음 한 번(서버에서, 값을 화면에 찍지 않는다):
+#   umask 077; P=$(openssl rand -hex 32)
+#   printf '%s' "$P" > secrets/portal-identity-proof.txt
+#   printf 'AUTH_IDENTITY_PROOF=%s\n' "$P" > secrets/portal-identity.env; unset P
 services:
   frontend:
     ports: !reset []
+
+  api:
+    environment:
+      # Portal 뒤에서는 개발용 사용자를 끈다. 신원은 X-Portal-User(+ X-Portal-Proof)로만 받는다.
+      SPOOFGUARD_DEV_USER: ""
+      SPOOFGUARD_IDENTITY_PROOF_FILE: /run/secrets/portal_identity_proof
+      # 탐지기 매개변수·ML 모델(모든 사람의 계산에 쓰임)을 바꿀 수 있는 subject. 쉼표로 여럿
+      SPOOFGUARD_ADMINS: ${SPOOFGUARD_ADMINS:-lee}
+    secrets:
+      - db_password
+      - portal_identity_proof
 
   portal:
     image: ghcr.io/gosuda/portal-tunnel:2.7.0@sha256:91988a3161117839ea29705505fb0cf7b4331acf3f7e9cc06d2a4698f309d328
@@ -32,6 +52,10 @@ services:
       - credential
       - --auth-allow
       - lee
+      - --auth-identity-headers
+    # AUTH_IDENTITY_PROOF=<api와 같은 비밀>
+    env_file:
+      - ${PORTAL_IDENTITY_ENV:-./secrets/portal-identity.env}
     volumes:
       - portal-identity:/identity
     networks:
@@ -47,6 +71,10 @@ services:
     security_opt:
       - no-new-privileges:true
     restart: unless-stopped
+
+secrets:
+  portal_identity_proof:
+    file: ${PORTAL_IDENTITY_PROOF_PATH:-./secrets/portal-identity-proof.txt}
 
 volumes:
   portal-identity: {}

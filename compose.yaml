@@ -1,14 +1,32 @@
-# SpoofGuard Sim
+# SpoofGuard Sim: frontend(nginx) · api(FastAPI) · worker · db(PostgreSQL) 세 계층(docs/design-3tier.md)
 #
-#   docker compose up -d --build                    # 뷰어만(기본): http://localhost:8080
-#   docker compose --profile relay up -d --build    # + 실시간 중계 서버(선택)
+#   mkdir -p secrets && openssl rand -hex 24 > secrets/db-password.txt && chmod 600 secrets/db-password.txt   # 처음 한 번
+#   docker compose up -d --build                    # http://localhost:8080
 #   docker compose -f compose.yaml -f compose.portal.yaml up -d --build   # Portal 터널로 공개(서명 링크로만 접속)
 #
-# 가상 시나리오 계산은 브라우저 안 Python(Pyodide)이 하므로 기본 구성은 frontend(nginx) 하나다.
-# relay 프로필은 브라우저 밖 프로그램이 ./relay/run.ndjson에 덧붙여 쓰는 실행을 /ws로 생중계할 때만 켠다.
-# backend는 호스트에 포트를 열지 않는다(ports 없음). 내부 네트워크(backend-net)에서 frontend만 닿는다.
-# frontend 포트는 기본으로 이 컴퓨터(127.0.0.1)에만 연다. 같은 망의 다른 기기에서 보려면 SPOOFGUARD_BIND=0.0.0.0.
+# - 브라우저는 계산하지 않는다. 가상 시나리오·곡선은 api가, 실험·비교·학습처럼 긴 계산은 worker가 돌린다.
+#   api가 없거나 죽어도 뷰어는 미리 계산한 데이터(data/)로 돈다.
+# - api·worker·db는 호스트에 포트를 열지 않는다(ports 없음). 내부 네트워크(backend-net)에서 frontend만 닿는다.
+# - frontend 포트는 기본으로 이 컴퓨터(127.0.0.1)에만 연다. 같은 망의 다른 기기에서 보려면 SPOOFGUARD_BIND=0.0.0.0.
+# - 로컬에서는 Portal 신원 헤더가 없으므로 api가 모든 요청을 SPOOFGUARD_DEV_USER(기본 local)로 받는다.
+#   compose.portal.yaml은 이것을 끄고 Portal이 붙이는 X-Portal-User·X-Portal-Proof만 믿는다.
+# - 실시간 중계: 브라우저 밖 프로그램이 ${SPOOFGUARD_RELAY_DIR:-./relay}/run.ndjson에 덧붙여 쓰면 api가 /ws로 생중계한다.
 name: spoofguard
+
+x-hardening: &hardening
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  restart: unless-stopped
+
+x-app-env: &app-env
+  SPOOFGUARD_DB: "host=db port=5432 dbname=spoofguard user=spoofguard"
+  SPOOFGUARD_DB_PASSWORD_FILE: /run/secrets/db_password
+  SPOOFGUARD_STORE: /store
 
 services:
   frontend:
@@ -21,37 +39,113 @@ services:
     networks:
       - edge
       - backend-net
+    # api를 기다리지 않는다: api가 늦게 뜨거나 죽어도 뷰어(미리 계산한 데이터)는 열려야 한다.
+    # nginx는 api 이름을 요청마다 풀기 때문에 api가 나중에 떠도 이어진다.
     security_opt:
       - no-new-privileges:true
     restart: unless-stopped
 
-  backend:
-    profiles: ["relay"]
+  api:
     build:
       context: .
-      dockerfile: docker/backend.Dockerfile
-    image: spoofguard-backend:local
-    # 중계할 파일: 호스트의 SPOOFGUARD_RELAY_DIR(기본 ./relay) 안 SPOOFGUARD_RELAY_FILE(기본 run.ndjson)
-    command: ["python", "-m", "spoofguard", "serve", "--host", "0.0.0.0", "--port", "8766",
-              "--follow", "/relay/${SPOOFGUARD_RELAY_FILE:-run.ndjson}"]
+      dockerfile: docker/api.Dockerfile
+      args:
+        GIT_COMMIT: ${SPOOFGUARD_GIT_COMMIT:-unknown}
+    image: spoofguard-api:local
+    environment:
+      <<: *app-env
+      SPOOFGUARD_DEV_USER: ${SPOOFGUARD_DEV_USER:-local}
+      SPOOFGUARD_IDENTITY_PROOF_FILE: ""
+      SPOOFGUARD_RELAY_FILE: /relay/${SPOOFGUARD_RELAY_FILE:-run.ndjson}
+      SPOOFGUARD_POOL: ${SPOOFGUARD_POOL:-2}
+    secrets:
+      - db_password
     volumes:
+      - store:/store
       - "${SPOOFGUARD_RELAY_DIR:-./relay}:/relay:ro"
     expose:
-      - "8766"
+      - "8000"
     networks:
       - backend-net
+    depends_on:
+      db:
+        condition: service_healthy
+    <<: *hardening
+
+  worker:
+    image: spoofguard-api:local
+    command: ["python", "-m", "spoofguard", "worker"]
+    environment:
+      <<: *app-env
+    secrets:
+      - db_password
+    volumes:
+      - store:/store
+    networks:
+      - backend-net
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_started
+    # 반복이 돌면 5초마다 /tmp/spoofguard-worker.alive를 갱신한다(멈추면 unhealthy).
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(0 if time.time() - os.path.getmtime('/tmp/spoofguard-worker.alive') < 60 else 1)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+    # SIGTERM을 받으면 돌던 작업을 대기열로 돌려놓고 끝낸다. 그 시간을 준다.
+    stop_grace_period: 30s
+    deploy:
+      replicas: ${SPOOFGUARD_WORKERS:-2}
+    <<: *hardening
+
+  db:
+    image: postgres:16.6-alpine
+    user: postgres
+    environment:
+      POSTGRES_DB: spoofguard
+      POSTGRES_USER: spoofguard
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets:
+      - db_password
+    volumes:
+      - pg:/var/lib/postgresql/data
+    networks:
+      - backend-net
+    shm_size: 128m
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "spoofguard", "-d", "spoofguard"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    stop_grace_period: 30s
     read_only: true
     tmpfs:
       - /tmp
+      - /var/run/postgresql
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
     restart: unless-stopped
 
+secrets:
+  # 서버에만 둔다(git·이미지·rsync에 넣지 않는다). 처음 한 번 위 openssl 명령으로 만든다.
+  db_password:
+    file: ${SPOOFGUARD_DB_PASSWORD_PATH:-./secrets/db-password.txt}
+
+volumes:
+  # 실행 로그 프레임·실험 보고서·학습 데이터셋(docs/design-3tier.md 6장)
+  store: {}
+  # PostgreSQL 데이터. 백업: docker compose exec db pg_dump -U spoofguard spoofguard > backup.sql
+  pg: {}
+
 networks:
-  # 호스트·인터넷과 이어진 네트워크: frontend만 붙는다.
+  # 호스트·인터넷과 이어진 네트워크: frontend(와 Portal)만 붙는다.
   edge: {}
-  # backend 전용 내부 네트워크: 바깥으로 나가는 길도, 호스트에서 들어오는 길도 없다.
+  # 내부 네트워크: 바깥으로 나가는 길도, 호스트에서 들어오는 길도 없다.
   backend-net:
     internal: true

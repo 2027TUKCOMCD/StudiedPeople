@@ -53,13 +53,15 @@ function mode() {
   return src === 'file' ? 'file' : src === 'live' ? 'live' : 'synthetic';
 }
 
-const STAGE_TEXT = { pyodide: 'Pyodide', numpy: 'numpy', spoofguard: '시뮬레이터 코드' };
-// Claude 아티팩트 화면은 WebAssembly·워커·CDN 스크립트는 허용하지만(#wasmcheck로 확인) 외부 fetch를 막고,
-// 아티팩트에 .zip·.whl 파일을 올릴 수도 없다. Pyodide는 표준 라이브러리(.zip)와 numpy(.whl)를 받아야 하므로 건너뛴다.
+// 배포 설정(config.json): api 주소(apiUrl, 기본 같은 출처의 api/)와 실시간 연결 기본 주소(liveUrl).
+const deployConfig = fetch('config.json', { cache: 'no-store' })
+  .then((r) => (r.ok ? r.json() : null))
+  .catch(() => null);
+// Claude 아티팩트 화면은 외부 fetch를 막으므로 서버 api에 닿을 수 없다. 미리 계산한 데이터만 쓴다.
 const inArtifact = location.hostname.endsWith('claudeusercontent.com');
 const engine = createEngine({
-  unavailable: inArtifact ? '아티팩트 화면은 Pyodide가 받아야 하는 표준 라이브러리(.zip)·numpy(.whl) 파일을 내려받거나 올릴 수 없습니다. 로컬 서버·Docker로 열면 Python 엔진을 씁니다' : null,
-  onStage: (name) => { if (state.engine === 'loading') $('engineText').textContent = `Python 엔진 불러오는 중 · ${STAGE_TEXT[name] ?? name}`; },
+  apiBase: deployConfig.then((cfg) => (typeof cfg?.apiUrl === 'string' && cfg.apiUrl.trim() ? cfg.apiUrl.trim() : 'api')),
+  unavailable: inArtifact ? '아티팩트 화면에서는 서버 api에 닿을 수 없습니다. Docker·서버로 열면 서버가 계산합니다' : null,
 });
 
 const panels = { off: new Panel($('view-off'), 'off'), on: new Panel($('view-on'), 'on') };
@@ -82,7 +84,7 @@ const onRateHover = (rate) => {
 };
 const onRatePick = (rate) => {
   if (state.engine !== 'ready' || mode() !== 'synthetic') {
-    $('curveStatus').textContent = 'Python 엔진이 준비되고 가상 시나리오를 볼 때, 클릭한 속도로 리플레이를 다시 계산할 수 있습니다.';
+    $('curveStatus').textContent = '서버 계산을 쓸 수 있고 가상 시나리오를 볼 때, 클릭한 속도로 리플레이를 다시 계산할 수 있습니다.';
     return;
   }
   state.spoofType = 'drift';
@@ -214,25 +216,16 @@ function simParams() {
     detector: state.detector };
 }
 
-// 리플레이 데이터: Python 엔진이 있으면 브라우저에서 계산하고, 없으면 미리 계산한 파일을 쓴다.
-// 어느 쪽이든 normalizeLog로 v2 모양으로 맞춘다(엔진이 아직 v1을 내도 된다).
+// 리플레이 데이터: 서버 api가 있으면 서버에서 계산하고(같은 입력은 캐시), 없으면 미리 계산한 파일을 쓴다.
+// 어느 쪽이든 normalizeLog로 v2 모양으로 맞춘다.
 async function fetchReplay() {
   if (state.engine === 'ready') {
-    const params = simParams();
-    let res;
-    try {
-      res = await engine.call('simulate', params);
-    } catch (err) {
-      // avoidance·detector 인자를 모르는 이전 시뮬레이터면 그 인자 없이 다시 부른다.
-      if (!/unexpected keyword argument '(avoidance|detector)'/.test(String(err?.message))) throw err;
-      const { avoidance: _a, detector: _d, ...rest } = params;
-      res = await engine.call('simulate', rest);
-    }
+    const res = await engine.call('simulate', simParams());
     return normalizeLog(res.data);
   }
-  if (state.detector !== 'fused') throw new Error('미리 계산한 결과는 결합 탐지기만 있습니다. 다른 탐지기는 Python 엔진이 있어야 계산합니다');
+  if (state.detector !== 'fused') throw new Error('미리 계산한 결과는 결합 탐지기만 있습니다. 다른 탐지기는 서버 계산이 있어야 합니다');
   if (!hasPrecomputed(state.scenario, state.spoofType, state.avoidance)) {
-    throw new Error('이 해역·공격 방식 조합은 미리 계산한 결과가 없습니다. Python 엔진이 있어야 계산합니다');
+    throw new Error('이 해역·공격 방식 조합은 미리 계산한 결과가 없습니다. 서버 계산이 있어야 합니다');
   }
   const url = `data/replay/${state.scenario}-${state.spoofType}${state.avoidance ? '' : '-noavoid'}.json`;
   const res = await fetch(url);
@@ -287,9 +280,12 @@ async function loadCurve() {
   try {
     let curve, note;
     if (state.engine === 'ready') {
-      const { data, ms } = await engine.call('sweep', { scenario: state.scenario, seeds: state.seeds });
+      const { data, ms, cache, job } = await engine.call('sweep', { scenario: state.scenario, seeds: state.seeds }, {
+        onJob: (j) => { $('curveStatus').textContent = `서버 작업으로 계산 중 · ${Math.round((j.progress ?? 0) * 100)}% · ${j.message ?? j.status}`; },
+      });
       curve = data;
-      note = `${data.meta.runs.toLocaleString()}회 실행 · ${(ms / 1000).toFixed(2)}초 (브라우저 안 Python)`;
+      const how = job ? '서버 작업' : cache === 'hit' ? '서버 캐시' : '서버 계산';
+      note = `${data.meta.runs.toLocaleString()}회 실행 · ${(ms / 1000).toFixed(2)}초 (${how})`;
     } else {
       const url = `data/curve/${state.scenario}.json`;
       const res = await fetch(url);
@@ -845,7 +841,7 @@ $('jumpCollision-off').addEventListener('click', () => jumpCollision('off'));
 $('jumpCollision-on').addEventListener('click', () => jumpCollision('on'));
 
 // 조작부 잠금: 불러온 로그나 실시간 연결을 볼 때는 시나리오 조작을 막고,
-// Python 엔진이 없으면 미리 계산한 조합(속도 1.5 m/s, seed 3)만 고를 수 있다.
+// 서버 계산이 없으면 미리 계산한 조합(속도 1.5 m/s, seed 3)만 고를 수 있다.
 function renderSource() {
   const m = mode();
   const generated = m === 'synthetic';
@@ -856,15 +852,15 @@ function renderSource() {
   $('sourceBadge').dataset.mode = m;
   $('backToSynthetic').hidden = m !== 'file';
   for (const input of document.querySelectorAll('#scenarioSeg input')) input.disabled = !generated;
-  // 엔진이 없으면 미리 계산한 조합만: 기본 위조는 어디서나, 나머지 공격은 공격 시나리오의 해역에서(회피 켬)만
+  // 서버 계산이 없으면 미리 계산한 조합만: 기본 위조는 어디서나, 나머지 공격은 공격 시나리오의 해역에서(회피 켬)만
   for (const input of document.querySelectorAll('#spoofSeg input')) {
     input.disabled = !generated || (!ready && !hasPrecomputed(state.scenario, input.value, state.avoidance));
   }
   $('attackPreset').disabled = !generated || !attackCatalog;
   $('avoidToggle').disabled = !generated || (!ready && !BASIC_SPOOFS.includes(state.spoofType));
-  // 미리 계산한 데이터는 결합 탐지기만 있으므로 엔진이 없으면 탐지기를 바꿀 수 없다.
+  // 미리 계산한 데이터는 결합 탐지기만 있으므로 서버 계산이 없으면 탐지기를 바꿀 수 없다.
   for (const input of document.querySelectorAll('#detectorSeg input')) input.disabled = !generated || !ready;
-  $('detectorHint').textContent = ready || !generated ? '오경보 예산으로 보정한 임계값' : '엔진이 준비되면 바꿀 수 있음';
+  $('detectorHint').textContent = ready || !generated ? '오경보 예산으로 보정한 임계값' : '서버 계산이 있으면 바꿀 수 있음';
   $('reseed').disabled = !generated || !ready;
   $('rate').disabled = !generated || !ready || !usesRate(state.spoofType);
   $('seedCount').disabled = !ready;
@@ -887,7 +883,7 @@ function setEngineBadge(kind, text, title) {
 // ── 조작 ────────────────────────────────────────────────
 
 function updateRateOut() {
-  const note = state.engine === 'loading' ? ' · 엔진 준비 중' : state.engine === 'fallback' ? ' · 고정' : '';
+  const note = state.engine === 'loading' ? ' · 서버 확인 중' : state.engine === 'fallback' ? ' · 고정' : '';
   $('rateOut').textContent = `${state.rate.toFixed(1)} m/s (${(state.rate * KN).toFixed(1)} kn)${note}`;
 }
 
@@ -955,7 +951,7 @@ $('attackPreset').addEventListener('change', (e) => {
 $('scenarioSeg').addEventListener('change', (e) => {
   state.scenario = e.target.value;
   clearPreset();
-  // 엔진이 없을 때 이 해역에 미리 계산한 결과가 없는 공격이면 서서히 틀기로 돌아간다
+  // 서버 계산이 없을 때 이 해역에 미리 계산한 결과가 없는 공격이면 서서히 틀기로 돌아간다
   if (state.engine !== 'ready' && !hasPrecomputed(state.scenario, state.spoofType, state.avoidance)) {
     state.spoofType = 'drift';
     $('sp-drift').checked = true;
@@ -1059,6 +1055,18 @@ $('logFile').addEventListener('change', async (e) => {
   }
 });
 $('backToSynthetic').addEventListener('click', () => { clearError(); regenerate({ force: true }); });
+
+// 서버 실험 화면(lab.js)에서 고른 실행의 로그(GET /api/runs/{id}/log)를 위 두 패널에 연다. 불러온 로그와 같게 다룬다.
+function openServerLog(json, name) {
+  const data = normalizeLog(json);
+  if (state.live) stopLive({ restore: false });
+  data.meta.source = 'file';
+  state.fileName = name;
+  pause();
+  clearError();
+  load(data);
+  document.querySelector('.panels')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
 
 // ── 내보내기 (logfmt.js + export.js, 동적 import) ─────────
 
@@ -1382,7 +1390,7 @@ function onTheme() {
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', onTheme);
 new MutationObserver(onTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
-// 시작: 미리 계산한 결과를 먼저 그려 두고(조우 직후 시점에서 멈춤), Python 엔진은 뒤에서 불러온다.
+// 시작: 미리 계산한 결과를 먼저 그려 두고(조우 직후 시점에서 멈춤), 서버 api는 뒤에서 확인한다.
 state.avoidance = $('avoidToggle').checked;
 renderSource();
 renderLiveControls();
@@ -1393,9 +1401,8 @@ updateCompass();
 document.fonts?.ready.then(() => { refreshChartTokens(); drawCharts(); renderCurve(); });
 requestAnimationFrame(tick);
 
-// 배포 설정(config.json): 실시간 연결 기본 주소. 컨테이너 이미지는 같은 출처의 /ws(nginx가 backend로 중계)를 쓴다.
-fetch('config.json', { cache: 'no-store' })
-  .then((r) => (r.ok ? r.json() : null))
+// 실시간 연결 기본 주소(config.json의 liveUrl). 컨테이너 이미지는 같은 출처의 /ws(nginx가 api로 중계)를 쓴다.
+deployConfig
   .then((cfg) => {
     const live = typeof cfg?.liveUrl === 'string' ? cfg.liveUrl.trim() : '';
     if (!live) return;
@@ -1408,16 +1415,19 @@ fetch('config.json', { cache: 'no-store' })
 engine.ready.then(
   (info) => {
     state.engine = 'ready';
-    setEngineBadge('ready', `Python ${info.python} · 브라우저 실행`, `Pyodide ${info.pyodide} (WebAssembly)에서 python/spoofguard를 실행합니다`);
+    const code = String(info.codeVersion ?? '').slice(0, 8);
+    setEngineBadge('ready', `서버 계산 · 코드 ${code}`,
+      `서버 api가 python/spoofguard(코드 ${info.codeVersion}${info.gitCommit ? `, 커밋 ${info.gitCommit}` : ''})로 계산합니다. 같은 입력은 캐시에서 바로 돌려줍니다`);
     renderSource();
-    if (state.curve) $('curveStatus').textContent += ' · 이제 조건을 바꾸면 브라우저에서 다시 계산합니다';
+    if (state.curve) $('curveStatus').textContent += ' · 이제 조건을 바꾸면 서버에서 다시 계산합니다';
+    // 서버 실험·통계 화면: api가 있을 때만 불러온다
+    import('./lab.js')
+      .then((lab) => lab.initLab({ request: engine.request, openLog: openServerLog, health: info }))
+      .catch((err) => console.error('서버 실험 화면을 불러오지 못했습니다', err));
   },
   (err) => {
     state.engine = 'fallback';
-    setEngineBadge('fallback', '미리 계산한 결과', `Python 엔진을 불러오지 못했습니다: ${err.message}`);
+    setEngineBadge('fallback', '미리 계산한 결과', `서버 api에 닿지 못했습니다: ${err.message}`);
     renderSource();
   },
 );
-
-// 진단: #wasmcheck로 열면 WebAssembly·워커·eval·fetch 허용 여부를 화면 위에 표로 보여 준다(배포 환경 점검용).
-if (location.hash === "#wasmcheck") import("./wasmcheck.js");

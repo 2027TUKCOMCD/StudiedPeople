@@ -3,8 +3,9 @@
 여러 작업자가 동시에 작업하기 위한 인터페이스 약속. 이 문서에 적힌 이름과 모양을 바꾸려면 통합 담당과 먼저 맞춘다.
 
 프로젝트 루트: `spoofguard-sim/` (git 저장소 아님). Python 가상환경: `.venv` (Python 3.11, numpy 2.x).
-브라우저 안 Python은 Pyodide 0.26.4(Python 3.12, numpy 1.26)이므로 Python 코드는 3.11/3.12와 numpy 1.26/2.x 양쪽에서 돌아야 한다.
-`python/spoofguard`의 시뮬레이터 핵심(sim, colreg, avoidance, ais)은 numpy와 표준 라이브러리만 쓴다(Pyodide에서 실행).
+2026-11-18 세 계층 전환([design-3tier.md](design-3tier.md))으로 브라우저 안 Python(Pyodide)을 없앴다. Python 코드는 서버 이미지(Python 3.12, numpy 2.4)와
+로컬 `.venv`(Python 3.11)에서 돌면 된다(numpy 1.26 호환 제약은 풀렸다).
+`python/spoofguard`의 시뮬레이터 핵심(sim, colreg, avoidance, ais)은 numpy와 표준 라이브러리만 쓴다(명령줄, api, worker에서 실행). api·DB 의존성(FastAPI, psycopg 등)을 핵심 모듈로 들이지 않는다.
 
 ## 1. 파일 소유권
 
@@ -19,8 +20,10 @@
 | 실험 자동화 | `python/spoofguard/experiments.py`, `python/experiments/` (설정 예시), `python/tests/test_experiments.py` |
 | 웹 v2 | `index.html`, `src/main.js`, `src/scene.js`, `src/charts.js`, `src/log.js`, `tests/web/fixtures/` |
 | 웹 자동화 테스트 | `package.json`, `playwright.config.mjs`, `tests/web/e2e/`, `tests/web/README.md` |
+| 백엔드(api·worker·DB, v3) | `python/spoofguard/api/`, `python/spoofguard/worker.py`, `db/migrations/`, `python/requirements-api.txt`, `docker/api.Dockerfile`, `compose.yaml`의 api·worker·db 서비스, `docker/nginx.conf`의 `/api` 위치, `python/tests/test_api*.py`, `test_worker.py` |
 
-`src/engine.js`, `src/py-worker.js`는 통합 담당 소유(필요하면 요청).
+`src/engine.js`(api 창구), `src/lab.js`(서버 작업·통계 화면)는 통합 담당 소유(필요하면 요청). api 계약을 바꾸는 일은 통합 담당과 백엔드 담당이 함께 한다.
+`experiments.py`, `ml.py`, `calibrate.py`에 진행률 콜백이나 DB 쓰기를 붙일 때는 각 소유자에게 먼저 요청한다.
 
 ## 2. 로그 스키마 v2 (`spoofguard.log/2`)
 
@@ -105,8 +108,19 @@ NDJSON 한 줄 = WebSocket 메시지 하나. 기록된 스트림이 곧 NDJSON �
 
 WebSocket 서버(`python -m spoofguard serve --follow file.ndjson`)는 **중계 전용**이다(2026-10-28 변경).
 브라우저 밖 프로그램이 NDJSON 파일에 덧붙여 쓰는 줄을, 접속한 클라이언트에 처음부터 보낸 뒤 이어서 그대로 보낸다.
-클라이언트 → 서버 메시지는 없다(보내면 `error`). 예전의 `simulate`·`stop` 요청은 없앴다. 가상 시나리오 계산은 브라우저 안 Python(Pyodide)이 하기 때문이다.
+클라이언트 → 서버 메시지는 없다(보내면 `error`). 예전의 `simulate`·`stop` 요청은 없앴다.
+가상 시나리오 계산은 WebSocket이 아니라 HTTP가 맡는다: api의 `POST /api/simulate`(2026-11-18 전에는 브라우저 안 Python(Pyodide)이 했다).
 시험·시연용으로 `python -m spoofguard log play 로그.json -o file.ndjson --pace 8`이 저장된 로그를 실시간처럼 덧붙여 쓴다.
+
+세 계층 전환 뒤 `/ws`는 api가 맡고 위 메시지와 동작은 그대로다. 작업 진행률은 따로 `/ws/jobs/{id}`로 보낸다(2026-11-18 추가). 이것도 서버 → 클라이언트 단방향이다.
+
+```jsonc
+{ "type": "job", "id": "…", "status": "queued" | "running" | "done" | "failed" | "cancelled", "progress": 0.42, "message": "[128/320] 정면 조우 …" }
+{ "type": "job", "id": "…", "status": "done", "progress": 1, "result": { "experimentId": 12 } }
+{ "type": "job", "id": "…", "status": "failed", "error": { "code": "timeout", "message": "작업 시간 60분을 넘었습니다" } }
+```
+
+`/ws/jobs/{id}`를 못 쓰는 환경은 `GET /api/jobs/{id}`를 2 s마다 불러 같은 내용을 받는다.
 
 ## 4. Python 인터페이스
 
@@ -204,8 +218,11 @@ export async function copyText(text) -> boolean
 웹 v2는 `logfmt.js`, `live.js`, `export.js`를 **동적 import**(`await import('./logfmt.js')`)로만 불러온다. 그래야 그 파일들이 아직 없을 때도 나머지 화면이 동작한다.
 
 엔진 호출(`src/engine.js`, 통합 담당): `engine.call('simulate', { scenario, spoof_type, rate, seed, threshold, avoidance })`, `engine.call('sweep', { scenario, seeds })`.
+세 계층 전환 1단계부터 같은 호출이 api로 간다: `simulate` → `POST /api/simulate`, `sweep` → `POST /api/curve`. 인자와 응답 모양은 그대로이고 화면 코드는 바꾸지 않는다.
+`createEngine`의 `ready`는 `GET /api/health`가 성공하면 풀린다. `POST /api/curve`가 `202`(작업)를 돌려주면 `call`은 작업이 끝날 때까지 기다렸다가 결과를 돌려준다.
 
 미리 계산한 데이터 경로: `data/replay/{scenario}-{spoof}.json`(회피 켬, 기본), `data/replay/{scenario}-{spoof}-noavoid.json`, `data/curve/{scenario}.json`. 파일이 없으면 화면은 오류 문구를 보여 주고 멈추지 않는다.
+api가 응답하지 않을 때 화면은 이 데이터로 돌아간다(정적 대체 경로).
 
 ## 6. 화면 요소 ID
 
@@ -314,4 +331,20 @@ export async function copyText(text) -> boolean
 
 탐지 한계 곡선: `nearOn`·`nearOff`에 좌초도 넣고(타선 200 m 이내 또는 좌초), `groundingOn` [V][R]과 `groundingOff` [R]을 더했다.
 엔진 호출과 미리 계산한 데이터 경로는 그대로이고 `reef` 시나리오가 늘었다(`data/replay/reef-*.json`, `data/curve/reef.json`).
+
+## 10. v3 변경 (세 계층, 2026-11-18, 제안)
+
+설계: [design-3tier.md](design-3tier.md). 로그 스키마는 `spoofguard.log/2` 그대로이고 아래만 바뀐다.
+
+- **계산 위치**: 가상 시나리오와 한계 곡선은 api, 실험·탐지기 비교·공격 평가·ML 학습·보정은 worker가 한다.
+  브라우저 워커(`src/py-worker.js`)와 Pyodide는 2026-11-18에 없앴다. §8, §9의 "브라우저 워커도 이 파일을 읽는다"는 이제 "api·worker가 DB에 버전으로 등록해 쓴다"로 읽는다.
+- **HTTP API**: 경로와 요청·응답은 design-3tier.md §4. 오류는 `{ "error": { "code", "message" } }`이고 `message`는 화면에 그대로 보여 줄 한국어다.
+- **작업 상태 값**: `queued`, `running`, `done`, `failed`, `cancelled` 다섯 개.
+- **WebSocket**: `/ws`(실시간 중계, 그대로), `/ws/jobs/{id}`(작업 진행률, §3). 둘 다 서버 → 클라이언트 단방향.
+- **사용자 구분**: Portal이 넘기는 `X-Portal-User`(subject)와 `X-Portal-Proof`로 사람을 가른다. api는 두 헤더가 없거나 proof가 틀리면 거절한다(design-3tier.md §8).
+- **DB 테이블 이름**: `jobs`, `experiments`, `runs`, `condition_stats`, `param_sets`, `models`, `datasets`, `sim_cache`.
+  `runs`와 `condition_stats`의 열 이름은 `experiments.RUN_COLUMNS`, `SUMMARY_COLUMNS`와 같게 둔다. 열 이름을 바꾸려면 CSV와 DB를 함께 바꾼다.
+- **탐지기 매개변수와 ML 모델**: `detector_params.json`, `ml_model.json`은 저장소의 기본값으로 남는다. 서버는 DB의 `param_sets`와 사용 중인 `models` 행을 쓴다.
+  어떤 버전으로 계산했는지는 로그에 넣지 않고 `GET /api/meta`와 `experiments` 행에서 본다.
+- **Python 버전**: 머리말 참고. Pyodide를 없애서 numpy 1.26 호환 제약이 풀렸다.
 

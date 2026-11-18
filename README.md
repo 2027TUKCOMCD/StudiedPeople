@@ -10,43 +10,45 @@
 - **실험 자동화**: 설정 파일 하나로 시나리오 × 위조 방식 × 속도 × 시드 × 임계값 × 회피 × 탐지기 조합을 돌리고 CSV·JSON·보고서를 쓴다.
 - **로그**: v2 로그(JSON·NDJSON·CSV) 내보내기·검증·변환. 선택 사항으로, 브라우저 밖 프로그램이 쓰는 NDJSON 파일을 WebSocket으로 생중계하는 중계 서버.
 
-시뮬레이터는 Python(numpy) 하나다. 같은 코드를 명령줄에서도, 브라우저 안(Pyodide, WebAssembly)에서도 실행한다.
+시뮬레이터는 Python(numpy) 하나다. 같은 코드를 명령줄에서도, 서버 api·worker에서도 실행한다. 브라우저는 계산하지 않고 결과를 그린다.
+구조는 frontend(nginx) · api(FastAPI) · worker · db(PostgreSQL) 세 계층이다([docs/design-3tier.md](docs/design-3tier.md)).
 설계 계약(로그 스키마 v2, 메시지 형식, 모듈 인터페이스)은 [docs/design-v2.md](docs/design-v2.md)에 있다.
 
 ## 실행
 
+가장 간단한 것은 Docker다(아래). Docker 없이 개발할 때는 PostgreSQL과 api·worker를 직접 띄운다.
+
 ```bash
-python3 -m http.server 8765
+python3 -m venv .venv && .venv/bin/pip install -r python/requirements.txt -r python/requirements-api.txt pytest httpx
+createdb spoofguard                                                  # PostgreSQL 14 이상
+export SPOOFGUARD_DB="dbname=spoofguard" SPOOFGUARD_DEV_USER=local SPOOFGUARD_STORE=$PWD/results/store PYTHONPATH=$PWD/python
+.venv/bin/python -m spoofguard api --port 8791 --static .            # 화면 + api: http://127.0.0.1:8791
+.venv/bin/python -m spoofguard worker                                # 다른 터미널: 실험·비교·학습 작업
 ```
 
-`http://localhost:8765`에 접속한다. 첫 방문 때 Pyodide(약 10 MB)를 CDN에서 받아 오는 동안 미리 계산한 결과를 먼저 보여 주고,
-엔진이 준비되면(보통 5~10초) 조건을 바꿀 때마다 브라우저에서 다시 계산한다.
-Pyodide를 불러오지 못하는 환경(오프라인, Claude 아티팩트처럼 외부 WebAssembly를 막는 곳)에서는 `data/`의 미리 계산한 결과만 보여 준다.
+api가 없으면(정적 서버 `python3 -m http.server`, 오프라인, Claude 아티팩트) 화면은 `data/`의 미리 계산한 결과만 보여 준다.
+`SPOOFGUARD_DEV_USER`는 Portal 신원 헤더 없이 띄울 때만 쓴다.
 
 ## Docker
 
-Frontend(nginx: 정적 파일 + `/ws` 리버스 프록시)와 Backend(WebSocket 중계 서버) 두 이미지로 나눴다.
-가상 시나리오 계산은 브라우저 안 Python이 하므로 **기본 구성은 frontend 하나**이고, backend는 `relay` 프로필을 켤 때만 뜬다.
-
 ```bash
-docker compose up -d --build                    # 뷰어만: http://localhost:8080 (이 컴퓨터에서만. SPOOFGUARD_PORT·SPOOFGUARD_BIND로 변경)
-docker compose --profile relay up -d --build    # + 중계 서버: ./relay/run.ndjson을 /ws로 생중계
-docker compose --profile relay down
+mkdir -p secrets && openssl rand -hex 24 > secrets/db-password.txt && chmod 600 secrets/db-password.txt   # 처음 한 번
+docker compose up -d --build        # http://localhost:8080 (이 컴퓨터에서만. SPOOFGUARD_PORT·SPOOFGUARD_BIND로 변경)
+docker compose down                 # 볼륨(DB·store)은 남는다. 지우려면 down -v
 ```
-
-relay 프로필은 브라우저 밖 프로그램(외부 시뮬레이터, 기록 장치)이 `./relay/run.ndjson`(바꾸려면 `SPOOFGUARD_RELAY_DIR`, `SPOOFGUARD_RELAY_FILE`)에
-덧붙여 쓰는 실행을 화면의 실시간 연결로 볼 때만 필요하다. 시험해 보려면 `python -m spoofguard log play data/replay/headon-drift.json -o relay/run.ndjson`을 함께 실행한다.
 
 | 서비스 | 이미지 | 하는 일 | 포트 |
 |---|---|---|---|
-| frontend | `docker/frontend.Dockerfile` (nginx 1.27 alpine) | 뷰어·미리 계산한 데이터·Pyodide용 시뮬레이터 코드 서빙, `/ws` → `backend:8766` 중계(WebSocket Upgrade) | 호스트 127.0.0.1:8080 → 80 (Portal 배포에서는 열지 않음) |
-| backend (선택, `relay`) | `docker/backend.Dockerfile` (Python 3.12 slim) | `python -m spoofguard serve --follow /relay/run.ndjson` (중계 전용, 인증 없음, 파일은 읽기 전용으로 붙임) | **호스트에 열지 않음** (내부 8766) |
+| frontend | `docker/frontend.Dockerfile` (nginx 1.27 alpine) | 화면·미리 계산한 데이터, `/api`·`/ws` → `api:8000` | 호스트 127.0.0.1:8080 → 80 (Portal 배포에서는 열지 않음) |
+| api | `docker/api.Dockerfile` (Python 3.12 slim) | 바로 계산(`simulate`, 시드 100개 이하 곡선)과 캐시, 작업 접수, 실험·통계 조회, `/ws` 실시간 중계·작업 진행률 | **호스트에 열지 않음** |
+| worker ×2 | api와 같은 이미지 | 대기열 작업: 실험, 탐지기 비교, 공격 평가, 큰 곡선, ML 학습, 보정 | 없음 |
+| db | `postgres:16.6-alpine` | 작업, 실험, 실행 결과, 통계, 모델·매개변수 버전 | **호스트에 열지 않음** |
 
-- backend는 `internal: true` 네트워크(`backend-net`)에만 붙어 호스트에서 들어오는 길도, 바깥으로 나가는 길도 없다. frontend만 두 네트워크에 붙는다.
-- backend는 uid 10001, 읽기 전용 루트 파일 시스템, 모든 capability 제거, `no-new-privileges`로 돈다.
-- 화면의 실시간 연결 기본 주소는 `config.json`에서 읽는다. 컨테이너는 같은 출처의 `/ws`, 개발 서버는 `ws://127.0.0.1:8766`. relay 프로필이 꺼져 있으면 `/ws`는 502를 돌려준다.
-- 브라우저 안 Python(Pyodide)은 여전히 jsDelivr CDN에서 받는다(사용자 브라우저가 받음).
-- 시뮬레이터나 `data/`를 바꾸면 `docker compose build`로 이미지를 다시 만든다.
+- api·worker·db는 `internal: true` 네트워크(`backend-net`)에만 붙어 호스트에서 들어오는 길도, 바깥으로 나가는 길도 없다. frontend만 두 네트워크에 붙는다.
+- 모든 컨테이너는 읽기 전용 루트 파일 시스템, 모든 capability 제거, `no-new-privileges`로 돈다. api·worker는 uid 10001.
+- 실시간 연결: 브라우저 밖 프로그램(외부 시뮬레이터, 기록 장치)이 `./relay/run.ndjson`(바꾸려면 `SPOOFGUARD_RELAY_DIR`, `SPOOFGUARD_RELAY_FILE`)에
+  덧붙여 쓰면 api가 `/ws`로 생중계한다. 시험: `python -m spoofguard log play data/replay/headon-drift.json -o relay/run.ndjson`.
+- 시뮬레이터나 화면을 바꾸면 `docker compose up -d --build`로 이미지를 다시 만든다. 캐시 키에 코드 내용 해시가 들어가므로 옛 결과를 쓰지 않는다.
 
 ### 공개 배포 (Portal 터널 + 서명 링크)
 
@@ -68,7 +70,9 @@ cd python
 ../.venv/bin/python -m spoofguard experiment experiments/quick.json -o ../results/quick       # 실험 자동화
 ../.venv/bin/python -m spoofguard log convert ../log.json --to ndjson -o ../log.ndjson        # 로그 변환(json·ndjson·csv)
 ../.venv/bin/python -m spoofguard log validate ../log.json                                    # 로그 검증
-../.venv/bin/python -m spoofguard serve --follow ../relay/run.ndjson                         # 중계 서버(선택): 외부 프로그램이 쓰는 NDJSON 생중계
+../.venv/bin/python -m spoofguard serve --follow ../relay/run.ndjson                         # 중계 서버만(선택). api의 /ws가 같은 일을 한다
+../.venv/bin/python -m spoofguard db migrate                                                 # DB 스키마 적용(api·worker도 뜰 때 한다)
+../.venv/bin/python -m spoofguard db import ../results/quick                                 # 명령줄 실험 결과를 DB에 넣기
 ../.venv/bin/python -m spoofguard log play ../data/replay/headon-drift.json -o ../relay/run.ndjson   # 시험용: 로그를 실시간처럼 덧붙여 쓰기
 ../.venv/bin/python -m spoofguard ml dataset -o ../results/ml/dataset.npz                     # ML 학습 데이터(탐지기 OFF 실행의 창 특징·라벨)
 ../.venv/bin/python -m spoofguard ml train ../results/ml/dataset.npz                         # 시나리오 빼기 교차 검증 + 학습 → ml_model.json
@@ -82,16 +86,18 @@ cd python
 ../.venv/bin/python -m spoofguard precompute ../data                                          # 뷰어 기본 데이터 다시 만들기
 ```
 
-시뮬레이터를 고쳤으면 `precompute`로 `data/`를 다시 만들어야 Python 엔진 없이 열 때도 같은 결과가 나온다.
+시뮬레이터를 고쳤으면 `precompute`로 `data/`를 다시 만들어야 api 없이 열 때도 같은 결과가 나온다.
 교란 모델이나 특징을 바꿨다면 `ml dataset` → `ml train` → `calibrate` → `precompute` → `compare` 순서로 다시 만든다.
 
 ## 테스트
 
 ```bash
-npm run test:py                                   # 시뮬레이터·COLREG·회피·AIS·실험·로그·서버
-node --test tests/web/unit/                       # 브라우저 모듈 단위 테스트(로그 형식, 실시간 수신, 내보내기)
-npm install && npm run test:e2e                   # 화면 E2E(Playwright, 설치된 Chrome 사용)
+npm run test:py                                   # 시뮬레이터·COLREG·회피·AIS·실험·로그·서버·api(DB 없이)
+node --test tests/web/unit/                       # 브라우저 모듈 단위 테스트(로그 형식, 실시간 수신, 내보내기, api 창구)
+npm install && npm run test:e2e                   # 화면 E2E(Playwright, 설치된 Chrome 사용, api는 끊고 미리 계산한 데이터로)
 npm test                                          # 셋 다
+SPOOFGUARD_TEST_DB="dbname=postgres" npm run test:py                  # + PostgreSQL 통합 시험(임시 DB를 만들고 지운다)
+SPOOFGUARD_E2E_API=http://127.0.0.1:8791 npx playwright test api.spec   # + 떠 있는 api로 화면 시험
 ```
 
 자세한 구성은 [tests/web/README.md](tests/web/README.md).
@@ -110,19 +116,20 @@ npm test                                          # 셋 다
 | `python/spoofguard/avoidance.py` | COLREG를 따르는 규칙 기반 회피(자선이 믿는 위치 기준) |
 | `python/spoofguard/ais.py`, `samples/` | AIS CSV 읽기(NOAA 형식), 위경도↔ENU, 항적 보간, 가상 AIS 샘플 |
 | `python/spoofguard/detectors.py`, `calibrate.py` | 탐지기(규칙·CUSUM·결합·ML)와 오경보 예산 보정(`detector_params.json`) |
-| `python/spoofguard/ml.py`, `ml_model.json` | ML 탐지기: 60 s 창 특징, 데이터셋, numpy 로지스틱 회귀 학습·추론, 가중치 JSON(브라우저도 같은 파일을 읽음) |
+| `python/spoofguard/ml.py`, `ml_model.json` | ML 탐지기: 60 s 창 특징, 데이터셋, numpy 로지스틱 회귀 학습·추론, 가중치 JSON(서버 DB에 버전으로 등록) |
 | `python/spoofguard/sweep.py` | 탐지 한계 곡선(같은 오경보 예산에서 탐지기별 비교) |
 | `python/spoofguard/attacks.py` | 가상 공격자: 공격 방식 설명, 공격 시나리오(의도를 담은 조합), 공격 방식 × 탐지기 평가. 뷰어 카탈로그 `data/attacks.json` |
 | `python/spoofguard/compare.py` | 탐지기 5종 비교 실험: Wilson 구간, 정확 McNemar(Holm 보정), 보고서 |
 | `python/spoofguard/experiments.py`, `python/experiments/` | 실험 자동화와 설정 예시 |
 | `python/spoofguard/logio.py` | 로그 v1→v2 변환, 검증, JSON·NDJSON·CSV |
-| `python/spoofguard/server.py` | WebSocket 중계 서버(선택): 외부 프로그램이 쓰는 NDJSON 파일을 생중계. 시뮬레이션은 하지 않음 |
-| `src/py-worker.js`, `src/engine.js` | 브라우저 안 Python(Pyodide 워커)과 그 창구 |
+| `python/spoofguard/server.py` | WebSocket 중계(외부 프로그램이 쓰는 NDJSON 파일을 생중계). api의 `/ws`가 이것을 쓴다 |
+| `python/spoofguard/api/`, `worker.py` | 서버: FastAPI api(계산·캐시·작업·통계·Portal 신원), DB 스키마(`api/migrations/`), 작업 worker |
+| `src/engine.js`, `src/lab.js` | 서버 api 창구, 서버 작업·실험·통계 화면 |
 | `src/main.js`, `src/scene.js`, `src/chart3d.js`, `src/charts.js`, `src/log.js` | 화면, Three.js 장면, 3D 해도, 차트, 로그 정규화 |
 | `src/logfmt.js`, `src/live.js`, `src/export.js` | 로그 형식 변환, 실시간 수신, 내보내기 |
 | `data/` | `precompute`로 만든 기본 리플레이(시나리오 7 × 기본 위조 3 × 회피 켬/끔), 공격 시나리오 리플레이, 곡선 7개, 공격 카탈로그 |
 | `tests/web/` | 브라우저 단위 테스트와 E2E |
-| `docker/`, `compose.yaml` | Frontend·Backend 이미지와 compose 구성 |
+| `docker/`, `compose.yaml`, `compose.portal.yaml`, `scripts/` | frontend·api 이미지, compose 구성(로컬·Portal 공개), 배포·링크 발급 스크립트 |
 
 ## 시뮬레이션 가정
 

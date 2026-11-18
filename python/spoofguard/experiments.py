@@ -11,7 +11,9 @@ JSON 설정 하나로 시나리오 × 위조 유형 × 위조 속도 × 회피 �
 
     python -m spoofguard.experiments experiments/quick.json -o out/quick [--seeds 20] [--quiet]
 
-위조 속도(rates)는 서서히 틀기(drift)에만 쓴다. 점프·위조 없음은 속도와 상관없으므로 한 번만 돌린다.
+위조 속도(rates)는 속도를 쓰는 위조 방식(sim.RATE_SPOOFS: 서서히·가속 틀기, 흔들기, 탐지 회피, 재밍 후 위조)마다 펼친다.
+점프·재밍·AIS 유령 선박·위조 없음은 속도와 상관없으므로 한 번만 돌린다.
+(2026-11-18 전에는 drift에만 펼쳐서, 다른 속도 기반 방식이 속도 0, 즉 위치를 옮기지 않는 공격으로 돌았다.)
 탐지기 OFF 실행은 임계값과 상관없으므로 임계값마다 반복하지 않는다(threshold 열이 빈칸).
 """
 from __future__ import annotations
@@ -78,7 +80,13 @@ SUMMARY_COLUMNS = (
 _SUMMARY_JSON_KEYS = ("scenario", "scenario_label", "spoof_type", "spoof_label") + \
     tuple(k for k in SUMMARY_COLUMNS if k not in ("scenario", "spoof_type"))
 
-SPOOF_SHORT = {"drift": "서서히 틀기", "jump": "점프", "none": "없음"}
+SPOOF_SHORT = {"drift": "서서히 틀기", "jump": "점프", "accel": "가속 틀기", "sine": "흔들기", "stealth": "탐지 회피 틀기",
+               "jam": "재밍", "jam_spoof": "재밍 후 위조", "ais_ghost": "AIS 유령 선박", "none": "없음"}
+
+
+def uses_rate(spoof_type: str) -> bool:
+    """이 위조 방식이 위조 속도(rates, m/s)를 쓰는가(sim.RATE_SPOOFS). 아니면 속도 하나(None)로만 돌린다."""
+    return spoof_type in getattr(sim, "RATE_SPOOFS", ("drift",))
 
 
 class ConfigError(ValueError):
@@ -294,10 +302,12 @@ def _normalize(config):
     if not cfg["thresholds"] and True in cfg["detector"]:
         raise ConfigError("detector에 true가 있으면 thresholds(m)를 하나 이상 지정해야 합니다")
     warnings = []
-    if "drift" in cfg["spoof_types"] and not cfg["rates"]:
-        raise ConfigError("spoof_types에 drift가 있으면 rates(m/s)를 하나 이상 지정해야 합니다")
-    if cfg["rates"] and "drift" not in cfg["spoof_types"]:
-        warnings.append("rates는 drift에만 쓰입니다. spoof_types에 drift가 없어 무시합니다")
+    rate_types = [sp for sp in cfg["spoof_types"] if uses_rate(sp)]
+    if rate_types and not cfg["rates"]:
+        raise ConfigError(f"spoof_types에 속도를 쓰는 방식({', '.join(rate_types)})이 있으면 rates(m/s)를 하나 이상 지정해야 합니다")
+    if cfg["rates"] and not rate_types:
+        warnings.append("rates는 속도를 쓰는 위조 방식(" + ", ".join(getattr(sim, "RATE_SPOOFS", ("drift",)))
+                        + ")에만 쓰입니다. spoof_types에 그런 방식이 없어 무시합니다")
     return cfg, warnings
 
 
@@ -349,7 +359,7 @@ def expand_conditions(cfg: dict) -> list[dict]:
     out = []
     for scn in cfg["scenarios"]:
         for sp in cfg["spoof_types"]:
-            for rate in (cfg["rates"] if sp == "drift" else [None]):
+            for rate in (cfg["rates"] if uses_rate(sp) else [None]):
                 for av in cfg["avoidance"]:
                     for det in cfg["detector"]:
                         for thr in (cfg["thresholds"] if det else [None]):
@@ -359,8 +369,12 @@ def expand_conditions(cfg: dict) -> list[dict]:
 
 
 class _Progress:
-    def __init__(self, quiet, total):
+    """진행 상황. callback(done, total, label)이 있으면 묶음마다 부른다(api worker가 진행률을 DB에 쓴다).
+    callback이 예외를 던지면 실험을 멈춘다(작업 취소)."""
+
+    def __init__(self, quiet, total, callback=None):
         self.quiet, self.total, self.done, self.t0 = quiet, total, 0, time.perf_counter()
+        self.callback = callback
 
     def say(self, msg):
         if not self.quiet:
@@ -371,6 +385,8 @@ class _Progress:
         pct = 100.0 * self.done / max(1, self.total)
         w = len(str(self.total))
         self.say(f"[{self.done:>{w}}/{self.total}] {pct:5.1f}%  {label}  {n}회  {time.perf_counter() - self.t0:.1f}s")
+        if self.callback is not None:
+            self.callback(self.done, self.total, label)
 
 
 def _preflight(cfg, accepted):
@@ -382,7 +398,7 @@ def _preflight(cfg, accepted):
         for sp in cfg["spoof_types"]:
             for flag in cfg["avoidance"]:
                 kw = {"avoidance": bool(flag)} if "avoidance" in accepted else {}
-                rate = cfg["rates"][0] if sp == "drift" else 0.0
+                rate = cfg["rates"][0] if uses_rate(sp) else 0.0
                 try:
                     sim.run_batch(scn, sp, [rate], [0], [True], noise, **kw)
                 except Exception as e:
@@ -474,14 +490,17 @@ def _run_grid(cfg, conds, accepted, prog, missing):
 
 
 def run_experiment(config: dict, outdir: str | None = None, *, quiet: bool = False,
-                   config_path: str | None = None) -> dict:
-    """설정대로 실험을 돌리고 요약(dict)을 돌려준다. outdir가 있으면 파일 다섯 개를 쓴다."""
+                   config_path: str | None = None, progress=None) -> dict:
+    """설정대로 실험을 돌리고 요약(dict)을 돌려준다. outdir가 있으면 파일 다섯 개를 쓴다.
+
+    progress(done, total, label)를 주면 실행 묶음이 끝날 때마다 부른다.
+    """
     t0 = time.perf_counter()
     started = datetime.datetime.now().astimezone()
     cfg, warnings = _normalize(config)
     conds = expand_conditions(cfg)
     total = len(conds) * len(cfg["seeds"])
-    prog = _Progress(quiet, total)
+    prog = _Progress(quiet, total, progress)
     accepted = _accepted_kwargs()
     if True in cfg["avoidance"] and "avoidance" not in accepted:
         warnings.append("run_batch가 avoidance 인자를 받지 않습니다. 회피 켬/끔 결과가 같습니다")
@@ -660,7 +679,7 @@ def _findings(cfg, runs, missing):
             # 회피를 켰더니 충돌률이 유의하게(신뢰구간 비겹침) 높아진 조건
             for scn in cfg["scenarios"]:
                 for sp in cfg["spoof_types"]:
-                    for rate in (cfg["rates"] if sp == "drift" else [None]):
+                    for rate in (cfg["rates"] if uses_rate(sp) else [None]):
                         m = sel(scn, sp, rate, detector=det, threshold=thr)
                         p0 = _prop(runs["collided"], m & (runs["avoidance"] == False))  # noqa: E712
                         p1 = _prop(runs["collided"], m & runs["avoidance"])
@@ -672,7 +691,7 @@ def _findings(cfg, runs, missing):
     if True in cfg["detector"] and base is not None:
         for scn in cfg["scenarios"]:
             for sp in cfg["spoof_types"]:
-                for rate in (cfg["rates"] if sp == "drift" else [None]):
+                for rate in (cfg["rates"] if uses_rate(sp) else [None]):
                     for av in cfg["avoidance"]:
                         st = _prop(runs["collided"], sel(scn, sp, rate, av, True, base))
                         if st["k"]:
@@ -875,7 +894,7 @@ def _report(cfg, runs, summary, meta):
     base = f["base_threshold"]
     defs = summary["definitions"]
     lab = lambda scn: scs[scn].get("label", scn)  # noqa: E731
-    rate_rows = lambda sp: cfg["rates"] if sp == "drift" else [None]  # noqa: E731
+    rate_rows = lambda sp: cfg["rates"] if uses_rate(sp) else [None]  # noqa: E731
     yes_no = lambda v: "켬" if v else "끔"  # noqa: E731
     L = [f"# 실험 보고서: {cfg['name']}", ""]
     if cfg["description"]:
@@ -888,7 +907,9 @@ def _report(cfg, runs, summary, meta):
     L += _table(["항목", "값"], [
         ["시나리오", ", ".join(f"{lab(s)}(`{s}`)" for s in cfg["scenarios"])],
         ["위조 유형", ", ".join(f"{SPOOF_SHORT.get(s, s)}(`{s}`)" for s in cfg["spoof_types"])],
-        ["서서히 틀기 속도", ", ".join(f"{r:g}" for r in cfg["rates"]) + " m/s" if cfg["rates"] else "–"],
+        ["위조 속도", (", ".join(f"{r:g}" for r in cfg["rates"]) + " m/s ("
+                     + ", ".join(SPOOF_SHORT.get(s, s) for s in cfg["spoof_types"] if uses_rate(s)) + ")")
+                    if cfg["rates"] and any(uses_rate(s) for s in cfg["spoof_types"]) else "–"],
         ["시드", seed_txt],
         ["탐지기", ", ".join("ON" if d else "OFF" for d in cfg["detector"])],
         ["탐지기", _detector_types().get(cfg["detector_type"], cfg["detector_type"])
@@ -908,7 +929,9 @@ def _report(cfg, runs, summary, meta):
           f"- 탐지: 위조 시작({starts}) 이후의 첫 경보. 탐지 지연 = 경보 시각 − 위조 시작.",
           "- 오경보: 위조 없는 실행의 경보, 또는 위조 시작 전의 경보. 탐지기 OFF 실행에는 경보가 없다.",
           "- 비율 옆 괄호는 Wilson 95% 신뢰구간(%). `*`는 비교 대상과 신뢰구간이 겹치지 않는 차이.",
-          "- 점프·위조 없음은 속도와 상관없어 한 번만, 탐지기 OFF는 임계값과 상관없어 한 번만 돌렸다."]
+          "- 위조 속도는 방식마다 뜻이 다르다: 서서히 틀기·재밍 후 위조는 위치를 옮기는 속도, 가속 틀기는 가속 구간 뒤의 속도, "
+          "흔들기는 가장 빠를 때의 속도(진폭 = 속도×주기/π), 탐지 회피 틀기는 경보 아래에서 미는 속도.",
+          "- 점프·재밍·AIS 유령 선박·위조 없음은 속도와 상관없어 한 번만, 탐지기 OFF는 임계값과 상관없어 한 번만 돌렸다."]
     if summary["warnings"]:
         L += ["", "주의:", ""] + [f"- {w}" for w in summary["warnings"]]
 

@@ -11,6 +11,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 QUICK = os.path.join(HERE, "..", "experiments", "quick.json")
 FULL = os.path.join(HERE, "..", "experiments", "full.json")
 
+# 위조 속도(rates)를 쓰는 방식. sim.RATE_SPOOFS와 따로 적어 두어 실험 격자가 그 목록을 따르는지 확인한다.
+RATE_SPOOFS = ("drift", "accel", "sine", "stealth", "jam_spoof")
+
 SMALL = {
     "name": "small",
     "scenarios": ["headon"],
@@ -30,8 +33,8 @@ def _read_csv(path):
 
 
 def _expected_conditions(cfg):
-    """격자 크기를 독립적으로 계산: drift만 속도 수만큼, 탐지기 ON만 임계값 수만큼."""
-    per_spoof = sum(len(cfg["rates"]) if sp == "drift" else 1 for sp in cfg["spoof_types"])
+    """격자 크기를 독립적으로 계산: 속도를 쓰는 방식만 속도 수만큼, 탐지기 ON만 임계값 수만큼."""
+    per_spoof = sum(len(cfg["rates"]) if sp in RATE_SPOOFS else 1 for sp in cfg["spoof_types"])
     per_det = sum(len(cfg.get("thresholds", [None])) if d else 1 for d in cfg["detector"])
     return len(cfg["scenarios"]) * per_spoof * len(cfg["avoidance"]) * per_det
 
@@ -141,6 +144,43 @@ def test_jump_and_none_are_not_multiplied_by_rates(tmp_path):
 
     with_drift = ex.expand_conditions(ex.validate_config({**cfg, "spoof_types": ["drift", "jump", "none"]}))
     assert len(with_drift) == (3 + 1 + 1) * 2
+
+
+def test_every_rate_spoof_expands_rates():
+    """drift만이 아니라 속도를 쓰는 모든 방식이 rates만큼 펼쳐진다(2026-11-18 전에는 속도 0으로 돌았다)."""
+    from spoofguard import sim
+
+    assert set(sim.RATE_SPOOFS) == set(RATE_SPOOFS)
+    cfg = ex.validate_config({**SMALL, "spoof_types": ["accel", "sine", "stealth", "jam_spoof", "jam", "jump", "none"],
+                              "rates": [0.5, 2.0], "detector": [False]})
+    conds = ex.expand_conditions(cfg)
+    rates = {}
+    for c in conds:
+        rates.setdefault(c["spoof_type"], []).append(c["rate"])
+    for sp in ("accel", "sine", "stealth", "jam_spoof"):
+        assert rates[sp] == [0.5, 2.0], sp
+    for sp in ("jam", "jump", "none"):
+        assert rates[sp] == [None], sp
+    assert len(conds) == _expected_conditions(cfg)
+    # 속도를 쓰는 방식이 있는데 rates가 없으면 거절, 그런 방식이 없으면 rates는 경고 후 무시
+    with pytest.raises(ex.ConfigError, match="accel"):
+        ex.validate_config({**SMALL, "spoof_types": ["accel", "none"], "rates": []})
+
+
+def test_rate_spoofs_actually_move_the_ship(tmp_path):
+    """가속 틀기·흔들기·재밍 후 위조도 속도대로 위치를 옮겨, 위조 없음보다 항로 이탈이 커진다."""
+    cfg = {**SMALL, "spoof_types": ["accel", "sine", "jam_spoof", "none"], "rates": [2.0], "detector": [False],
+           "seeds": {"start": 1, "count": 3}}
+    ex.run_experiment(cfg, str(tmp_path), quiet=True)
+    header, rows = _read_csv(tmp_path / "runs.csv")
+    col = {k: i for i, k in enumerate(header)}
+    xte = {}
+    for r in rows:
+        xte.setdefault(r[col["spoof_type"]], []).append(float(r[col["max_xte"]]))
+    base = max(xte["none"])
+    for sp in ("accel", "sine", "jam_spoof"):
+        assert min(xte[sp]) > base + 20, (sp, xte[sp], base)
+    assert all(float(r[col["rate"]]) == 2.0 for r in rows if r[col["spoof_type"]] != "none")
 
 
 def test_detector_off_is_not_multiplied_by_thresholds():

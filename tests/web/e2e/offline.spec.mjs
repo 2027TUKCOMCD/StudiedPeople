@@ -1,4 +1,4 @@
-// 오프라인(미리 계산한 데이터) 모드: Pyodide CDN을 끊으면 화면은 data/의 결과로 돌아가야 한다.
+// 오프라인(미리 계산한 데이터) 모드: 서버 api(/api/...)를 끊으면 화면은 data/의 결과로 돌아가야 한다.
 import {
   test, expect, openViewer, choose, readClock, clockT, shotStats, pngDiff, canvas2dStats,
 } from './helpers.mjs';
@@ -12,7 +12,7 @@ const nextFrames = (page, n = 6) => page.evaluate(
   n,
 );
 
-test.describe('오프라인 모드 (Pyodide 차단)', () => {
+test.describe('오프라인 모드 (api 차단)', () => {
   test.afterEach(async ({ errors }) => {
     expect(errors, '콘솔 오류나 잡히지 않은 예외가 없어야 한다').toEqual([]);
   });
@@ -21,7 +21,7 @@ test.describe('오프라인 모드 (Pyodide 차단)', () => {
     await openViewer(page);
     await expect(page.locator('#engineBadge')).toHaveAttribute('data-state', 'fallback');
     await expect(page.locator('#engineText')).not.toContainText('불러오는 중');
-    expect(blockedUrls.some((u) => u.includes('/pyodide/')), 'Pyodide 요청이 실제로 차단돼야 한다').toBe(true);
+    expect(blockedUrls.some((u) => new URL(u).pathname === '/api/health'), 'api 요청이 실제로 차단돼야 한다').toBe(true);
     await expect(page.locator('#sourceBadge')).toContainText('가상');
     await expect(page.locator('#rateOut')).toContainText('1.5 m/s');
     await expect(page.locator('#seedOut')).toContainText('seed 3');
@@ -195,9 +195,9 @@ test.describe('오프라인 모드 (Pyodide 차단)', () => {
     const box = await cv.boundingBox();
     await cv.hover({ position: { x: box.width * 0.5, y: box.height * 0.5 } });
     await expect(page.locator('#ro-detect')).toContainText('m/s');
-    // 엔진이 없으면 클릭해도 다시 계산하지 않고 안내만 한다
+    // 서버 api가 없으면 클릭해도 다시 계산하지 않고 안내만 한다
     await cv.click({ position: { x: box.width * 0.9, y: box.height * 0.5 } });
-    await expect(page.locator('#curveStatus')).toContainText('엔진');
+    await expect(page.locator('#curveStatus')).toContainText('서버 계산');
     await expect(page.locator('#rateOut')).toContainText('1.5 m/s');
   });
 

@@ -1,1 +1,1 @@
-{ "liveUrl": "/ws" }
+{ "apiUrl": "api", "liveUrl": "/ws" }

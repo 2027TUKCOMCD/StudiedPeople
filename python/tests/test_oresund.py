@@ -69,7 +69,9 @@ def test_dma_sample_stays_out_of_git_images_and_the_viewer():
     pattern = "python/spoofguard/samples/oresund_*.csv"
     assert pattern in text(".gitignore").splitlines()
     assert pattern in text(".dockerignore").splitlines()
-    assert "oresund" not in text("src", "py-worker.js") and "oresund" not in text("index.html")
+    # 화면은 이 시나리오를 고르게 하지 않고, 서버 api는 요청이 와도 거절한다(test_api.py)
+    assert "oresund" not in text("index.html")
+    assert not [f for f in glob.glob(os.path.join(ROOT, "src", "*.js")) if "oresund" in text(f)]
     assert not glob.glob(os.path.join(ROOT, "data", "**", "*oresund*"), recursive=True)
     assert SCENARIOS["oresund"]["local"] is True
     assert "oresund" not in CORE

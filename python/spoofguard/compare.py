@@ -87,7 +87,8 @@ def _per_hour(p, run_s):
 
 
 def run_compare(seeds=200, scenarios=None, rates=RATES, variants=VARIANTS, avoidance=True, profile="random",
-                quiet=False):
+                quiet=False, on_progress=None):
+    """on_progress(done, total, label)를 주면 시나리오 하나가 끝날 때마다 부른다(api worker의 진행률)."""
     scenarios = list(scenarios or CORE)
     rates = [float(r) for r in rates]
     variants = [dict(v) for v in variants]
@@ -128,6 +129,8 @@ def run_compare(seeds=200, scenarios=None, rates=RATES, variants=VARIANTS, avoid
                 v["z"] = round(float(detectors.PARAMS["ml"]["z"]), 3)
         if not quiet:
             print(f"  {scn} 완료 ({time.perf_counter() - t0:.1f}초)", file=sys.stderr)
+        if on_progress is not None:
+            on_progress(scenarios.index(scn) + 1, len(scenarios), SCENARIOS[scn]["label"])
     a = {k: np.stack(v) for k, v in acc.items()}   # 앞 축 = 시나리오
     # det 등: [시나리오, 속도, 변형, 시드] → 변형을 앞으로
     on_v = lambda x: np.moveaxis(x, 2, 0)          # [변형, 시나리오, 속도, 시드]

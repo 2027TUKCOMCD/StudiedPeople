@@ -8,6 +8,9 @@
     python -m spoofguard compare --seeds 200 -o results/compare
     python -m spoofguard ml dataset -o results/ml/dataset.npz && python -m spoofguard ml train results/ml/dataset.npz
     python -m spoofguard precompute ../data
+    python -m spoofguard api --host 0.0.0.0 --port 8000      # 세 계층 backend: HTTP·WebSocket api
+    python -m spoofguard worker                              # 세 계층 backend: 작업 큐 worker
+    python -m spoofguard db migrate | import results/quick   # DB 스키마, 명령줄 실험 결과 가져오기
 """
 import argparse
 import json
@@ -27,6 +30,9 @@ DELEGATED = {
     "compare": ("compare", "탐지기 5종을 같은 오경보 예산·같은 시드로 비교한다(McNemar 짝 비교, 보고서)"),
     "attacks": ("attacks", "가상 공격자: 공격 방식(GPS 위조·재밍·AIS 위조)별 탐지기 평가와 공격 시나리오 카탈로그"),
     "ml": ("ml", "ML 탐지기: 데이터셋(ml dataset)을 만들고 로지스틱 회귀를 학습한다(ml train → ml_model.json)"),
+    "api": ("api.cli:serve", "세 계층 backend의 api 서버(FastAPI). 짧은 계산·작업 접수·통계·WebSocket"),
+    "worker": ("worker", "세 계층 backend의 작업 큐 worker(실험·비교·공격 평가·학습·보정)"),
+    "db": ("api.cli:db_main", "DB 스키마 적용(db migrate), 명령줄 실험 결과 가져오기(db import <폴더>)"),
 }
 
 
@@ -69,8 +75,9 @@ def main(argv=None):
     if argv and argv[0] in DELEGATED:
         import importlib
 
-        module = importlib.import_module(f".{DELEGATED[argv[0]][0]}", __package__)
-        return module.main(argv[1:])
+        target, _, func = DELEGATED[argv[0]][0].partition(":")
+        module = importlib.import_module(f".{target}", __package__)
+        return getattr(module, func or "main")(argv[1:])
 
     ap = argparse.ArgumentParser(prog="spoofguard")
     sub = ap.add_subparsers(dest="cmd", required=True)

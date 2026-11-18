@@ -185,8 +185,11 @@ def _rate(hits):
     return {"rate": round(float(hits.mean()), 4), "n": int(hits.size), "ci95": [round(lo, 4), round(hi, 4)]}
 
 
-def attack_matrix(seeds=100, scenarios=None, rates=(0.5, 1.0), types=None, variants=VARIANTS, quiet=False):
+def attack_matrix(seeds=100, scenarios=None, rates=(0.5, 1.0), types=None, variants=VARIANTS, quiet=False,
+                  on_progress=None):
     """공격 방식마다 탐지기 변형별 탐지율·지연·피해를 같은 시드로 잰다(평가용 무작위 교란, 회피 켬).
+
+    on_progress(done, total, label)를 주면 시나리오 하나가 끝날 때마다 부른다(api worker의 진행률).
 
     무작위 교란에서는 위조 방향·시작이 시드마다 달라 공격 의도(타선·암초 쪽)는 없다. 탐지 가능성을 보는 평가다.
     """
@@ -230,6 +233,8 @@ def attack_matrix(seeds=100, scenarios=None, rates=(0.5, 1.0), types=None, varia
             a["off_offset"].append(np.asarray(res["spoof_offset"][off], dtype=float))
         if not quiet:
             print(f"  {scn} 완료 ({time.perf_counter() - t0:.1f}초)", file=sys.stderr)
+        if on_progress is not None:
+            on_progress(scenarios.index(scn) + 1, len(scenarios), scn)
     rows = []
     for (typ, rate), a in acc.items():
         cat = lambda k, ax: np.concatenate(a[k], axis=ax)

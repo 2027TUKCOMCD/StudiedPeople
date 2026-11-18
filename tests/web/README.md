@@ -6,7 +6,7 @@ SpoofGuard Sim 뷰어(정적 사이트 `index.html` + `src/*.js`)와 시뮬레�
 |---|---|
 | `npm run test:unit` | `node --test tests/web/unit/`: 브라우저 모듈(`src/logfmt.js`, `src/live.js`, `src/export.js`) 단위 테스트 |
 | `npm run test:e2e` | Playwright E2E(`tests/web/e2e/*.spec.mjs`), 설치된 Google Chrome으로 실행 |
-| `npm run test:e2e:offline` | 위와 같지만 `OFFLINE=1`: 망이 필요한 `@network` 테스트는 건너뛰고 외부 요청을 모두 끊는다 |
+| `npm run test:e2e:offline` | 위와 같지만 `OFFLINE=1`: 로컬이 아닌 외부 요청을 모두 끊는다 |
 | `npm run test:py` | `python/tests` pytest(`.venv/bin/python`) |
 | `npm test` | 단위 → pytest → E2E 순서로 모두(앞 단계가 실패하면 멈춤) |
 
@@ -27,10 +27,11 @@ python3 -m venv .venv && .venv/bin/pip install -r python/requirements.txt pytest
 ## 실행
 
 ```bash
-npm run test:e2e                                    # 전부(망 필요: engine.spec이 Pyodide를 CDN에서 받음)
+npm run test:e2e                                    # 전부(api.spec은 SPOOFGUARD_E2E_API가 없으면 건너뜀)
+SPOOFGUARD_E2E_API=http://127.0.0.1:8791 npx playwright test api.spec   # 떠 있는 api(--static .)로 서버 계산 시험
 OFFLINE=1 npm run test:e2e                          # 망 없이
 npx playwright test offline                         # 파일 하나만
-npx playwright test --grep-invert @network          # 망이 필요한 테스트 빼고
+npx playwright test --grep-invert @api              # 서버 api 테스트 빼고
 HEADED=1 npx playwright test import                 # 브라우저 창을 띄워서 보기
 npx playwright show-report tests/web/e2e/.report    # 지난 실행의 HTML 보고서
 ```
@@ -41,7 +42,7 @@ Playwright가 `python3 -m http.server 8790 --bind 127.0.0.1`로 저장소 루트
 
 | 환경 변수 | 뜻 |
 |---|---|
-| `OFFLINE=1` | `@network` 테스트를 건너뛰고 외부 요청을 모두 끊는다 |
+| `OFFLINE=1` | 로컬이 아닌 외부 요청을 모두 끊는다(Three.js는 node_modules에서, 글꼴은 빈 CSS로) |
 | `PW_WORKERS=n` | 병렬 워커 수(기본 3) |
 | `PW_DIRECT=1` | 로컬 서버 요청 재시도 라우팅을 끈다(브라우저가 http.server에서 직접 받음) |
 | `HEADED=1` | 브라우저 창을 띄운다 |
@@ -61,22 +62,23 @@ Playwright가 `python3 -m http.server 8790 --bind 127.0.0.1`로 저장소 루트
 
 ## 망(network)과 오프라인 나누기
 
-| | 엔진 차단(기본) | `@network` (engine.spec) |
+| | api 차단(기본) | `@api` (api.spec) |
 |---|---|---|
-| Pyodide CDN | `page.route`로 끊음 → 배지 `fallback`, `data/`의 미리 계산한 결과 사용 | 실제로 받음 → 배지 `ready`(최대 90초) |
+| 서버 api(`/api/…`) | `page.route`로 끊음 → 배지 `fallback`, `data/`의 미리 계산한 결과 사용 | `SPOOFGUARD_E2E_API`의 api가 페이지와 api를 함께 줌 → 배지 `ready` |
 | Three.js(jsDelivr) | `node_modules/three`의 같은 버전(0.170.0)으로 대신 줌 | 같음 |
 | Google Fonts | `OFFLINE=1`이면 빈 CSS로 대신함, 아니면 그대로 | 그대로 |
 | 그 밖의 외부 요청 | `OFFLINE=1`이면 모두 끊음 | 그대로 |
-| `OFFLINE=1`일 때 | 그대로 돈다 | 건너뜀(skipped) |
+| `OFFLINE=1`일 때 | 그대로 돈다 | 그대로 돈다(api는 로컬) |
+| `SPOOFGUARD_E2E_API`가 없을 때 | 그대로 돈다 | 건너뜀(skipped) |
 
-엔진 차단 모드는 망이 없어도 같은 결과가 나와야 하므로 CI의 기본 검사로 쓴다.
+api 차단 모드는 서버 없이도 같은 결과가 나와야 하므로 CI의 기본 검사로 쓴다.
 `index.html`의 importmap에서 Three.js 버전을 바꾸면 `package.json`의 `three` 버전도 맞춰야 오프라인에서 돈다
 (버전이 다르면 라우팅이 CDN으로 넘긴다).
 
 ## 스펙별 범위
 
 ### `offline.spec.mjs` — 미리 계산한 데이터 모드 (11개)
-- Pyodide 요청이 실제로 차단되고 `#engineBadge[data-state=fallback]`, 위조 속도 1.5 m/s·seed 3 고정, `#rate`·`#reseed`·`#seedCount` 잠금
+- `/api/health` 요청이 실제로 차단되고 `#engineBadge[data-state=fallback]`, 위조 속도 1.5 m/s·seed 3 고정, `#rate`·`#reseed`·`#seedCount` 잠금
 - 결과 표 `#summaryBody`: 결과·최소 타선 거리·최대 항로 이탈·스푸핑 탐지 행, 결과 칸의 판정 표시
 - 시나리오(`sc-*`)·위조 방식(`sp-*`) 전환 → `#summaryCaption`, `#curveCaption`, 표 내용이 바뀌고 되돌아옴
 - 탐지 한계 곡선: `#curveFacts` 3개, `#curveStatus`(미리 계산), 표(`#curveTable`) 행 수 = 위조 속도 단계 수, 곡선 차트 픽셀, 마우스 올리면 읽기 값, 엔진 없을 때 클릭 안내
@@ -95,14 +97,16 @@ Playwright가 `python3 -m http.server 8790 --bind 127.0.0.1`로 저장소 루트
 - `#backToSynthetic` → 가상 시나리오로 복귀(캡션·seed·조작부)
 - 같은 파일 다시 불러오기
 
-### `engine.spec.mjs` — 브라우저 안 Python 엔진, 태그 `@network` (6개)
-한 페이지를 직렬로 이어 써서 Pyodide를 한 번만 받는다. 앞 테스트가 실패하면 뒤 테스트는 실행하지 않는다.
-- 배지 `ready`(90초 안), 조작부 잠금 해제
-- `#rate`를 2.3으로 → `#summaryCaption`에 "2.3 m/s"
+### `api.spec.mjs` — 서버 계산, 태그 `@api` (`SPOOFGUARD_E2E_API`가 있을 때)
+api 개발 서버(`python -m spoofguard api --port 8791 --static .`, worker, PostgreSQL)가 떠 있어야 한다. 한 페이지를 직렬로 이어 쓴다.
+- 배지 `ready`, 문구 "서버 계산", 조작부 잠금 해제, `GET /api/health`를 불렀는지
+- `#rate`를 2.3으로 → `POST /api/simulate`가 나가고 `#summaryCaption`에 "2.3 m/s"
+- 탐지기 CUSUM·결합으로 바꾸면 ON 쪽 다시 계산
 - `#reseed` → seed 4
-- `#seedCount` 20 → `#curveStatus`에 브라우저 계산 문구, 곡선 캡션 "잡음 시드 20개"
-- `#cv-detect` 오른쪽 끝 클릭 → 위조 속도가 바뀌고 그 속도로 리플레이 재계산
-- 엔진 모드에서 시나리오 전환 → 리플레이·곡선 재계산, 콘솔 오류 없음
+- `#seedCount` 20 → `#curveStatus`에 서버 계산 문구, 곡선 캡션 "잡음 시드 20개"
+- 시나리오 전환 → 리플레이·곡선 재계산, 콘솔 오류 없음
+- 서버 실험과 통계(`#lab`): 패널과 작업·실험 목록이 열린다, 8회짜리 실험을 등록하면 끝난 뒤 세 조건 비교 표가 열린다(두 번째부터는 같은 작업 재사용),
+  표의 재생 버튼이 그 실행 로그를 위 리플레이에 연다, 탐지기만 다른 두 실험을 짝 비교한다
 
 ### `v2.spec.mjs` — 웹 v2 기능 (11개, 요소가 없으면 이유를 남기고 skipped. 2026-10-28 웹 v2 반영 후 모두 통과)
 - `#sc-multi`: 타선 표지 3개 이상(두 패널)
@@ -148,7 +152,7 @@ Playwright가 `python3 -m http.server 8790 --bind 127.0.0.1`로 저장소 루트
 
 ## 한계
 
-- engine.spec은 jsDelivr에서 Pyodide 0.26.4와 numpy를 받으므로 망과 CDN 상태에 따라 느리거나 실패할 수 있다.
+- api.spec은 떠 있는 api·worker·DB에 기댄다. 같은 입력은 캐시에서 오므로 계산 시간 자체는 재지 않는다.
 - 3D 화면 검사는 "그려졌는가·바뀌었는가" 수준이다. 배 위치가 맞는지는 픽셀로 보지 않고 HUD·표·시계 글자로 본다.
 - 실시간 모드 테스트는 `spoofguard.server`의 명령줄(`--follow`, `--port`), `spoofguard log play`, §3 메시지 계약에 기댄다. 화면 문구는 넓게(연결/수신/완료 등) 받아들인다.
 - 테스트는 Chrome 한 가지로만 돈다(Firefox·Safari 없음).

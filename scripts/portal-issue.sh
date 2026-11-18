@@ -11,6 +11,10 @@ set -eu
 subject=${1:?사용법: scripts/portal-issue.sh <subject> [유효기간]}
 expires=${2:-720h}
 cd "$(dirname "$0")/.."
+# 서버의 Docker 엔진은 kiri다(기본 docker context는 다른 프로젝트가 쓰는 colima). 따로 정하지 않았으면 kiri 소켓을 쓴다.
+if [ -z "${DOCKER_HOST:-}" ] && [ -S "$HOME/.kiri/run/docker.sock" ]; then
+  export DOCKER_HOST="unix://$HOME/.kiri/run/docker.sock" DOCKER_CONFIG="$HOME/.kiri/docker-cli"
+fi
 compose="docker compose -f compose.yaml -f compose.portal.yaml"
 
 # 로그는 콘솔 형식(alias_url=https://…, 색 코드 포함)이거나 JSON("alias_url":"https://…")이다.

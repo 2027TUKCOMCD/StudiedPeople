@@ -1,6 +1,6 @@
 // SpoofGuard Sim 뷰어 E2E 테스트 설정.
 // 브라우저는 내려받지 않고 설치된 Google Chrome(channel: 'chrome')을 쓴다.
-// OFFLINE=1이면 망이 필요한 @network 테스트(engine.spec)는 건너뛴다.
+// OFFLINE=1이면 로컬이 아닌 외부 요청을 끊는다. 서버 api 테스트(api.spec)는 SPOOFGUARD_E2E_API가 있을 때만 돈다.
 import { defineConfig } from '@playwright/test';
 
 const PORT = 8790; // 8765는 다른 미리보기가 쓰므로 피한다
