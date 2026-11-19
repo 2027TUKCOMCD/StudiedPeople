@@ -39,7 +39,7 @@ docker compose down                 # 볼륨(DB·store)은 남는다. 지우려�
 
 | 서비스 | 이미지 | 하는 일 | 포트 |
 |---|---|---|---|
-| frontend | `docker/frontend.Dockerfile` (nginx 1.27 alpine) | 화면·미리 계산한 데이터, `/api`·`/ws` → `api:8000` | 호스트 127.0.0.1:8080 → 80 (Portal 배포에서는 열지 않음) |
+| frontend | `docker/frontend.Dockerfile` (nginx 1.30.7 alpine) | 화면·미리 계산한 데이터, `/api`·`/ws` → `api:8000` | 호스트 127.0.0.1:8080 → 80 (Portal 배포에서는 열지 않음) |
 | api | `docker/api.Dockerfile` (Python 3.12 slim) | 바로 계산(`simulate`, 시드 100개 이하 곡선)과 캐시, 작업 접수, 실험·통계 조회, `/ws` 실시간 중계·작업 진행률 | **호스트에 열지 않음** |
 | worker ×2 | api와 같은 이미지 | 대기열 작업: 실험, 탐지기 비교, 공격 평가, 큰 곡선, ML 학습, 보정 | 없음 |
 | db | `postgres:16.6-alpine` | 작업, 실험, 실행 결과, 통계, 모델·매개변수 버전 | **호스트에 열지 않음** |
