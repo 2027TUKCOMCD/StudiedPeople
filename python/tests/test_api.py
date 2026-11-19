@@ -112,6 +112,30 @@ def test_api_rejects_wrong_proof_and_ignores_dev_user(base_settings):
     assert c.get("/api/meta", headers={"X-Portal-User": "lee", "X-Portal-Proof": "q" * 32}).status_code == 401
 
 
+def test_public_mode_ignores_portal_headers(base_settings):
+    """공개 모드에서는 손님이 X-Portal-User·X-Portal-Proof를 꾸며도 모두 같은 subject다."""
+    from spoofguard.api.app import IdentityMiddleware
+
+    mw = IdentityMiddleware(None, dataclasses.replace(base_settings, public_user="guest"))
+    for headers in ([], [(b"x-portal-user", b"lee")], [(b"x-portal-user", b"lee"), (b"x-portal-proof", b"p" * 32)]):
+        assert mw.subject({"type": "http", "path": "/api/meta", "headers": headers}) == "guest"
+
+
+def test_public_mode_settings(monkeypatch, tmp_path):
+    monkeypatch.setenv("SPOOFGUARD_IDENTITY_PROOF_FILE", "")
+    monkeypatch.setenv("SPOOFGUARD_PUBLIC_USER", " guest ")
+    assert settings_mod.load().public_user == "guest"
+    monkeypatch.setenv("SPOOFGUARD_PUBLIC_USER", "two words")
+    with pytest.raises(settings_mod.SettingsError):
+        settings_mod.load()
+    f = tmp_path / "proof"
+    f.write_text("x" * 40)
+    monkeypatch.setenv("SPOOFGUARD_IDENTITY_PROOF_FILE", str(f))
+    monkeypatch.setenv("SPOOFGUARD_PUBLIC_USER", "guest")
+    with pytest.raises(settings_mod.SettingsError, match="함께 쓸 수 없습니다"):
+        settings_mod.load()
+
+
 def test_proof_file_must_be_long_enough(monkeypatch, tmp_path):
     f = tmp_path / "proof"
     f.write_text("short")

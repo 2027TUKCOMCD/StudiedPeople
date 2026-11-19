@@ -50,14 +50,15 @@ docker compose down                 # 볼륨(DB·store)은 남는다. 지우려�
   덧붙여 쓰면 api가 `/ws`로 생중계한다. 시험: `python -m spoofguard log play data/replay/headon-drift.json -o relay/run.ndjson`.
 - 시뮬레이터나 화면을 바꾸면 `docker compose up -d --build`로 이미지를 다시 만든다. 캐시 키에 코드 내용 해시가 들어가므로 옛 결과를 쓰지 않는다.
 
-### 공개 배포 (Portal 터널 + 서명 링크)
+### 공개 배포 (Portal 터널)
 
-`compose.portal.yaml`을 겹쳐 쓰면 frontend는 호스트 포트를 하나도 열지 않고, gosuda/portal-tunnel이 `--auth credential`로
-사이트 전체를 로그인 뒤에 두고 공개한다. 서명 링크를 연 브라우저만 들어온다. 서버 준비·링크 발급·회수·갱신은 [docs/deploy.md](docs/deploy.md).
+`compose.portal.yaml`을 겹쳐 쓰면 frontend는 호스트 포트를 하나도 열지 않고, gosuda/portal-tunnel로 인터넷에 공개한다.
+지금은 시연용 **공개 모드**다. 로그인 없이 주소를 아는 사람은 누구나 들어오고, 릴레이 목록에는 숨긴다(`--hide`).
+api는 모든 방문자를 `guest` 하나로 받아 한도를 함께 쓰게 하고 탐지기·모델 활성화를 막는다.
+서명 링크 로그인으로 되돌리는 방법과 서버 준비는 [docs/deploy.md](docs/deploy.md).
 
 ```bash
 docker compose -f compose.yaml -f compose.portal.yaml up -d --build
-scripts/portal-issue.sh <subject>               # 서명 링크 → secrets/portal-link-<subject>.txt (권한 600)
 ```
 
 ## 명령줄 (Python)

@@ -70,6 +70,7 @@ class Settings:
     pool_size: int                # api의 계산 프로세스 수
     poll_s: float                 # worker가 대기열을 보는 간격
     admins: frozenset = frozenset()   # 탐지기 매개변수·ML 모델을 바꿀 수 있는 subject(비면 누구나)
+    public_user: str | None = None    # 공개 모드: 모든 요청을 이 subject 하나로 받고 X-Portal-* 헤더는 믿지 않는다
 
     @property
     def max_body(self) -> int:
@@ -89,6 +90,12 @@ def load(require_db=True) -> Settings:
     if proof is not None and len(proof) < MIN_PROOF_LEN:
         raise SettingsError(f"Portal identity proof({proof_file})는 {MIN_PROOF_LEN}자 이상이어야 합니다")
     dev_user = os.environ.get("SPOOFGUARD_DEV_USER", "").strip() or None
+    public_user = os.environ.get("SPOOFGUARD_PUBLIC_USER", "").strip() or None
+    if public_user is not None:
+        if proof:
+            raise SettingsError("SPOOFGUARD_PUBLIC_USER(공개 모드)와 Portal identity proof는 함께 쓸 수 없습니다. 하나만 정하세요")
+        if len(public_user) > 64 or any(ord(c) < 33 for c in public_user):
+            raise SettingsError("SPOOFGUARD_PUBLIC_USER는 공백 없는 64자 이하여야 합니다")
     if require_db and not db:
         raise SettingsError("SPOOFGUARD_DB가 비어 있습니다")
     return Settings(
@@ -114,4 +121,5 @@ def load(require_db=True) -> Settings:
         pool_size=_int("SPOOFGUARD_POOL", 2),
         poll_s=_float("SPOOFGUARD_POLL_S", 1.0),
         admins=frozenset(a.strip() for a in os.environ.get("SPOOFGUARD_ADMINS", "").split(",") if a.strip()),
+        public_user=public_user,
     )

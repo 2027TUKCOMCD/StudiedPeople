@@ -176,6 +176,21 @@ def test_job_validation_errors(client):
     assert r.status_code == 400 and r.json()["error"]["code"] == "too_many_runs"
 
 
+def test_public_mode_has_one_subject_and_no_activation(env):
+    import dataclasses
+
+    from fastapi.testclient import TestClient
+
+    from spoofguard.api.app import create_app
+
+    s = dataclasses.replace(env, public_user="guest", dev_user=None, admins=frozenset({"lee"}))
+    with TestClient(create_app(s)) as c:
+        m = c.get("/api/meta", headers={"X-Portal-User": "lee"}).json()   # 꾸민 헤더는 무시
+        assert m["subject"] == "guest" and m["public"] is True and m["canActivate"] is False
+        r = c.post("/api/params/1/activate", headers={"X-Portal-User": "lee"})
+        assert r.status_code == 403 and "공개 모드" in r.json()["error"]["message"]
+
+
 def test_activation_needs_admin(env):
     import dataclasses
 

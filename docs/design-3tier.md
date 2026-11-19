@@ -411,6 +411,8 @@ sequenceDiagram
 ## 8. 보안과 운영
 
 - **접근 통제**: Portal 관문은 `/api`, `/ws`를 포함한 모든 경로에 걸린다. api는 별도 로그인을 두지 않고 Portal 뒤에서만 닿게 한다.
+  (2026-11-19부터 시연용 공개 모드: 관문 없이 `--hide`로 숨기기만 하고, api는 `SPOOFGUARD_PUBLIC_USER`(guest) 하나로 모든 요청을 받는다.
+  손님의 `X-Portal-*` 헤더는 믿지 않고 활성화는 막는다. 아래는 서명 링크 모드의 설계다. [deploy.md](deploy.md))
 - **사용자 구분** (portal-tunnel v2.7.0 소스로 확인, 2026-11-18):
   - portal 명령에 `--auth-identity-headers`를 더하면, 인증을 통과한 요청에 `X-Portal-User: <subject>`와 `X-Portal-Auth: credential`이 붙어 nginx로 간다. 기본값은 꺼짐이라 지금은 아무것도 오지 않는다.
   - `AUTH_IDENTITY_PROOF` 환경 변수(16자 이상)를 주면 `X-Portal-Proof: <비밀>`도 붙는다. 비밀은 `secrets/portal-identity-proof.txt`에 두고 portal과 api에만 넘긴다. 명령줄 인자로 넘기지 않는다(프로세스 목록에 보인다).

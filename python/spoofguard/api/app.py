@@ -2,6 +2,7 @@
 
 모든 응답은 JSON이고 오류는 { "error": { "code", "message" } }다. message는 화면에 그대로 보여 줄 한국어다.
 /api·/ws 요청은 Portal이 붙여 주는 X-Portal-User(서명 링크의 subject)가 있어야 받는다(8장 "사용자 구분").
+공개 모드(SPOOFGUARD_PUBLIC_USER)에서는 로그인 없이 모든 요청을 그 subject 하나로 받는다.
 """
 from __future__ import annotations
 
@@ -66,6 +67,8 @@ class IdentityMiddleware:
 
     헤더가 없을 때 익명으로 받지 않는다: 클라이언트가 Connection 헤더로 Portal의 헤더를 지우게 해서 한도를 피할 수 있기 때문이다.
     SPOOFGUARD_DEV_USER는 Portal 없이 로컬에서 띄울 때만 쓴다(proof가 있으면 무시).
+    공개 모드(SPOOFGUARD_PUBLIC_USER)에서는 헤더를 보지 않고 모두 그 subject다. 손님이 X-Portal-User를 꾸며
+    관리자가 되거나 사람마다 정한 한도를 이름을 바꿔 가며 피하지 못하게, 한도도 방문자 전체가 함께 쓴다.
     """
 
     def __init__(self, app, settings: Settings):
@@ -77,6 +80,8 @@ class IdentityMiddleware:
         return path == "/api" or path.startswith("/api/") or path == "/ws" or path.startswith("/ws/")
 
     def subject(self, scope):
+        if self.s.public_user:
+            return self.s.public_user
         headers = {}
         for k, v in scope.get("headers", []):
             headers[k.decode("latin-1").lower()] = v.decode("latin-1")
@@ -387,7 +392,7 @@ def create_app(settings: Settings) -> FastAPI:
         table = tasks.scenario_table(settings.allow_local)
         return {
             "codeVersion": st.code, "gitCommit": git_commit(), "subject": subject_of(request),
-            "canActivate": can_activate(request),
+            "canActivate": can_activate(request), "public": bool(settings.public_user),
             "scenarios": [{"id": k, "label": s.get("label", k), "core": k in CORE} for k, s in table.items()],
             "spoofTypes": [{"id": k, "label": lbl, "usesRate": k in sim.RATE_SPOOFS} for k, lbl in sim.SPOOF_TYPES.items()],
             "detectors": [{"id": k, "label": lbl} for k, lbl in detectors.TYPES.items()],
@@ -775,10 +780,15 @@ def create_app(settings: Settings) -> FastAPI:
             "validation": r["body"].get("validation")} for r in rows]}
 
     def can_activate(request) -> bool:
+        if settings.public_user:   # 공개 모드에서는 누가 누군지 모르므로 화면에서 바꾸지 않는다
+            return False
         return not settings.admins or subject_of(request) in settings.admins
 
     async def activate(request, table, row_id, label):
         if not can_activate(request):
+            if settings.public_user:
+                raise ApiError(403, "forbidden", "로그인 없이 여는 공개 모드에서는 탐지기 매개변수와 ML 모델을 바꿀 수 없습니다. "
+                                                 "바꾸면 모든 사람의 계산에 쓰이기 때문입니다")
             raise ApiError(403, "forbidden", "탐지기 매개변수와 ML 모델은 관리자만 바꿀 수 있습니다. 바꾸면 모든 사람의 계산에 쓰이기 때문입니다")
         async with st.pool.connection() as conn:
             async with conn.transaction():
