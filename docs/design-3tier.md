@@ -1,6 +1,6 @@
 # SpoofGuard Sim 세 계층 설계 (frontend · backend · DB)
 
-상태: **구현, 서버(kiri)에 배포** (2026-11-18 작성·구현). 정적 프런트엔드와 브라우저 안 Python(Pyodide)으로 된 구조를 frontend, backend, DB 세 계층으로 바꾼 설계다.
+상태: **구현, 서버에 배포**(엔진은 2026-11-24에 kiri에서 GVX Desktop으로 옮김) (2026-11-18 작성·구현). 정적 프런트엔드와 브라우저 안 Python(Pyodide)으로 된 구조를 frontend, backend, DB 세 계층으로 바꾼 설계다.
 구현하면서 이 문서와 달라진 것은 [12장](#12-구현-기록-2026-11-18)에 모았다. 1장의 "지금 구조"는 바꾸기 전 구조다.
 로그 스키마 v2와 NDJSON 메시지는 [design-v2.md](design-v2.md)를 그대로 따르고, 배포 방식은 [deploy.md](deploy.md)를 바탕으로 한다.
 이 문서의 API 모양, 테이블 이름, 작업 상태 값을 바꾸려면 팀과 먼저 맞춘다.
