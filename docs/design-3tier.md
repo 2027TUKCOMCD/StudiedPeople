@@ -481,7 +481,7 @@ Pyodide를 없애면 [pytorch-in-browser.md](pytorch-in-browser.md)의 "ML 모�
 ### 1. 서버 실행 환경
 
 서버는 Apple M4 Max(arm64, 16코어, 64 GB, macOS 26.5.1)다. 지금 spoofguard와 다른 프로젝트의 Docker는 colima `default` 프로필의 **QEMU x86_64 에뮬레이션** VM(6 CPU, 12 GB)에서 돈다.
-2026-11-18에 같은 코드를 일회용 컨테이너로 돌려 시간을 쟀다(시뮬레이터 코드는 커밋 c4de668과 같음, 값은 두 번째 실행).
+2026-11-18에 같은 코드를 일회용 컨테이너로 돌려 시간을 쟀다(시뮬레이터 코드는 커밋 3712632과 같음, 값은 두 번째 실행).
 
 | 계산 | 이 Mac (arm64 네이티브, Python 3.11) | 서버 colima (QEMU x86_64) | 서버 kiri, arm64 이미지 | 서버 kiri, amd64 이미지(Rosetta) |
 |---|---|---|---|---|
