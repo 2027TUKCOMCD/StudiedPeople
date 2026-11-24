@@ -140,7 +140,9 @@ PostgreSQL 16. 데이터는 named volume(`spoofguard_pg`)에 둔다. 지금 서�
 
 ### 3.5 store
 
-named volume(`spoofguard_store`)을 `/store`에 붙인다.
+named volume(`spoofguard_store`)을 `/store`에 붙인다. 볼륨 하나를 실행 중인 컨테이너 하나만 붙일 수 있는 엔진(GVX Desktop의
+Sandbox Engine)에서는 api와 worker가 함께 붙일 수 없어서, `.env`의 `SPOOFGUARD_STORE_SOURCE=./store`로 호스트 폴더를 대신 붙인다.
+서버가 그렇게 돈다. `.env`와 `store/`는 git과 rsync에 넣지 않는다.
 
 ```
 /store/frames/<cache_key>.json.gz     # simulate 결과(로그 v2) 또는 고정 리플레이

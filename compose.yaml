@@ -61,7 +61,9 @@ services:
     secrets:
       - db_password
     volumes:
-      - store:/store
+      # api와 worker가 함께 붙인다. 볼륨 하나를 실행 중인 컨테이너 하나만 붙일 수 있는 엔진(GVX Desktop의
+      # Sandbox Engine)에서는 .env의 SPOOFGUARD_STORE_SOURCE로 호스트 폴더(./store)를 대신 붙인다.
+      - ${SPOOFGUARD_STORE_SOURCE:-store}:/store
       - "${SPOOFGUARD_RELAY_DIR:-./relay}:/relay:ro"
     expose:
       - "8000"
@@ -80,7 +82,7 @@ services:
     secrets:
       - db_password
     volumes:
-      - store:/store
+      - ${SPOOFGUARD_STORE_SOURCE:-store}:/store
     networks:
       - backend-net
     depends_on:

@@ -27,3 +27,7 @@ playwright-report/
 
 # 개인 Claude Code 설정(launch.json은 공유)
 .claude/settings.local.json
+
+# 이 컴퓨터의 실행 설정과 store 폴더(compose.yaml의 SPOOFGUARD_STORE_SOURCE)
+/.env
+/store/
