@@ -4,7 +4,11 @@
 # 보안 수정이 들어간 버전. 태그가 다른 이미지를 가리키지 않게 다이제스트(멀티 아키텍처 인덱스)로 고정한다.
 FROM nginx:1.30.7-alpine@sha256:bef154735288bc38d99fac41ae63730684bcc661503673a04a0f9bc526ba8598
 
-COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
+# nginx.conf의 resolver는 엔진마다 다르다(Docker 127.0.0.11, GVX Desktop 10.0.2.3). 이미지의 시작 스크립트가
+# 컨테이너의 /etc/resolv.conf에서 NGINX_LOCAL_RESOLVERS를 만들고, templates/의 설정에 그 값만 넣어 conf.d/default.conf로 쓴다.
+ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 \
+    NGINX_ENVSUBST_FILTER=^NGINX_LOCAL_RESOLVERS
+COPY docker/nginx.conf /etc/nginx/templates/default.conf.template
 
 WORKDIR /usr/share/nginx/html
 COPY index.html ./
