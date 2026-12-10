@@ -50,9 +50,9 @@ def test_nothing_counts_after_arrival(detector):
 def test_log_ends_when_both_runs_have_arrived():
     log = simulate("nyc", "accel", 1.5, 3, avoidance=True)
     off, on = log["runs"]["off"], log["runs"]["on"]
-    t_off, t_on = off["events"]["arrivalT"], on["events"]["arrivalT"]
-    assert t_off < t_on == log["meta"]["duration"] == on["frames"][-1]["t"]
-    tail = [f for f in off["frames"] if f["t"] >= t_off]
+    (t_first, first), (t_last, _) = sorted([(off["events"]["arrivalT"], "off"), (on["events"]["arrivalT"], "on")])
+    assert t_first < t_last == log["meta"]["duration"] == on["frames"][-1]["t"] == off["frames"][-1]["t"]
+    tail = [f for f in log["runs"][first]["frames"] if f["t"] >= t_first]
     assert np.hypot(tail[-1]["own"]["x"] - tail[0]["own"]["x"], tail[-1]["own"]["y"] - tail[0]["own"]["y"]) < 24.0, "4 s에 멈춘다"
     assert not any(f["after"] for f in tail), "도착은 사고 뒤 구간이 아니다"
     (ax, ay), (bx, by) = SCENARIOS["nyc"]["route"]

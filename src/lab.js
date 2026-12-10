@@ -938,9 +938,16 @@ function renderConditions(expId, data) {
     box.innerHTML = `${head}<p class="lab-note">비교할 위조 조건이 없습니다.</p>`;
     return;
   }
-  // 같은 조건에 임계값이 여러 개일 때만 임계값을 표시한다
+  // 같은 시나리오에 임계값이 여러 개면 행마다, 시나리오마다 하나씩(해역별 보정값)이면 시나리오 칸에 표시한다
   const thresholds = new Set(rows.map((r) => r.threshold).filter(isNum));
-  const multiThr = thresholds.size > 1;
+  const thrByScn = new Map();
+  for (const r of rows) {
+    if (!isNum(r.threshold)) continue;
+    if (!thrByScn.has(r.scenario)) thrByScn.set(r.scenario, new Set());
+    thrByScn.get(r.scenario).add(r.threshold);
+  }
+  const multiThr = [...thrByScn.values()].some((s) => s.size > 1);
+  const perScnThr = !multiThr && thresholds.size > 1;
   let prevScn = null;
   const body = rows.map((r) => {
     const first = r.scenario !== prevScn;
@@ -948,8 +955,12 @@ function renderConditions(expId, data) {
     const c = r.collision ?? {};
     let spoof = esc(spoofLabel(r.spoofType, r.rate));
     if (multiThr && isNum(r.threshold)) spoof += `<small>임계 ${esc(trimNum(r.threshold, 2))} m</small>`;
+    let scn = first ? esc(scnLabel(r.scenario)) : '';
+    if (first && perScnThr && thrByScn.has(r.scenario)) {
+      scn += `<small>임계 ${esc(trimNum([...thrByScn.get(r.scenario)][0], 2))} m</small>`;
+    }
     return `<tr${first ? ' class="lab-group"' : ''}>
-      <th scope="row">${first ? esc(scnLabel(r.scenario)) : ''}</th>
+      <th scope="row">${scn}</th>
       <td>${spoof}</td>
       <td>${r.avoidance ? '켬' : '끔'}</td>
       ${propCell(c.none)}${propCell(c.spoofOff)}${propCell(c.spoofOn)}
@@ -961,7 +972,8 @@ function renderConditions(expId, data) {
       ${playButtons(r)}
     </tr>`;
   }).join('');
-  const thrNote = !multiThr && thresholds.size === 1 ? ` · 탐지기 임계값 ${trimNum([...thresholds][0], 2)} m` : '';
+  const thrNote = thresholds.size === 1 ? ` · 탐지기 임계값 ${trimNum([...thresholds][0], 2)} m`
+    : perScnThr ? ' · 탐지기 임계값은 시나리오마다 보정값' : '';
   const seedSet = new Set(rows.map((r) => r.seeds).filter(isNum));
   const seedNote = seedSet.size === 1 ? ` · 조건마다 시드 ${[...seedSet][0]}개` : '';
   box.innerHTML = `${head}
@@ -1187,6 +1199,15 @@ function validationLines(v) {
   return lines.length ? lines.join('') : '–';
 }
 
+// 해역별로 다시 보정한 값(실제 해역 시나리오에만 쓴다)
+function regionLines(regions, key, fmt) {
+  if (!regions || typeof regions !== 'object') return '';
+  return Object.entries(regions).map(([id, reg]) => {
+    const label = String((reg && reg.label) || id).split(' (')[0];
+    return `<span class="lab-region">${esc(label)} 해역</span>${fmt(reg && reg[key])}`;
+  }).join('');
+}
+
 function renderParams() {
   const box = $('labParams');
   if (S.paramsError) { box.innerHTML = `<p class="lab-note" data-tone="error">탐지기 매개변수 목록을 불러오지 못했습니다. ${esc(S.paramsError)}</p>`; return; }
@@ -1196,8 +1217,8 @@ function renderParams() {
       <th scope="row">#${esc(r.id)}<small class="num">${esc(r.sha256 ?? '')}</small></th>
       <td>${esc(SOURCE_LABELS[r.source] ?? r.source ?? '–')}<small>${esc(fmtTime(r.createdAt))}</small></td>
       <td class="n">${fmtPct(r.budget)}${isNum(r.seeds) ? `<small>시드 ${esc(r.seeds)}</small>` : ''}</td>
-      <td class="lab-lines">${thresholdLines(r.thresholds)}</td>
-      <td class="lab-lines">${validationLines(r.validation)}</td>
+      <td class="lab-lines">${thresholdLines(r.thresholds)}${regionLines(r.regions, 'thresholds', thresholdLines)}</td>
+      <td class="lab-lines">${validationLines(r.validation)}${regionLines(r.regions, 'validation', validationLines)}</td>
       ${stateCell(r, 'params')}
     </tr>`).join('');
   box.innerHTML = `<div class="table-wrap"><table class="lab-table lab-ver">

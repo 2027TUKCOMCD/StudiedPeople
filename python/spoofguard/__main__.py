@@ -62,7 +62,8 @@ def _precompute(outdir):
 
     for p in attacks.PRESETS:
         if p["spoof"] not in BASIC_SPOOFS:
-            _write(to_json(simulate(p["scenario"], p["spoof"], attacks.PRESET_RATE, attacks.PRESET_SEED, avoidance=True)),
+            _write(to_json(simulate(p["scenario"], p["spoof"], p.get("rate", attacks.PRESET_RATE), attacks.PRESET_SEED,
+                                    avoidance=True)),
                    os.path.join(outdir, "replay", f"{p['scenario']}-{p['spoof']}.json"))
     _write(json.dumps(attacks.catalog(outcomes=True), ensure_ascii=False, indent=1) + "\n",
            os.path.join(outdir, "attacks.json"))

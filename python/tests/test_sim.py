@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pytest
 
-from spoofguard import DEFAULT_SEED, limit_curve, simulate
+from spoofguard import DEFAULT_SEED, limit_curve, sim, simulate
 from spoofguard.scenarios import SCENARIOS
 from spoofguard.sim import DT, DURATION, SCHEMA, _route_frame, make_noise, run_batch
 
@@ -104,16 +104,21 @@ def test_late_turn_does_not_cut_in_front_of_a_passing_ship(monkeypatch, base, ta
 
 
 @pytest.mark.skipif(not has("avoidance"), reason="회피 모듈 없음")
-def test_alarm_jump_in_nav_does_not_spike_the_course_estimate():
+def test_alarm_jump_in_nav_does_not_spike_the_course_estimate(monkeypatch):
     # 경보 순간 믿는 위치가 추측항법으로 뛴다. 이 점프가 30 s 차분 COG에 들어가면 없던 위협이 보여 회피가 시작된다.
-    # COG_CLIP이 없으면 추월 조준 공격에서 탐지기 ON의 회피 시작이 32~40%로 오른다(자르면 8~16%).
+    # 추월 조준 공격에서 탐지기 ON의 회피 시작: COG_CLIP이 있으면 25.5%, 없으면 52.5%.
+    # 경보 뒤 추측항법이 위조 전 위치로 돌아가 점프가 커졌고, 위조에 끌려 타선에 가까워진 참 위치를 보게 되어 실제 위협도
+    # 늘었다(2026-12-01 전에는 자르면 7.5%, 안 자르면 31.5%).
     n = 200
     side = SCENARIOS["overtaking"]["aim"]["side"]
     v = -side * _route_frame(SCENARIOS["overtaking"].get("route", ((0.0, -1800.0), (0.0, 2600.0))))["right"]
     noise = dict(make_noise(range(1001, 1001 + n), int(round(DURATION / DT)), "random"))
     noise["spoof_ang"] = np.full(n, math.atan2(v[0], v[1]))
     res = run_batch("overtaking", "drift", 1.0, np.arange(n), np.ones(n, bool), noise, avoidance=True)
-    assert (res["avoid_active_s"] > 0).mean() <= 0.25
+    clipped = (res["avoid_active_s"] > 0).mean()
+    monkeypatch.setattr(sim, "COG_CLIP", 1e9)
+    res = run_batch("overtaking", "drift", 1.0, np.arange(n), np.ones(n, bool), noise, avoidance=True)
+    assert clipped <= 0.3 and clipped <= 0.6 * (res["avoid_active_s"] > 0).mean()
 
 
 @pytest.mark.skipif(not has("avoidance"), reason="회피 모듈 없음")

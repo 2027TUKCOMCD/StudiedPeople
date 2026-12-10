@@ -7,23 +7,16 @@ from __future__ import annotations
 
 import copy
 import gzip
-import json
 
 GZIP_LEVEL = 6
 _applied = {"params": None, "model": None}
 
 
 def merge_params(saved: dict) -> dict:
-    """detectors.load_params와 같은 규칙으로 저장된 매개변수를 기본값 위에 덮는다."""
+    """detectors.load_params와 같은 규칙(해역별 값 포함)으로 저장된 매개변수를 기본값 위에 덮는다."""
     from .. import detectors
 
-    params = json.loads(json.dumps(detectors._FALLBACK))
-    for key in ("budget", "seeds", "profile", "validation"):
-        if key in saved:
-            params[key] = saved[key]
-    for kind in detectors.TYPES:
-        params[kind].update(saved.get(kind, {}) or {})
-    return params
+    return detectors.merge_params(saved)
 
 
 def apply_versions(versions: dict | None) -> None:

@@ -91,7 +91,8 @@ TYPES = {
     },
 }
 
-# 공격 시나리오: 해역·교통 + 공격 방식 + 공격자의 의도. 모두 시연용 고정 교란(seed 3), 위조 속도 1.5 m/s, 결합 탐지기.
+# 공격 시나리오: 해역·교통 + 공격 방식 + 공격자의 의도. 모두 시연용 고정 교란(seed 3), 결합 탐지기.
+# 위조 속도는 1.5 m/s이고, "rate"가 있으면 그 값이다.
 PRESETS = [
     {"id": "lure-collision", "title": "충돌 유도", "scenario": "headon", "spoof": "drift",
      "intent": "정면에서 오는 배와 부딪히게 한다.",
@@ -108,8 +109,10 @@ PRESETS = [
      "intent": "GPS를 끊었다가 가짜 신호로 다시 잡게 해 단번에 위치를 옮긴다.",
      "story": "1분 재밍 뒤 수신기가 다시 잡히는 순간 90 m 옮겨 놓고 계속 끈다. 재획득 검사가 이를 잡는지가 관건이다."},
     {"id": "jam-capture-pass", "title": "재획득 검사 통과", "scenario": "overtaking", "spoof": "jam_spoof",
-     "intent": "재획득 검사의 허용 거리 안에서 옮겨 놓아 검사를 통과한 뒤 앞서가는 타선 쪽으로 끈다.",
-     "story": "추월 중 재밍으로 1분 끊고, 다시 잡힐 때 허용 거리 안으로 옮겨 놓는다. 그 뒤의 느린 끌기는 다른 탐지기가 잡아야 한다."},
+     "intent": "재획득 검사의 허용 거리 안에서 옮겨 놓아 검사를 통과한 뒤 계속 끈다.",
+     "story": "추월 중 재밍으로 1분 끊고, 다시 잡힐 때 허용 거리(30 m + 0.25 m/s × 60 s = 45 m) 바로 안쪽인 42 m를 "
+              "옮겨 놓는다(0.7 m/s로 1분 끈 만큼). 그 뒤의 끌기는 다른 탐지기가 잡아야 한다.",
+     "rate": 0.7},
     {"id": "jam-deny", "title": "재밍: 눈 가리기", "scenario": "headon", "spoof": "jam",
      "intent": "GPS를 3분 끊어 정면 조우 중 상황 인식을 흐린다.",
      "story": "위치는 옮기지 않는다. 배는 추측항법으로 버티고, 조류로 벌어진 위치 오차만큼 항로에서 밀린다."},
@@ -134,7 +137,7 @@ def catalog(outcomes=False):
         types.append({"id": k, "label": label, "usesRate": k in RATE_SPOOFS, "gps": k in GPS_SPOOFS, **TYPES[k]})
     presets = []
     for p in PRESETS:
-        item = {**p, "rate": PRESET_RATE, "seed": PRESET_SEED, "avoidance": True, "detector": "fused",
+        item = {**p, "rate": p.get("rate", PRESET_RATE), "seed": PRESET_SEED, "avoidance": True, "detector": "fused",
                 "scenarioLabel": SCENARIOS[p["scenario"]]["label"], "spoofLabel": SPOOF_TYPES[p["spoof"]],
                 "vector": TYPES[p["spoof"]]["vector"]}
         if outcomes:
@@ -160,7 +163,7 @@ def _outcome_text(ev, log, run):
 
 
 def preset_outcome(p):
-    log = simulate(p["scenario"], p["spoof"], PRESET_RATE, PRESET_SEED, avoidance=True)
+    log = simulate(p["scenario"], p["spoof"], p.get("rate", PRESET_RATE), PRESET_SEED, avoidance=True)
     out = {}
     for run in ("off", "on"):
         ev = log["runs"][run]["events"]
@@ -277,7 +280,7 @@ def report_md(matrix, cat):
          f"- 시나리오: {', '.join(m['scenarios'])} · 시나리오마다 시드 {m['seeds']}개({m['seed0']}~) · 평가용 무작위 교란 · 회피 켬",
          "- 무작위 교란에서는 위조 방향·시작이 시드마다 달라 공격 의도(타선·암초 쪽)는 없다. 탐지 가능성과 피해 경향을 본다.",
          f"- 재획득 검사: {m['reacq']['reacq_gap']} s 넘게 끊겼다가 돌아온 위치가 추측항법 예측에서 "
-         f"{m['reacq']['reacq_tol']:.0f} m + {m['reacq']['reacq_drift']:.1f} m/s × 끊긴 시간보다 멀면 경보.\n",
+         f"{m['reacq']['reacq_tol']:.0f} m + {m['reacq']['reacq_drift']:g} m/s × 끊긴 시간보다 멀면 경보(기준 조류 몫은 뺀다).\n",
          "## 1. 탐지율 (위조 시작 뒤 경보가 난 비율)\n",
          "| 공격 방식 | 위조 속도 | " + " | ".join(vlabels) + " |",
          "|---|---|" + "---|" * len(vids)]
@@ -308,15 +311,16 @@ def report_md(matrix, cat):
             L.append(f"| {r['rate']:g} m/s | " + " | ".join(f"{v['offsetMean']:.0f} m · 탐지 {_pct(v['alarm']['rate'])}"
                                                         for v in r["variants"]) + " |")
         L.append("")
-    L.append("## 3. 공격 시나리오(시연용 고정 교란, seed 3, 위조 속도 1.5 m/s, 결합 탐지기, 회피 켬)\n")
-    L.append("| 공격 시나리오 | 해역 | 공격 방식 | 의도 | 탐지기 OFF | 탐지기 ON |")
-    L.append("|---|---|---|---|---|---|")
+    L.append("## 3. 공격 시나리오(시연용 고정 교란, seed 3, 결합 탐지기, 회피 켬)\n")
+    L.append("| 공격 시나리오 | 해역 | 공격 방식 | 위조 속도 | 의도 | 탐지기 OFF | 탐지기 ON |")
+    L.append("|---|---|---|---|---|---|---|")
     for p in cat["presets"]:
         o = p.get("outcome", {})
         on = o.get("on", {})
         alarm = "" if on.get("alarmT") is None else (f"경보 T+{on['alarmT']:.0f} s"
                                                     + (" (재획득 검사)" if on.get("alarmReason") == "reacq" else "") + " → ")
-        L.append(f"| {p['title']} | {p['scenarioLabel']} | {p['spoofLabel']} | {p['intent']} | "
+        rate = f"{p['rate']:g} m/s" if p["spoof"] in RATE_SPOOFS else "–"
+        L.append(f"| {p['title']} | {p['scenarioLabel']} | {p['spoofLabel']} | {rate} | {p['intent']} | "
                  f"{o.get('off', {}).get('text', '')} | {alarm}{on.get('text', '')} |")
     return "\n".join(L) + "\n"
 

@@ -75,6 +75,22 @@ def test_validate_job_counts_runs_and_enforces_limit():
         tasks.validate_job("rm -rf", {})
 
 
+def test_validate_calibrate_regions():
+    p, runs = tasks.validate_job("calibrate", {"seeds": 20, "validation_seeds": 20}, max_runs=10 ** 6)
+    assert p["regions"] == ["nyc", "sf"] and p["region_seeds"] == 2000 and runs == 5 * 20 + 2 * 2000 + 7 * 20
+    p, runs = tasks.validate_job("calibrate", {"seeds": 20, "validation_seeds": 20, "region_seeds": 20},
+                                 max_runs=10 ** 6)
+    assert runs == 7 * 40
+    with pytest.raises(tasks.ValidationError):
+        tasks.validate_job("calibrate", {"region_seeds": 4001}, max_runs=10 ** 6)
+    p, runs = tasks.validate_job("calibrate", {"seeds": 20, "validation_seeds": 20, "regions": []}, max_runs=10 ** 6)
+    assert p["regions"] == [] and runs == 5 * 40
+    with pytest.raises(tasks.ValidationError, match="실제 해역"):
+        tasks.validate_job("calibrate", {"regions": ["headon"]}, max_runs=10 ** 6)
+    with pytest.raises(tasks.ValidationError):
+        tasks.validate_job("calibrate", {"regions": "sf"}, max_runs=10 ** 6)
+
+
 # ---------------------------------------------------------------- 신원(Portal 헤더)
 
 @pytest.fixture
@@ -197,6 +213,16 @@ def test_three_conditions_without_detector_on():
     assert len(rows) == 1
     assert rows[0]["collision"]["spoofOn"] is None and rows[0]["defenseEffect"] is None
     assert rows[0]["spoofEffect"] == 0.75
+
+
+def test_compare_detectors_picks_threshold_per_scenario():
+    """해역별 보정값 실험은 시나리오마다 임계값이 달라도 모든 시나리오를 짝지어 비교한다."""
+    a = _three_condition_runs()
+    a += [dict(r, id=r["id"] + 100, scenario="nyc", threshold=None if r["threshold"] is None else 60.0) for r in a]
+    res = stats.compare_detectors(a, [dict(r) for r in a])
+    assert res["pairs"] == 16
+    assert res["thresholdA"] is None and res["thresholdsA"] == {"headon": 50.0, "nyc": 60.0}
+    assert {r["scenario"] for r in res["rows"]} == {"headon", "nyc"}
 
 
 def test_compare_detectors_pairs_and_holm():

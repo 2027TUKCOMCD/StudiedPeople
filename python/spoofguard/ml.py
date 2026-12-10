@@ -26,6 +26,7 @@ WINDOW = 60       # 창 길이(스텝 = s)
 HOLD = 5          # 경보까지 연속으로 넘어야 하는 스텝 수
 WARMUP = 60       # 이 스텝 전에는 경보하지 않는다(창이 차고 필터가 수렴할 때까지)
 MIN_SPEED = 0.1   # m/s, 이보다 느리면 속력계·자이로로 침로를 잡지 않는다
+CUSUM_DELTA = 0.05   # 특징 cusum_g의 누적 δ(m/s). 모델을 이 값으로 학습했다. 탐지기의 δ(detectors.BASE)와 따로 둔다
 
 FEATURES = (
     ("res_mean", "잔차 크기 60 s 평균 (log1p m)"),

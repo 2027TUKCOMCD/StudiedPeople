@@ -128,20 +128,29 @@ def _diff(a, b):
 
 
 def compare_detectors(runs_a, runs_b):
-    """두 실험의 탐지기 ON 실행 짝 비교. 임계값이 여러 개면 첫 임계값(가장 작은 값)만 쓴다."""
+    """두 실험의 탐지기 ON 실행 짝 비교. 시나리오마다 임계값이 여러 개면 첫 임계값(가장 작은 값)만 쓴다.
+
+    보정값 실험은 실제 해역(nyc, sf)의 임계값이 가상 시나리오와 달라서 시나리오마다 따로 고른다.
+    thresholdA·thresholdB는 모든 시나리오가 같은 값일 때만 그 값이고, 다르면 None(시나리오별 값은 thresholdsA·B).
+    """
     from ..compare import holm
 
     def index(runs):
-        thr = sorted({_rkey(r["threshold"]) for r in runs if r["detector"]}, key=lambda v: (v is None, v))
-        pick = thr[0] if thr else None
+        per_scn = {}
+        for r in runs:
+            if r["detector"]:
+                per_scn.setdefault(r["scenario"], set()).add(_rkey(r["threshold"]))
+        pick = {sc: sorted(v, key=lambda x: (x is None, x))[0] for sc, v in per_scn.items()}
         out = {}
         for r in runs:
-            if r["detector"] and _rkey(r["threshold"]) == pick:
+            if r["detector"] and _rkey(r["threshold"]) == pick[r["scenario"]]:
                 out[(r["scenario"], r["spoof_type"], _rkey(r["rate"]), r["avoidance"], r["seed"])] = r
         return out, pick
 
-    ia, ta = index(runs_a)
-    ib, tb = index(runs_b)
+    ia, pa = index(runs_a)
+    ib, pb = index(runs_b)
+    one = lambda pick: next(iter(set(pick.values()))) if len(set(pick.values())) == 1 else None  # noqa: E731
+    ta, tb = one(pa), one(pb)
     common = sorted(set(ia) & set(ib), key=lambda k: (k[0], k[1], -1 if k[2] is None else k[2], k[3], k[4]))
     groups = {}
     for k in common:
@@ -163,4 +172,5 @@ def compare_detectors(runs_a, runs_b):
     tested = [r for r in rows if r["mcnemar"] is not None]
     for r, ph in zip(tested, holm([r["mcnemar"]["p"] for r in tested])):
         r["mcnemar"]["pHolm"] = float(f"{ph:.3g}")
-    return {"thresholdA": ta, "thresholdB": tb, "pairs": len(common), "rows": rows}
+    return {"thresholdA": ta, "thresholdB": tb, "thresholdsA": pa, "thresholdsB": pb, "pairs": len(common),
+            "rows": rows}

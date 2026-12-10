@@ -22,7 +22,7 @@ import time
 import numpy as np
 
 from . import detectors, ml
-from .calibrate import wilson
+from .calibrate import CAL_SEED0, REGION_SEED0, wilson
 from .scenarios import CORE, scenario_targets
 from .sim import DANGER_M, DT, SCENARIOS, run_batch, run_steps
 from .sweep import CURVE_SEED0, RATES, TARGET_DETECT, VARIANTS, variant_runs
@@ -123,10 +123,10 @@ def run_compare(seeds=200, scenarios=None, rates=RATES, variants=VARIANTS, avoid
         acc["jump_det"].append(jdet)
         acc["jump_delay"].append(np.where(jdet, (jump["alarm_t"] - jump["spoof_start"]).reshape(nv, s), np.nan))
         for j, v in enumerate(variants):
-            v["threshold"] = round(float(vr["rule_threshold"][j]), 2)
-            v["h"] = round(float(vr["cusum_h"][j]), 2)
+            used = {"threshold": round(float(vr["rule_threshold"][j]), 2), "h": round(float(vr["cusum_h"][j]), 2)}
             if v["detector"] == "ml":
-                v["z"] = round(float(detectors.PARAMS["ml"]["z"]), 3)
+                used["z"] = round(float(detectors.params_for(scn)["ml"]["z"]), 3)
+            v.setdefault("byScenario", {})[scn] = used
         if not quiet:
             print(f"  {scn} 완료 ({time.perf_counter() - t0:.1f}초)", file=sys.stderr)
         if on_progress is not None:
@@ -141,6 +141,12 @@ def run_compare(seeds=200, scenarios=None, rates=RATES, variants=VARIANTS, avoid
     blind = np.array([BLIND[0] <= r <= BLIND[1] for r in rates])
     ridx = {r: rates.index(r) for r in REPORT_RATES if r in rates}
 
+    # 실제로 쓴 임계값. 해역별 보정으로 시나리오마다 다르면 한 값으로 적지 않는다(None, thresholdsByScenario에 있음).
+    for v in variants:
+        for key in ("threshold", "h", "z"):
+            vals = {u[key] for u in v["byScenario"].values() if key in u}
+            v[key] = vals.pop() if len(vals) == 1 else None
+
     rows = []
     for j, v in enumerate(variants):
         detect = [float(det[j, :, i].mean()) for i in range(len(rates))]
@@ -148,6 +154,7 @@ def run_compare(seeds=200, scenarios=None, rates=RATES, variants=VARIANTS, avoid
         rows.append({
             "id": v["id"], "label": v["label"], "detector": v["detector"],
             "threshold": v.get("threshold"), "h": v.get("h"), "z": v.get("z"),
+            "thresholdsByScenario": [v["byScenario"][scn] for scn in scenarios],
             "falseAlarm": fa_p,
             "overBudget": bool(detectors.PARAMS.get("budget") is not None and fa_p["ci95"][0] > detectors.PARAMS["budget"]),
             "falseAlarmPerHour": _per_hour(fa_p["rate"], float(a["run_s"][:, j].mean())),
@@ -200,6 +207,7 @@ def run_compare(seeds=200, scenarios=None, rates=RATES, variants=VARIANTS, avoid
             "reportRates": list(ridx), "danger": DANGER_M,
             "runs": int(det.size + fa.size + jump_det.size + a["coll_off"].size),
             "validation": detectors.PARAMS.get("validation"),
+            "calibrationSeeds": _cal_seeds(scenarios),
             "numpy": np.__version__,
         },
         "variants": rows,
@@ -229,6 +237,30 @@ def _pval(p):
     return "<0.001" if p < 0.001 else f"{p:.3f}"
 
 
+def _cfg(detector, u):
+    if detector == "ml":
+        return f"로짓 {u.get('z')}"
+    if detector == "cusum":
+        return f"h {u['h']}"
+    if detector == "fused":
+        return f"{u['threshold']} m · h {u['h']}"
+    return f"{u['threshold']} m"
+
+
+def _cal_seeds(scenarios):
+    """보고서 머리말에 적을 보정 시드 범위(가상 시나리오 값과 해역별 값이 다르다)."""
+    p = detectors.PARAMS
+    out = []
+    if any(detectors.params_for(sc).get("region") is None for sc in scenarios):
+        n = p.get("seeds")
+        out.append(f"가상 시나리오 {CAL_SEED0}~{CAL_SEED0 + n - 1}" if n else "가상 시나리오")
+    spans = sorted({f"{REGION_SEED0}~{REGION_SEED0 + p['regions'][sc]['seeds'] - 1}"
+                    for sc in scenarios if detectors.params_for(sc).get("region")})
+    if spans:
+        out.append(f"해역마다 {', '.join(spans)}")
+    return ", ".join(out)
+
+
 def report_md(res):
     m, vs = res["meta"], res["variants"]
     rates = m["rates"]
@@ -239,7 +271,8 @@ def report_md(res):
     L.append(f"- 생성: {m['createdAt']} · 소요 {m['seconds']}초 · 실행 {m['runs']:,}개")
     L.append(f"- 시나리오: {', '.join(m['scenarioLabels'])} · 시나리오마다 시드 {m['seeds']}개({m['seed0']}~)")
     L.append(f"- 교란: {'평가용 무작위' if m['profile'] == 'random' else '시연용 고정'} · 회피 {'켬' if m['avoidance'] else '끔'}"
-             f" · 오경보 예산 {_pct(m['budget'], 0)}(보정 시드 1~400) · 탐지 기준 {_pct(m['targetDetect'], 0)}")
+             f" · 오경보 예산 {_pct(m['budget'], 0)}(보정 시드 {m.get('calibrationSeeds') or '1~400'})"
+             f" · 탐지 기준 {_pct(m['targetDetect'], 0)}")
     L.append(f"- 같은 시나리오·시드·속도는 모든 탐지기에서 같은 교란을 쓴다. 짝 비교는 정확 McNemar 검정(Holm 보정).\n")
 
     L.append("## 1. 요약표\n")
@@ -247,8 +280,13 @@ def report_md(res):
     L.append(f"| 탐지기 | 설정 | 오경보 (95% 구간) | 시간당 오경보 | 90% 탐지 하한 | 사각지대 {m['blind'][0]}~{m['blind'][1]} m/s 탐지 "
              f"| 지연 중앙값 {r0} / {r1} m/s | 탐지 때 GPS 끌림 {r0} / {r1} m/s | 점프 탐지 · 지연 |")
     L.append("|---|---|---|---|---|---|---|---|---|")
+    mixed = False
     for v in vs:
-        if v["detector"] == "ml":
+        if any(v.get(k) is None for k in {"ml": ("z",), "cusum": ("h",), "fused": ("threshold", "h")}.get(
+                v["detector"], ("threshold",))):
+            cfg = "시나리오마다 다름(아래)"
+            mixed = True
+        elif v["detector"] == "ml":
             cfg = f"로짓 {v['z']}"
         elif v["detector"] == "cusum":
             cfg = f"h {v['h']}"
@@ -264,6 +302,12 @@ def report_md(res):
                  f"| {_num(v['minRate'], ' m/s')} | {_ci(v['blindDetect'])} | {dl} | {er} "
                  f"| {_pct(v['jumpDetect']['rate'])} · {_num(v['jumpDelayMedian'], ' s')} |")
     L.append("")
+    if mixed:
+        L.append("- 설정이 시나리오마다 다른 탐지기는 해역별로 다시 보정한 임계값을 썼다(detector_params.json의 regions). "
+                 "시나리오별 값: " + "; ".join(
+                     f"{m['scenarioLabels'][k]} " + ", ".join(
+                         f"{v['label']} {_cfg(v['detector'], v['thresholdsByScenario'][k])}" for v in vs)
+                     for k in range(len(m['scenarioLabels']))) + ".")
     if any(over.values()):
         L.append("- ※ 오경보율의 95% 구간 하한이 예산을 넘는 탐지기. 탐지율을 다른 탐지기와 같은 조건에서 비교할 수 없다.")
     L.append("- 90% 탐지 하한: 이 속도 이상의 모든 서서히 틀기를 90% 이상 잡는 가장 느린 속도(이 보고서의 시나리오를 합친 탐지율 기준).")

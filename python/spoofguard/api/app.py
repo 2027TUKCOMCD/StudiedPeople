@@ -777,7 +777,11 @@ def create_app(settings: Settings) -> FastAPI:
             "createdAt": _iso(r["created_at"]), "jobId": str(r["job_id"]) if r["job_id"] else None,
             "budget": r["body"].get("budget"), "seeds": r["body"].get("seeds"),
             "thresholds": {k: r["body"].get(k) for k in ("rule", "cusum", "fused", "ml")},
-            "validation": r["body"].get("validation")} for r in rows]}
+            "validation": r["body"].get("validation"),
+            "regions": {name: {"label": reg.get("label", name),
+                               "thresholds": {k: reg.get(k) for k in ("rule", "cusum", "fused", "ml")},
+                               "validation": reg.get("validation")}
+                        for name, reg in (r["body"].get("regions") or {}).items()}} for r in rows]}
 
     def can_activate(request) -> bool:
         if settings.public_user:   # 공개 모드에서는 누가 누군지 모르므로 화면에서 바꾸지 않는다

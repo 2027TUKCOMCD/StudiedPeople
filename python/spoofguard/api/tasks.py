@@ -224,16 +224,27 @@ def _v_ml_train(params, allow_local):
 
 
 def _v_calibrate(params, allow_local):
+    from ..calibrate import REGION_SEEDS, REGIONS
     from ..scenarios import CORE
 
-    _unknown(params, ("budget", "seeds", "validation_seeds", "profile"), "calibrate 매개변수")
+    _unknown(params, ("budget", "seeds", "validation_seeds", "profile", "regions", "region_seeds"), "calibrate 매개변수")
+    regions = params.get("regions", list(REGIONS))
+    if not isinstance(regions, list):
+        raise ValidationError("regions은(는) 목록이어야 합니다(빈 목록이면 가상 시나리오만 보정)")
+    regions = _scenario_list({"regions": regions}, "regions", None, allow_local) if regions else []
+    for name in regions:
+        if name in CORE:
+            raise ValidationError(f"regions에는 실제 해역만 넣습니다('{name}'은(는) 가상 시나리오)")
     p = {
         "budget": _num(params, "budget", 0.05, 0.001, 0.5),
         "seeds": _int(params, "seeds", 200, 20, 2000),
         "validation_seeds": _int(params, "validation_seeds", 100, 20, 2000),
         "profile": _choice(params, "profile", "random", ["random", "fixed"]),
+        "regions": regions,
+        "region_seeds": _int(params, "region_seeds", REGION_SEEDS, 20, 4000),
     }
-    return p, len(CORE) * (p["seeds"] + p["validation_seeds"])
+    return p, (len(CORE) * p["seeds"] + len(regions) * p["region_seeds"]
+               + (len(CORE) + len(regions)) * p["validation_seeds"])
 
 
 KINDS = {
@@ -331,7 +342,9 @@ def run_task(kind, params, outdir, versions, progress):
 
         progress(0.05, f"위조 없는 실행으로 통계를 모으는 중 (시나리오마다 시드 {params['seeds']}개)")
         result = calibrate.calibrate(params["budget"], params["seeds"], params["profile"],
-                                     validation_seeds=params["validation_seeds"])
+                                     validation_seeds=params["validation_seeds"],
+                                     regions=params.get("regions", list(calibrate.REGIONS)),
+                                     region_seeds=params.get("region_seeds", calibrate.REGION_SEEDS))
         path = os.path.join(outdir, "detector_params.json")
         with open(path, "w", encoding="utf-8") as fh:
             json.dump(result, fh, ensure_ascii=False, indent=2)
@@ -508,6 +521,8 @@ def persist(conn, job, payload, outdir, store):
                 (sha, json.dumps(body), job["id"]))
             ps_id = cur.fetchone()["id"]
         summary = {k: body.get(k) for k in ("rule", "cusum", "fused", "ml", "budget")}
+        summary["regions"] = {k: {kk: v.get(kk) for kk in ("rule", "cusum", "fused", "ml")}
+                              for k, v in (body.get("regions") or {}).items()}
         return {"paramSetId": ps_id, "params": summary, "validation": body.get("validation"), "files": files}
     raise ValueError(f"알 수 없는 작업 종류: {kind}")
 

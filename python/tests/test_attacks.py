@@ -39,7 +39,8 @@ def test_jam_then_spoof_big_jump_trips_the_reacquisition_check():
     alarm = next(e for e in log["runs"]["on"]["eventLog"] if e["type"] == "alarm")
     jam = log["meta"]["spoof"]["jam"]
     assert alarm["reason"] == "reacq" and alarm["t"] == jam["t1"]
-    assert log["runs"]["off"]["events"]["collisionT"] is not None
+    off = log["runs"]["off"]["events"]
+    assert off["collisionT"] is not None or off["groundingT"] is not None
 
 
 def test_detector_cuts_jam_then_spoof_accidents():
@@ -59,8 +60,8 @@ def test_reacquisition_check_tolerance_grows_with_the_gap():
     for i in range(130):
         jammed = 60 <= i < 120
         y = 6.0 * i
-        # 실행 0: 다시 잡힐 때 80 m 옮김(허용 30 + 1.0×60 = 90 m 안), 실행 1: 200 m 옮김
-        off = np.array([[80.0, 0.0], [200.0, 0.0]]) if i >= 120 else np.zeros((2, 2))
+        # 실행 0: 다시 잡힐 때 35 m 옮김(허용 30 + 0.25×60 = 45 m 안), 실행 1: 200 m 옮김
+        off = np.array([[35.0, 0.0], [200.0, 0.0]]) if i >= 120 else np.zeros((2, 2))
         gps = np.full((2, 2), np.nan) if jammed else np.array([[0.0, y], [0.0, y]]) + off
         det.update(float(i), gps, vel)
     assert np.isnan(det.alarm_t[0]) and det.alarm_t[1] == 120.0

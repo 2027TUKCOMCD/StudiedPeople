@@ -359,7 +359,9 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
     min_hazard_t = np.zeros(r)
     min_hazard_id = np.full(r, -1)
     hz_prev = np.full(r, -1)
-    det = _det.Detector(r, detector, det_on, threshold, cusum_h, dt=DT, features=features)
+    # 임계값: 해역별로 다시 보정한 실제 해역은 그 값, 아니면 가상 시나리오 보정값(detectors.params_for)
+    det = _det.Detector(r, detector, det_on, threshold, cusum_h, params=_det.params_for(scenario), dt=DT,
+                        features=features)
     feat_rec = [] if features else None
     collision_t = np.full(r, np.nan)
     collision_target = np.full(r, -1)
@@ -656,9 +658,9 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
     return out
 
 
-def _ml_meta():
+def _ml_meta(scenario=None):
     model = _ml.load_model()
-    return {"mlZ": round(_det.PARAMS["ml"]["z"], 3), "mlHold": _ml.HOLD, "mlWindow": _ml.WINDOW,
+    return {"mlZ": round(_det.params_for(scenario)["ml"]["z"], 3), "mlHold": _ml.HOLD, "mlWindow": _ml.WINDOW,
             "mlModel": {"type": model["type"], "features": model["features"], "trainedAt": model.get("trainedAt")}}
 
 
@@ -827,7 +829,8 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
                          "gain": _det.BASE["gain"], "holdSteps": _det.BASE["hold_steps"],
                          "ruleThreshold": thr, "cusumH": h, "delta": _det.BASE["delta"],
                          "tauSlow": _det.BASE["tau_slow"], "falseAlarmBudget": _det.PARAMS.get("budget"),
-                         **(_ml_meta() if detector == "ml" else {})},
+                         "calibration": _det.params_for(scenario).get("region") or "core",
+                         **(_ml_meta(scenario) if detector == "ml" else {})},
             "avoidance": {"enabled": avoidance, "dSafe": D_SAFE},
             "spoof": {"type": spoof_type, "label": SPOOF_TYPES[spoof_type], "rate": rate,
                       "start": spoof_start, "targetId": trk["aim"]["target"], "hazardId": trk["aim"].get("hazard"),

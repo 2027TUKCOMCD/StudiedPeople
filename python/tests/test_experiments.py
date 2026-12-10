@@ -193,6 +193,38 @@ def test_detector_off_is_not_multiplied_by_thresholds():
     assert len(conds) == _expected_conditions(cfg)
 
 
+def test_calibrated_thresholds_follow_each_region():
+    """thresholds를 주지 않으면 실제 해역은 해역별로 보정한 임계값을 쓰고, 주면 모든 시나리오가 그 값을 쓴다."""
+    from spoofguard.detectors import params_for, thresholds_for
+    base = {k: v for k, v in SMALL.items() if k != "thresholds"}
+    cfg = ex.validate_config({**base, "scenarios": ["headon", "nyc", "sf"]})
+    assert cfg["calibrated"]
+    on = {c["scenario"]: c for c in ex.expand_conditions(cfg) if c["detector"]}
+    for scn in ("headon", "nyc", "sf"):
+        assert on[scn]["threshold"] == round(float(thresholds_for("fused", params=params_for(scn))[0]), 2)
+        assert on[scn]["nominal_threshold"] == cfg["thresholds"][0]
+    assert on["nyc"]["threshold"] != on["headon"]["threshold"]      # 해역을 따로 보정했다
+    fixed = ex.validate_config({**SMALL, "scenarios": ["headon", "nyc"]})
+    assert not fixed["calibrated"]
+    assert {c["threshold"] for c in ex.expand_conditions(fixed) if c["detector"]} == {35}
+
+
+def test_calibrated_region_run_records_region_threshold(tmp_path):
+    """실제 해역 실행은 해역 임계값으로 돌고 runs.csv와 오경보 집계에도 그 값이 남는다."""
+    base = {k: v for k, v in SMALL.items() if k != "thresholds"}
+    out = tmp_path / "region"
+    summary = ex.run_experiment({**base, "scenarios": ["headon", "nyc"], "seeds": {"start": 1, "count": 2}},
+                                str(out), quiet=True)
+    head, rows = _read_csv(out / "runs.csv")
+    col = {k: i for i, k in enumerate(head)}
+    thr = {r[col["scenario"]]: float(r[col["threshold"]]) for r in rows if r[col["threshold"]] != ""}
+    assert thr["nyc"] == ex._base_threshold("fused", "nyc") != thr["headon"]
+    fa = {d["scenario"]: d for d in summary["findings"]["false_alarm"]}
+    assert fa["nyc"]["threshold"] == thr["nyc"] and fa["nyc"]["n"] == 2
+    assert fa["headon"]["threshold"] == thr["headon"] and fa["headon"]["n"] == 2
+    assert "보정값" in (out / "report.md").read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize("patch,needle", [
     ({"scenarios": ["nowhere"]}, "scenarios"),
     ({"scenarios": []}, "scenarios"),

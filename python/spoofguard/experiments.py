@@ -134,13 +134,34 @@ def _detector_types() -> dict:
     return TYPES
 
 
-def _base_threshold(detector_type=None) -> float:
-    """탐지기 종류의 보정된 규칙 임계값(detector_params.json). 모르면 예전 기본값."""
+def _base_threshold(detector_type=None, scenario=None) -> float:
+    """탐지기 종류의 보정된 규칙 임계값(detector_params.json). 해역을 따로 보정했으면 그 해역의 값.
+    모르면 예전 기본값."""
     try:
-        from .detectors import thresholds_for
-        return round(float(thresholds_for(detector_type or "fused")[0]), 2)
+        from .detectors import params_for, thresholds_for
+        return round(float(thresholds_for(detector_type or "fused", params=params_for(scenario))[0]), 2)
     except Exception:
         return float(getattr(sim, "DETECTOR", {}).get("threshold", 35.0))
+
+
+def _scn_threshold(cfg, scn, thr):
+    """조건 하나에 실제로 쓰는 규칙 임계값.
+
+    설정에 thresholds가 없으면(보정값 모드) 시나리오마다 그 시나리오의 보정값을 쓴다. 실제 해역(nyc, sf)은
+    따로 보정했으므로 가상 시나리오와 값이 다르다. CUSUM 기준은 어느 모드에서나 그 시나리오의 보정값이다.
+    """
+    if thr is None or not cfg.get("calibrated"):
+        return thr
+    return _base_threshold(cfg["detector_type"], scn)
+
+
+def _thr_txt(cfg, thr):
+    """보고서의 임계값 글. 보정값 모드에서는 시나리오마다 값이 달라 '보정값'이라고 쓴다."""
+    return "보정값" if cfg.get("calibrated") else f"{thr:g} m"
+
+
+def _thr_phrase(cfg, thr):
+    return "보정 임계값" if cfg.get("calibrated") else f"임계값 {thr:g} m"
 
 
 def _duration(sc: dict) -> float:
@@ -294,6 +315,8 @@ def _normalize(config):
         "rates": _numbers(config.get("rates", []), "rates", "m/s"),
         "seeds": _seeds(config["seeds"]),
         "thresholds": _numbers(config.get("thresholds", [_base_threshold(det_type)]), "thresholds", "m"),
+        # thresholds를 주지 않으면 시나리오마다 보정값을 쓴다(_scn_threshold)
+        "calibrated": "thresholds" not in config,
         "avoidance": _bools(config.get("avoidance", [False]), "avoidance", "회피"),
         "detector": _bools(config.get("detector", [False, True]), "detector", "탐지기 OFF/ON"),
         "detector_type": det_type,
@@ -355,7 +378,11 @@ def _r(v, nd=4):
 # ---------------------------------------------------------------- 실행
 
 def expand_conditions(cfg: dict) -> list[dict]:
-    """정규화된 설정을 조건 목록으로 펼친다(시드 제외). 순서가 곧 runs.csv의 순서다."""
+    """정규화된 설정을 조건 목록으로 펼친다(시드 제외). 순서가 곧 runs.csv의 순서다.
+
+    threshold는 실제로 쓰는 값이고, nominal_threshold는 설정의 값(분석에서 조건을 묶는 열쇠)이다.
+    보정값 모드에서는 실제 해역의 threshold가 nominal_threshold와 다르다.
+    """
     out = []
     for scn in cfg["scenarios"]:
         for sp in cfg["spoof_types"]:
@@ -364,7 +391,8 @@ def expand_conditions(cfg: dict) -> list[dict]:
                     for det in cfg["detector"]:
                         for thr in (cfg["thresholds"] if det else [None]):
                             out.append({"scenario": scn, "spoof_type": sp, "rate": rate,
-                                        "avoidance": av, "detector": det, "threshold": thr})
+                                        "avoidance": av, "detector": det,
+                                        "threshold": _scn_threshold(cfg, scn, thr), "nominal_threshold": thr})
     return out
 
 
@@ -433,6 +461,8 @@ def _run_grid(cfg, conds, accepted, prog, missing):
         rate = np.repeat([np.nan if g["rate"] is None else g["rate"] for g in group], s)
         det = np.repeat([g["detector"] for g in group], s).astype(bool)
         thr = np.repeat([np.nan if g["threshold"] is None else g["threshold"] for g in group], s)
+        nominal = [g.get("nominal_threshold", g["threshold"]) for g in group]
+        thr_nominal = np.repeat([np.nan if v is None else v for v in nominal], s)
         av = np.repeat([g["avoidance"] for g in group], s).astype(bool)
         sidx = np.tile(np.arange(s), c)
         out = {k: np.full(c * s, d, dtype=float) for k, d in RESULT_DEFAULTS.items()}
@@ -463,7 +493,7 @@ def _run_grid(cfg, conds, accepted, prog, missing):
             "cond": np.repeat(np.arange(i, j), s),
             "scenario": np.full(c * s, scn, dtype=object),
             "spoof_type": np.full(c * s, sp, dtype=object),
-            "rate": rate, "avoidance": av, "detector": det, "threshold": thr,
+            "rate": rate, "avoidance": av, "detector": det, "threshold": thr, "thr_nominal": thr_nominal,
             "seed": np.asarray(seeds, dtype=int)[sidx],
             **out,
             # 시뮬레이터가 실행별 위조 시작을 주면 그것을, 아니면 시나리오 값을 쓴다
@@ -594,7 +624,10 @@ def _summarize(cfg, conds, runs, missing):
 
 
 class _Sel:
-    """실행 배열에서 조건으로 고르기. rate/threshold에 None을 주면 빈칸(해당 없음)을 고른다."""
+    """실행 배열에서 조건으로 고르기. rate/threshold에 None을 주면 빈칸(해당 없음)을 고른다.
+
+    threshold는 설정의 값(nominal)으로 고른다. 보정값 모드에서는 시나리오마다 실제 값이 달라도 한 묶음이다.
+    """
     ANY = object()
 
     def __init__(self, runs):
@@ -610,7 +643,8 @@ class _Sel:
                 m &= r[key] == v
         for key, v in (("rate", rate), ("threshold", threshold)):
             if v is not _Sel.ANY:
-                m &= np.isnan(r[key]) if v is None else (r[key] == v)
+                col = r.get("thr_nominal", r["threshold"]) if key == "threshold" else r[key]
+                m &= np.isnan(col) if v is None else (col == v)
         if spoofed:
             m &= r["spoof_type"] != "none"
         return m
@@ -643,7 +677,8 @@ def _findings(cfg, runs, missing):
                             found = rate
                         else:
                             break
-                    out["min_detect_rate"].append({"scenario": scn, "threshold": thr, "min_rate": found,
+                    out["min_detect_rate"].append({"scenario": scn, "threshold": _scn_threshold(cfg, scn, thr),
+                                                   "min_rate": found,
                                                    "detect_by_rate": [_r(p) for p in per_rate]})
         # 오경보: 위조 없음 실행(전 구간)이 있으면 그것으로, 없으면 위조 시작 전 구간으로
         for scn in cfg["scenarios"]:
@@ -652,7 +687,8 @@ def _findings(cfg, runs, missing):
                 m = sel(scn, "none", detector=True, threshold=thr) if basis == "none" else \
                     sel(scn, detector=True, threshold=thr)
                 st = _prop(runs["false_alarm"], m)
-                out["false_alarm"].append({"scenario": scn, "threshold": thr, "basis": basis, "k": st["k"],
+                out["false_alarm"].append({"scenario": scn, "threshold": _scn_threshold(cfg, scn, thr),
+                                           "basis": basis, "k": st["k"],
                                            "n": st["n"], "rate": _r(st["p"]), "ci_low": _r(st["lo"]),
                                            "ci_high": _r(st["hi"])})
 
@@ -685,7 +721,7 @@ def _findings(cfg, runs, missing):
                         p1 = _prop(runs["collided"], m & runs["avoidance"])
                         if p0["n"] and p1["n"] and p1["lo"] > p0["hi"]:
                             out["avoidance_worse"].append({"scenario": scn, "spoof_type": sp, "rate": rate,
-                                                           "detector": det, "threshold": thr,
+                                                           "detector": det, "threshold": _scn_threshold(cfg, scn, thr),
                                                            "collision_off": _r(p0["p"]), "collision_on": _r(p1["p"])})
 
     if True in cfg["detector"] and base is not None:
@@ -696,7 +732,7 @@ def _findings(cfg, runs, missing):
                         st = _prop(runs["collided"], sel(scn, sp, rate, av, True, base))
                         if st["k"]:
                             out["residual_risk"].append({"scenario": scn, "spoof_type": sp, "rate": rate,
-                                                         "avoidance": av, "threshold": base,
+                                                         "avoidance": av, "threshold": _scn_threshold(cfg, scn, base),
                                                          "collision_rate": _r(st["p"]), "n": st["n"]})
         out["residual_risk"].sort(key=lambda d: -d["collision_rate"])
     return out
@@ -727,30 +763,31 @@ def _highlights(cfg, f):
     lab = lambda scn: scs[scn].get("label", scn)  # noqa: E731
     out = []
     for thr in cfg["thresholds"]:
-        items = [d for d in f["min_detect_rate"] if d["threshold"] == thr]
+        items = [d for d in f["min_detect_rate"] if d["threshold"] == _scn_threshold(cfg, d["scenario"], thr)]
         if items:
             txt = ", ".join(f"{lab(d['scenario'])} {_rate_txt(d['min_rate'])}" if d["min_rate"] is not None
                             else f"{lab(d['scenario'])} 없음(가장 빠른 {cfg['rates'][-1]:g} m/s에서도 90% 미만)"
                             for d in items)
-            out.append(f"임계값 {thr:g} m에서 90% 이상 탐지되는 가장 느린 서서히 틀기 속도: {txt}.")
+            out.append(f"{_thr_phrase(cfg, thr)}에서 90% 이상 탐지되는 가장 느린 서서히 틀기 속도: {txt}.")
     for thr in cfg["thresholds"]:
-        items = [d for d in f["false_alarm"] if d["threshold"] == thr and d["n"]]
+        items = [d for d in f["false_alarm"]
+                 if d["threshold"] == _scn_threshold(cfg, d["scenario"], thr) and d["n"]]
         if items:
             worst = max(items, key=lambda d: d["rate"])
             basis = "위조 없는 실행" if worst["basis"] == "none" else "위조 시작 전 구간"
             if worst["k"]:
-                out.append(f"임계값 {thr:g} m의 오경보율({basis} 기준)은 최대 {_pct(worst['rate'])}"
+                out.append(f"{_thr_phrase(cfg, thr)}의 오경보율({basis} 기준)은 최대 {_pct(worst['rate'])}"
                            f"({lab(worst['scenario'])}, {worst['k']}/{worst['n']}).")
             else:
                 n = sum(d["n"] for d in items)
-                out.append(f"임계값 {thr:g} m에서는 {basis} {n}회 중 오경보가 없었습니다"
+                out.append(f"{_thr_phrase(cfg, thr)}에서는 {basis} {n}회 중 오경보가 없었습니다"
                            f"(95% 상한 {_pct(wilson_ci(0, n)[1])}).")
     for d in f["detector_effect"]:
         if d["threshold"] == f["base_threshold"]:
             out.append(f"{'회피 켬' if d['avoidance'] else '회피 끔'}: 위조 실행의 충돌률(조건 평균)이 탐지기 OFF "
-                       f"{_pct(d['collision_off'])} → ON({d['threshold']:g} m) {_pct(d['collision_on'])}.")
+                       f"{_pct(d['collision_off'])} → ON({_thr_txt(cfg, d['threshold'])}) {_pct(d['collision_on'])}.")
     for d in f["avoidance_effect"]:
-        who = "탐지기 OFF" if not d["detector"] else f"탐지기 ON({d['threshold']:g} m)"
+        who = "탐지기 OFF" if not d["detector"] else f"탐지기 ON({_thr_txt(cfg, d['threshold'])})"
         txt = f"{who}에서 회피를 켜면 충돌률(조건 평균) {_pct(d['collision_off'])} → {_pct(d['collision_on'])}"
         if d["colreg_off"] is not None and d["colreg_on"] is not None:
             txt += f", COLREG 위반 평균 {d['colreg_off']:.2f} → {d['colreg_on']:.2f}건"
@@ -765,10 +802,10 @@ def _highlights(cfg, f):
     if True in cfg["detector"] and f["base_threshold"] is not None:
         rr = f["residual_risk"]
         if rr:
-            out.append(f"탐지기 ON({f['base_threshold']:g} m)에서도 충돌이 남는 조건 {len(rr)}개. 가장 높은 곳: "
+            out.append(f"탐지기 ON({_thr_txt(cfg, f['base_threshold'])})에서도 충돌이 남는 조건 {len(rr)}개. 가장 높은 곳: "
                        f"{_cond_txt(scs, rr[0])} {_pct(rr[0]['collision_rate'])}.")
         else:
-            out.append(f"탐지기 ON({f['base_threshold']:g} m)에서는 모든 조건에서 충돌이 없었습니다.")
+            out.append(f"탐지기 ON({_thr_txt(cfg, f['base_threshold'])})에서는 모든 조건에서 충돌이 없었습니다.")
     return out
 
 
@@ -913,8 +950,10 @@ def _report(cfg, runs, summary, meta):
         ["시드", seed_txt],
         ["탐지기", ", ".join("ON" if d else "OFF" for d in cfg["detector"])],
         ["탐지기", _detector_types().get(cfg["detector_type"], cfg["detector_type"])
-         + (" (규칙 임계값만 바뀜, CUSUM 기준은 보정값)" if cfg["detector_type"] != "rule" else "")],
-        ["탐지 임계값(규칙)", ", ".join(f"{t:g}" for t in cfg["thresholds"]) + " m"],
+         + (" (규칙 임계값만 바뀜, CUSUM 기준은 시나리오의 보정값)" if cfg["detector_type"] != "rule" else "")],
+        ["탐지 임계값(규칙)",
+         ("보정값: " + ", ".join(f"{lab(s)} {_scn_threshold(cfg, s, cfg['thresholds'][0]):g}" for s in cfg["scenarios"])
+          if cfg.get("calibrated") else ", ".join(f"{t:g}" for t in cfg["thresholds"])) + " m"],
         ["교란 프로필", getattr(sim, "PROFILES", {}).get(cfg["profile"], cfg["profile"])],
         ["회피", ", ".join(yes_no(a) for a in cfg["avoidance"])],
         ["조건 수 / 총 실행 수", f"{len(summary['conditions'])} / {summary['runs']}"],
@@ -955,7 +994,8 @@ def _report(cfg, runs, summary, meta):
                             star = " *" if on["n"] and off["n"] and (on["hi"] < off["lo"] or on["lo"] > off["hi"]) else ""
                             cells.append(_ci_txt(on) + star)
                         rows.append(cells)
-            L += _table(["시나리오", "위조", "속도(m/s)", "OFF"] + [f"ON {t:g} m" for t in cfg["thresholds"]], rows) + [""]
+            L += _table(["시나리오", "위조", "속도(m/s)", "OFF"] + [f"ON {_thr_txt(cfg, t)}" for t in cfg["thresholds"]],
+                        rows) + [""]
 
     if False in cfg["avoidance"] and True in cfg["avoidance"]:
         L += ["", f"## {sec}. 회피 끔 vs 켬", ""]
@@ -963,7 +1003,7 @@ def _report(cfg, runs, summary, meta):
         settings = ([(False, None)] if False in cfg["detector"] else []) + \
                    ([(True, base)] if True in cfg["detector"] else [])
         for det, thr in settings:
-            L += ["탐지기 OFF" if not det else f"탐지기 ON ({thr:g} m)", ""]
+            L += ["탐지기 OFF" if not det else f"탐지기 ON ({_thr_txt(cfg, thr)})", ""]
             rows = []
             for scn in cfg["scenarios"]:
                 for sp in cfg["spoof_types"]:
@@ -1000,7 +1040,7 @@ def _report(cfg, runs, summary, meta):
                         d = d[~np.isnan(d)]
                         cells.append(_ci_txt(st, 0) + (f", {np.median(d):.0f} s" if d.size else ""))
                     rows.append(cells)
-        L += _table(["시나리오", "위조", "속도(m/s)"] + [f"{t:g} m" for t in cfg["thresholds"]], rows)
+        L += _table(["시나리오", "위조", "속도(m/s)"] + [_thr_txt(cfg, t) for t in cfg["thresholds"]], rows)
 
         if f["min_detect_rate"]:
             L += ["", f"## {sec}. 90% 이상 탐지되는 가장 느린 서서히 틀기 속도", "",
@@ -1010,10 +1050,11 @@ def _report(cfg, runs, summary, meta):
             for scn in cfg["scenarios"]:
                 cells = [lab(scn)]
                 for thr in cfg["thresholds"]:
-                    d = next(x for x in f["min_detect_rate"] if x["scenario"] == scn and x["threshold"] == thr)
+                    d = next(x for x in f["min_detect_rate"]
+                             if x["scenario"] == scn and x["threshold"] == _scn_threshold(cfg, scn, thr))
                     cells.append(_rate_txt(d["min_rate"]) if d["min_rate"] is not None else "없음")
                 rows.append(cells)
-            L += _table(["시나리오"] + [f"{t:g} m" for t in cfg["thresholds"]], rows)
+            L += _table(["시나리오"] + [_thr_txt(cfg, t) for t in cfg["thresholds"]], rows)
 
     if f["false_alarm"]:
         basis = f["false_alarm"][0]["basis"]
@@ -1025,12 +1066,13 @@ def _report(cfg, runs, summary, meta):
         for scn in cfg["scenarios"]:
             cells = [lab(scn)]
             for thr in cfg["thresholds"]:
-                d = next(x for x in f["false_alarm"] if x["scenario"] == scn and x["threshold"] == thr)
+                d = next(x for x in f["false_alarm"]
+                         if x["scenario"] == scn and x["threshold"] == _scn_threshold(cfg, scn, thr))
                 cells.append("–" if not d["n"] else
                              f"{_ci_txt({'n': d['n'], 'p': d['rate'], 'lo': d['ci_low'], 'hi': d['ci_high']})}"
                              f" {d['k']}/{d['n']}")
             rows.append(cells)
-        L += _table(["시나리오"] + [f"{t:g} m" for t in cfg["thresholds"]], rows)
+        L += _table(["시나리오"] + [_thr_txt(cfg, t) for t in cfg["thresholds"]], rows)
 
     L += ["", f"## {sec}. 파일", "",
           "- `runs.csv`: 실행 하나당 한 줄. 참/거짓은 1/0, 해당 없음은 빈칸(예: 탐지기 OFF의 threshold·detected).",
