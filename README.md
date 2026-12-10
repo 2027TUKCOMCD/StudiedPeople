@@ -77,7 +77,8 @@ cd python
 ../.venv/bin/python -m spoofguard log play ../data/replay/headon-drift.json -o ../relay/run.ndjson   # 시험용: 로그를 실시간처럼 덧붙여 쓰기
 ../.venv/bin/python -m spoofguard ml dataset -o ../results/ml/dataset.npz                     # ML 학습 데이터(탐지기 OFF 실행의 창 특징·라벨)
 ../.venv/bin/python -m spoofguard ml train ../results/ml/dataset.npz                         # 시나리오 빼기 교차 검증 + 학습 → ml_model.json
-../.venv/bin/python -m spoofguard calibrate --budget 0.05 --seeds 400                       # 탐지기 임계값을 오경보 예산으로 보정(ML 포함)
+../.venv/bin/python -m spoofguard calibrate --budget 0.05 --seeds 1000                      # 탐지기 임계값을 오경보 예산으로 보정(ML 포함, 해역 nyc, sf는 따로)
+../.venv/bin/python -m spoofguard calibrate --regions-only                                  # 가상 시나리오 값은 두고 해역별 값만 다시 보정
 ../.venv/bin/python -m spoofguard compare --seeds 200 -o ../results/compare                  # 탐지기 5종 비교(McNemar) → report.md
 ../.venv/bin/python -m spoofguard compare --scenarios nyc sf -o ../results/compare-real       # 실제 해역에서 시험
 ../.venv/bin/python -m spoofguard attacks --seeds 100 -o ../results/attacks                  # 공격 방식 × 탐지기 평가 → report.md
@@ -137,9 +138,9 @@ SPOOFGUARD_E2E_API=http://127.0.0.1:8791 npx playwright test api.spec   # + 떠 
 - 자선 40 m, 흘수 3 m, 명령 속력 6 m/s(11.7 kn), 계획 항로는 정북 직선. 위치는 GPS(경보 후에는 추측항법)를 믿고 항로를 따라간다.
 - 선박 운동: 자동조타기(PD) → 타(±35°, 초당 2.3°) → Nomoto 1차 선회(K 0.12, T 13 s). 선회·맞바람에 속력이 줄고, 바람 옆 성분만큼 압류된다. 전타 선회 지름 약 120 m.
 - 해도: 가상 항만 접근 수로(서쪽 해안, 동쪽 섬, 암초 3곳, 침몰선, 양식장, IALA B 부표). 흘수보다 얕거나 장애물 안이면 좌초하고 4 s 시간상수로 멈춘다.
-- 조류: 수로 방향 창조류(가운데 0.35 m/s, 가장자리로 갈수록 약함) + 곶 뒤 소용돌이 + 0.2 m/s 배경 조류와 느린 변동 + 10~50 s 구간 조류 변화(자연 교란). 바람: 평균 9 m/s(300°에서) + 돌풍. 추측항법은 조류와 압류를 모른다.
+- 조류: 수로 방향 창조류(가운데 0.35 m/s, 가장자리로 갈수록 약함) + 곶 뒤 소용돌이 + 0.2 m/s 배경 조류와 느린 변동 + 10~50 s 구간 조류 변화(자연 교란). 바람: 평균 9 m/s(300°에서) + 돌풍. 추측항법은 조류와 압류를 모른다. 경보 뒤에는 GPS를 믿던 동안 추정한 겉보기 조류(조류 + 압류)를 더한다.
 - 공격자는 지정한 타선(또는 암초 유도에서는 암초) 반대쪽으로 GPS 위치를 틀어서, 자동항법이 자선을 그쪽으로 끌고 가게 만든다.
-- 탐지기: 규칙(잔차가 임계값을 5초 연속 넘음), CUSUM(겉보기 조류 변화 누적), 결합(둘 중 먼저). 기본은 결합. 임계값은 위조 없는 실행의 오경보 5% 예산으로 보정한다([docs/detector-design.md](docs/detector-design.md)). 경보 후에는 GPS를 버리고 추측항법으로 항해.
+- 탐지기: 규칙(잔차가 임계값을 5초 연속 넘음), CUSUM(겉보기 조류 변화 누적), 결합(둘 중 먼저). 기본은 결합. 임계값은 위조 없는 실행의 오경보 5% 예산으로 보정한다([docs/detector-design.md](docs/detector-design.md)). 실제 해역 뉴욕항, 금문교는 그 해역의 평가 길이로 따로 보정한 값을 쓴다. 경보 후에는 GPS를 버리고, 위조가 시작되기 전으로 추정한 시점의 위치와 겉보기 조류에서 추측항법으로 항해한다([detector-design.md §10](docs/detector-design.md)).
 - 교란 프로필: 시연용 고정(`fixed`)과 평가용 무작위(`random`: 조류·변화 구간·GPS 튐·센서 오차·위조 시작과 방향을 시드마다 뽑음). 탐지 한계 곡선과 보정은 무작위 프로필을 쓴다.
 - 충돌 회피: 안전 거리 220 m, 300 s 안의 위험만 본다. 자선의 위치와 대지침로·속력(30 s 위치 변화)은 **자선이 믿는 값**을 쓰므로 위조되면 회피도 속는다. 타선은 피하지 않고, 타선의 이동 방향은 AIS COG를 쓴다.
   GPS 잡음만으로 움직이지 않도록, 위협이 TCPA에 비례한 여유(0.2 m/s × TCPA)를 둬도 남거나 항로 침로로 예측해도 남고 그 상태가 10 s 이어질 때만 시작한다. TCPA 120 s 안에서는 DCPA 150 m 안일 때만 새로 시작한다(늦은 변침은 타선 선수로 파고든다).

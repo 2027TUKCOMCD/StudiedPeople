@@ -250,6 +250,8 @@ api가 응답하지 않을 때 화면은 이 데이터로 돌아간다(정적 �
   `meta.thresholds.residual`은 ON 실행의 규칙 임계값(보정값)이다.
 - `meta.natural`: 무작위 프로필에서는 `"조류 변화"`와 `"GPS 튐"` 구간이 여러 개 올 수 있다.
 - 프레임 `det`: `{ "residual", "score", "parts": { "rule", "cusum" }, "alarm", "nav" }`.
+  `residual`은 규칙 탐지기가 보는 잔차(m)다. 2026-12-10부터 GPS − 예측에서 기준 조류의 몫(기준 조류 × dt ÷ 이득)을 뺀 값이다
+  ([detector-design.md §11](detector-design.md)). 그 전 로그의 `residual`은 뺄셈 없는 GPS − 예측이라, 강한 조류에서 더 크다.
   `score`는 1이 경보 기준인 정규화 점수(규칙: 잔차 ÷ 임계값, CUSUM: 누적값 ÷ h, 결합: 둘 중 큰 값). 예전 로그는 뷰어가 `residual ÷ thresholds.residual`로 계산한다.
 - 엔진 호출: `engine.call('simulate', { ..., detector })`. 미리 계산한 데이터는 `fused`만 있다.
 - 탐지기 보정값: `python/spoofguard/detector_params.json`(`python -m spoofguard calibrate`가 만든다). 브라우저 워커도 이 파일을 읽는다.
