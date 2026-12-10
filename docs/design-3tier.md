@@ -74,7 +74,7 @@ flowchart TB
 
 | 구성 요소 | 하는 일 | 기술 | 네트워크·포트 |
 |---|---|---|---|
-| portal | 서명 링크 확인, TLS 종료. 지금과 같다 | `ghcr.io/gosuda/portal-tunnel:2.7.0` | edge. 호스트 포트 없음 |
+| portal | 서명 링크 확인, TLS 종료. 지금과 같다 | `ghcr.io/gosuda/portal-tunnel:2.8.0`(2026-12-01까지 2.7.0) | edge. 호스트 포트 없음 |
 | frontend | 정적 파일(`index.html`, `src/`), `/api`·`/ws`를 api로 넘김 | nginx | edge + backend-net. Portal 구성에서는 호스트 포트 없음 |
 | api | 입력 검증, 짧은 계산, 캐시, 작업 접수, 통계 조회, WebSocket(진행률, 실시간 중계) | Python 3.12, FastAPI, uvicorn, psycopg 3 | backend-net만. 포트 publish 없음 |
 | worker | 작업 큐에서 긴 계산을 꺼내 돌리고 결과를 DB와 store에 씀 | api와 같은 이미지, 다른 명령 | backend-net만 |

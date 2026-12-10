@@ -25,7 +25,8 @@ services:
       SPOOFGUARD_PUBLIC_USER: ${SPOOFGUARD_PUBLIC_USER:-guest}
 
   portal:
-    image: ghcr.io/gosuda/portal-tunnel:2.7.0@sha256:91988a3161117839ea29705505fb0cf7b4331acf3f7e9cc06d2a4698f309d328
+    # 릴레이가 v2.8.0 규약(옛 canonical URL 없음)으로 바뀌어 2.7.0은 lease 등록에 실패한다(2026-12-01)
+    image: ghcr.io/gosuda/portal-tunnel:2.8.0@sha256:667ff1d876a11abe14be16c45aaebd636f3f5f9ab82b9b9a7a33dc37c3d8cbe9
     command:
       - expose
       - frontend:80
