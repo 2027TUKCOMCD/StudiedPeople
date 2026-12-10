@@ -158,3 +158,8 @@ SPOOFGUARD_E2E_API=http://127.0.0.1:8791 npx playwright test api.spec   # + 떠 
 
 v2 로그(`spoofguard.log/2`)는 [docs/design-v2.md](docs/design-v2.md) §2, NDJSON·WebSocket 메시지는 §3에 있다.
 v1 로그(타선 한 척)도 그대로 읽는다. `python -m spoofguard log convert`로 형식을 바꾸고 `log validate`로 검사한다.
+
+## 라이선스와 인용
+
+코드는 MIT 라이선스다([LICENSE](LICENSE), 저작권자 StudiedPeople). 저장소에 든 해도와 AIS 자료의 출처와 조건, 실행할 때 받는 라이브러리의 라이선스는 [THIRD_PARTY.md](THIRD_PARTY.md)에 있다.
+연구에 쓰면 [CITATION.cff](CITATION.cff)의 정보로 인용한다.
