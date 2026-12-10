@@ -96,7 +96,11 @@ PARAMS_FILE = os.path.join(os.path.dirname(__file__), "detector_params.json")
 
 
 def merge_params(saved):
-    """저장된 매개변수를 기본값 위에 덮는다. "regions"는 해역(시나리오)별로 다시 보정한 임계값이다."""
+    """저장된 매개변수를 기본값 위에 덮는다. "regions"는 해역(시나리오)별로 다시 보정한 임계값이다.
+
+    "profiles"는 교란 프로필(예: sim.PROFILES의 "channel")별로 따로 보정한 값이다. 안의 모양은 맨 위와 같다
+    (rule, cusum, fused, ml, regions 등). params_for(profile=...)가 고른다.
+    """
     params = json.loads(json.dumps(_FALLBACK))
     for key in ("budget", "seeds", "profile", "validation"):
         if key in saved:
@@ -106,6 +110,9 @@ def merge_params(saved):
     regions = saved.get("regions") or {}
     if regions:
         params["regions"] = json.loads(json.dumps(regions))
+    profiles = saved.get("profiles") or {}
+    if profiles:
+        params["profiles"] = json.loads(json.dumps(profiles))
     return params
 
 
@@ -121,9 +128,24 @@ def load_params(path=PARAMS_FILE):
 PARAMS = load_params()
 
 
-def params_for(scenario=None, params=None):
-    """시나리오에 쓸 매개변수. 그 해역을 따로 보정했으면 탐지기 종류별 값을 해역 값으로 바꾼다."""
+def params_for(scenario=None, params=None, profile=None):
+    """시나리오에 쓸 매개변수. 그 해역을 따로 보정했으면 탐지기 종류별 값을 해역 값으로 바꾼다.
+
+    profile을 따로 보정했으면("profiles") 먼저 그 프로필의 값(해역 값 포함)으로 바꾼다. 결과의 "profile"에 이름을 둔다.
+    """
     p = params or PARAMS
+    prof = (p.get("profiles") or {}).get(profile) if profile else None
+    if prof:
+        base = {k: v for k, v in p.items() if k not in ("profiles", "regions")}
+        for key in ("budget", "seeds", "validation"):
+            if key in prof:
+                base[key] = prof[key]
+        for kind in TYPES:
+            base[kind] = {**p[kind], **(prof.get(kind) or {})}
+        if prof.get("regions"):
+            base["regions"] = prof["regions"]
+        base["profile"] = profile
+        p = base
     region = (p.get("regions") or {}).get(scenario) if scenario else None
     if not region:
         return p
@@ -133,6 +155,14 @@ def params_for(scenario=None, params=None):
             out[kind] = {**p[kind], **region[kind]}
     out["region"] = scenario
     return out
+
+
+def calibration_label(scenario=None, profile=None, params=None):
+    """리플레이 메타에 적을 보정값 이름: core, 해역 이름, 또는 따로 보정한 프로필("channel", "channel/nyc")."""
+    p = params or PARAMS
+    parts = [profile] if profile and (p.get("profiles") or {}).get(profile) else []
+    region = params_for(scenario, p, profile=profile).get("region")
+    return "/".join(parts + ([region] if region else [])) or "core"
 
 
 def thresholds_for(kind, rule_threshold=None, cusum_h=None, params=None):

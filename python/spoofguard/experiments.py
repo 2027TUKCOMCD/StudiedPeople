@@ -134,12 +134,12 @@ def _detector_types() -> dict:
     return all_types()   # 내장 탐지기와 등록된 플러그인(plugins.py)
 
 
-def _base_threshold(detector_type=None, scenario=None) -> float:
-    """탐지기 종류의 보정된 규칙 임계값(detector_params.json). 해역을 따로 보정했으면 그 해역의 값.
+def _base_threshold(detector_type=None, scenario=None, profile=None) -> float:
+    """탐지기 종류의 보정된 규칙 임계값(detector_params.json). 해역이나 교란 프로필을 따로 보정했으면 그 값.
     모르면 예전 기본값."""
     try:
         from .detectors import params_for, thresholds_for
-        return round(float(thresholds_for(detector_type or "fused", params=params_for(scenario))[0]), 2)
+        return round(float(thresholds_for(detector_type or "fused", params=params_for(scenario, profile=profile))[0]), 2)
     except Exception:
         return float(getattr(sim, "DETECTOR", {}).get("threshold", 35.0))
 
@@ -152,7 +152,7 @@ def _scn_threshold(cfg, scn, thr):
     """
     if thr is None or not cfg.get("calibrated"):
         return thr
-    return _base_threshold(cfg["detector_type"], scn)
+    return _base_threshold(cfg["detector_type"], scn, cfg.get("profile"))
 
 
 def _thr_txt(cfg, thr):
@@ -440,7 +440,7 @@ def _run_grid(cfg, conds, accepted, prog, missing):
     seeds = cfg["seeds"]
     s = len(seeds)
     scs = available_scenarios()
-    base_thr = _base_threshold(cfg["detector_type"])
+    base_thr = _base_threshold(cfg["detector_type"], profile=cfg.get("profile"))
     noise_cache = {}
     parts = []
     i = 0
@@ -611,7 +611,7 @@ def _summarize(cfg, conds, runs, missing):
             "collision_m": float(getattr(sim, "COLLISION_M", 50.0)),
             "danger_m": float(getattr(sim, "DANGER_M", 200.0)),
             "target_detect": TARGET_DETECT,
-            "base_threshold": _base_threshold(cfg["detector_type"]),
+            "base_threshold": _base_threshold(cfg["detector_type"], profile=cfg.get("profile")),
             "detector_type": cfg["detector_type"],
             "profile": cfg["profile"],
             "ci": "Wilson 95%",

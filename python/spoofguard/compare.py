@@ -129,7 +129,7 @@ def run_compare(seeds=200, scenarios=None, rates=RATES, variants=VARIANTS, avoid
                 continue
             used = {"threshold": round(float(vr["rule_threshold"][j]), 2), "h": round(float(vr["cusum_h"][j]), 2)}
             if v["detector"] == "ml":
-                used["z"] = round(float(detectors.params_for(scn)["ml"]["z"]), 3)
+                used["z"] = round(float(detectors.params_for(scn, profile=profile)["ml"]["z"]), 3)
             v.setdefault("byScenario", {})[scn] = used
         if not quiet:
             print(f"  {scn} 완료 ({time.perf_counter() - t0:.1f}초)", file=sys.stderr)
@@ -211,7 +211,7 @@ def run_compare(seeds=200, scenarios=None, rates=RATES, variants=VARIANTS, avoid
             "reportRates": list(ridx), "danger": DANGER_M,
             "runs": int(det.size + fa.size + jump_det.size + a["coll_off"].size),
             "validation": detectors.PARAMS.get("validation"),
-            "calibrationSeeds": _cal_seeds(scenarios),
+            "calibrationSeeds": _cal_seeds(scenarios, profile),
             "numpy": np.__version__,
         },
         "variants": rows,
@@ -251,15 +251,18 @@ def _cfg(detector, u):
     return f"{u['threshold']} m"
 
 
-def _cal_seeds(scenarios):
+PROFILE_TEXT = {"random": "평가용 무작위", "fixed": "시연용 고정", "channel": "좁은 수로(평가용 무작위 + 수로 조류 바뀜, 보정값도 이 프로필)"}
+
+
+def _cal_seeds(scenarios, profile=None):
     """보고서 머리말에 적을 보정 시드 범위(가상 시나리오 값과 해역별 값이 다르다)."""
-    p = detectors.PARAMS
+    p = detectors.params_for(None, profile=profile)
     out = []
-    if any(detectors.params_for(sc).get("region") is None for sc in scenarios):
+    if any(detectors.params_for(sc, profile=profile).get("region") is None for sc in scenarios):
         n = p.get("seeds")
         out.append(f"가상 시나리오 {CAL_SEED0}~{CAL_SEED0 + n - 1}" if n else "가상 시나리오")
     spans = sorted({f"{REGION_SEED0}~{REGION_SEED0 + p['regions'][sc]['seeds'] - 1}"
-                    for sc in scenarios if detectors.params_for(sc).get("region")})
+                    for sc in scenarios if detectors.params_for(sc, profile=profile).get("region")})
     if spans:
         out.append(f"해역마다 {', '.join(spans)}")
     return ", ".join(out)
@@ -274,7 +277,7 @@ def report_md(res):
     L.append(f"# 탐지기 {len(vs)}종 비교 보고서\n")
     L.append(f"- 생성: {m['createdAt']} · 소요 {m['seconds']}초 · 실행 {m['runs']:,}개")
     L.append(f"- 시나리오: {', '.join(m['scenarioLabels'])} · 시나리오마다 시드 {m['seeds']}개({m['seed0']}~)")
-    L.append(f"- 교란: {'평가용 무작위' if m['profile'] == 'random' else '시연용 고정'} · 회피 {'켬' if m['avoidance'] else '끔'}"
+    L.append(f"- 교란: {PROFILE_TEXT.get(m['profile'], m['profile'])} · 회피 {'켬' if m['avoidance'] else '끔'}"
              f" · 오경보 예산 {_pct(m['budget'], 0)}(보정 시드 {m.get('calibrationSeeds') or '1~400'})"
              f" · 탐지 기준 {_pct(m['targetDetect'], 0)}")
     L.append(f"- 같은 시나리오·시드·속도는 모든 탐지기에서 같은 교란을 쓴다. 짝 비교는 정확 McNemar 검정(Holm 보정).\n")
@@ -416,6 +419,8 @@ def main(argv=None):
     ap.add_argument("--scenarios", nargs="+", choices=list(SCENARIOS), default=None,
                     help=f"비교할 시나리오(기본: 보정·학습에 쓴 {', '.join(CORE)})")
     ap.add_argument("--no-avoid", action="store_true", help="충돌 회피를 끈다")
+    ap.add_argument("--profile", choices=["random", "channel"], default="random",
+                    help="교란 프로필. channel은 수로 조류 바뀜을 넣고 그 프로필의 보정값을 쓴다")
     ap.add_argument("-o", "--out", default="results/compare")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)
@@ -424,7 +429,7 @@ def main(argv=None):
         variants = [v for v in VARIANTS if v["detector"] != "ml"]
     else:
         variants = VARIANTS
-    res = run_compare(a.seeds, a.scenarios, variants=variants, avoidance=not a.no_avoid, quiet=a.quiet)
+    res = run_compare(a.seeds, a.scenarios, variants=variants, avoidance=not a.no_avoid, profile=a.profile, quiet=a.quiet)
     write_outputs(res, a.out)
     if not a.quiet:
         for v in res["variants"]:

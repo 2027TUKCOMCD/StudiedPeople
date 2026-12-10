@@ -204,3 +204,49 @@ def test_region_calibration_seeds_do_not_overlap_other_seed_ranges():
     for s0 in (calibrate.CAL_SEED0, sweep.CURVE_SEED0, ml.TRAIN_SEED0, calibrate.VAL_SEED0, 200001, 300001):
         assert s0 not in region
     assert region.stop <= 600001  # docs/detector-design.md §9의 오경보 재측정 시드
+
+
+def test_params_for_profile_overrides_core_and_regions():
+    """profiles의 값이 맨 위 값과 해역 값보다 먼저 쓰이고, 없는 프로필은 맨 위 값 그대로다."""
+    saved = {"rule": {"threshold": 30.0}, "cusum": {"h": 15.0}, "fused": {"threshold": 33.0, "h": 20.0}, "ml": {"z": 2.0},
+             "regions": {"nyc": {"rule": {"threshold": 34.0}, "cusum": {"h": 19.0}}},
+             "profiles": {"channel": {"rule": {"threshold": 36.0}, "cusum": {"h": 70.0}, "ml": {"z": 2.8},
+                                      "regions": {"nyc": {"cusum": {"h": 100.0}}}}}}
+    p = detectors.merge_params(saved)
+    assert detectors.params_for(None, p)["cusum"]["h"] == 15.0
+    assert detectors.params_for("nyc", p)["cusum"]["h"] == 19.0
+    ch = detectors.params_for(None, p, profile="channel")
+    assert ch["profile"] == "channel" and ch["cusum"]["h"] == 70.0 and ch["ml"]["z"] == 2.8
+    assert ch["fused"]["h"] == 20.0                     # 프로필에 없는 값은 맨 위 값
+    chn = detectors.params_for("nyc", p, profile="channel")
+    assert chn["cusum"]["h"] == 100.0 and chn["rule"]["threshold"] == 36.0 and chn["region"] == "nyc"
+    assert detectors.params_for("sf", p, profile="channel").get("region") is None
+    assert detectors.params_for(None, p, profile="other") is p
+
+
+def test_calibrate_cli_keeps_profiles_apart(tmp_path, monkeypatch):
+    """--profile channel은 profiles.channel에만 쓰고, 기본 보정은 따로 둔 프로필 값을 지우지 않는다."""
+    from spoofguard import calibrate as cal
+    monkeypatch.setattr(cal, "CORE", ("headon",))
+    out = tmp_path / "p.json"
+    args = ["--seeds", "4", "--regions", "-o", str(out)]
+    cal.main(args)
+    import json
+    first = json.loads(out.read_text(encoding="utf-8"))
+    cal.main(args + ["--profile", "channel"])
+    both = json.loads(out.read_text(encoding="utf-8"))
+    assert both["rule"] == first["rule"] and both["cusum"] == first["cusum"]
+    assert both["profiles"]["channel"]["profile"] == "channel"
+    cal.main(args)
+    again = json.loads(out.read_text(encoding="utf-8"))
+    assert again["profiles"]["channel"] == both["profiles"]["channel"]
+
+
+def test_calibration_label_names_profile_and_region():
+    saved = {"profile": "random", "regions": {"nyc": {"cusum": {"h": 19.0}}},
+             "profiles": {"channel": {"profile": "channel", "cusum": {"h": 70.0}, "regions": {"nyc": {"cusum": {"h": 100.0}}}}}}
+    p = detectors.merge_params(saved)
+    assert detectors.calibration_label(None, "random", p) == "core"
+    assert detectors.calibration_label("nyc", "fixed", p) == "nyc"
+    assert detectors.calibration_label(None, "channel", p) == "channel"
+    assert detectors.calibration_label("nyc", "channel", p) == "channel/nyc"

@@ -29,13 +29,15 @@ LABELS = {"nyc": "뉴욕항", "sf": "금문교", "oresund": "외레순"}
 
 
 def _job(args):
-    scenario, duration, rate, seed0, seeds, plain_nav, core_params = args
+    scenario, duration, rate, seed0, seeds, plain_nav, core_params, profile = args
     if plain_nav:
         detectors.NAV["current"] = False
     if core_params:
         detectors.PARAMS.pop("regions", None)
+        for prof in (detectors.PARAMS.get("profiles") or {}).values():
+            prof.pop("regions", None)
     steps = int(round(duration / sim.DT)) if duration else sim.run_steps(scenario)
-    noise = dict(sim.make_noise(range(seed0, seed0 + seeds), steps, "random"))
+    noise = dict(sim.make_noise(range(seed0, seed0 + seeds), steps, profile))
     noise.pop("spoof_ang")
     spoof = "drift" if rate > 0 else "none"
     bad, alarm, arrived = [], [], []
@@ -57,8 +59,10 @@ def main():
     ap.add_argument("--procs", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     ap.add_argument("--plain-nav", action="store_true", help="경보 뒤 추측항법에 조류를 더하지 않는다(고치기 전)")
     ap.add_argument("--core-params", action="store_true", help="해역별 임계값 대신 540 s 가상 시나리오 보정값을 쓴다")
+    ap.add_argument("--profile", choices=("random", "channel"), default="random",
+                    help="교란 프로필. channel은 수로 조류 바뀜을 넣고 그 프로필의 보정값을 쓴다")
     a = ap.parse_args()
-    jobs = [(s, d, r, a.seed0, a.seeds, a.plain_nav, a.core_params)
+    jobs = [(s, d, r, a.seed0, a.seeds, a.plain_nav, a.core_params, a.profile)
             for s in a.scenarios for d in a.durations for r in a.rates]
     with mp.get_context("spawn").Pool(a.procs, maxtasksperchild=1) as pool:
         rows = pool.map(_job, jobs, chunksize=1)

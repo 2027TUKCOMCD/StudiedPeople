@@ -43,6 +43,7 @@ const FALLBACK_META = {
   profiles: [
     { id: 'fixed', label: '시연용 고정 교란' },
     { id: 'random', label: '평가용 무작위 교란' },
+    { id: 'channel', label: '좁은 수로 교란(무작위 + 수로 조류 바뀜)' },
   ],
 };
 

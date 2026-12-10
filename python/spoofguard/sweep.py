@@ -90,7 +90,7 @@ def limit_curve(scenario="headon", seeds=40, rates=RATES, avoidance=True, profil
         v["threshold"] = round(float(vr["rule_threshold"][j]), 2)
         v["h"] = round(float(vr["cusum_h"][j]), 2)
         if v["detector"] == "ml":
-            v["z"] = round(float(detectors.params_for(scenario)["ml"]["z"]), 3)
+            v["z"] = round(float(detectors.params_for(scenario, profile=profile)["ml"]["z"]), 3)
 
     detected = on["alarm_t"] >= on["spoof_start"]         # 위조 시작 뒤의 경보만 탐지로 센다
     detect = detected.mean(axis=2)                        # [속도, 변형]
@@ -128,7 +128,7 @@ def limit_curve(scenario="headon", seeds=40, rates=RATES, avoidance=True, profil
             "scenarioLabel": sc["label"],
             "spoofType": "drift",
             "profile": profile,
-            "spoofStart": None if profile == "random" else sc["spoof_start"],
+            "spoofStart": None if profile in ("random", "channel") else sc["spoof_start"],
             "seeds": s,
             "seed0": CURVE_SEED0,
             "rates": rates,

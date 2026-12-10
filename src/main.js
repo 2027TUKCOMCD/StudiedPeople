@@ -360,7 +360,7 @@ function renderCurve() {
     ch.draw(state.hoverRate);
   }
   const budget = isNum(m.budget) ? ` · 오경보 예산 ${Math.round(m.budget * 100)}%` : '';
-  const profile = m.profile === 'random' ? ' · 평가용 무작위 교란' : m.profile === 'fixed' ? ' · 시연용 고정 교란' : '';
+  const profile = { random: ' · 평가용 무작위 교란', fixed: ' · 시연용 고정 교란', channel: ' · 좁은 수로 교란' }[m.profile] || '';
   $('curveCaption').textContent = `${m.scenarioLabel} · 서서히 틀기 · 위조 속도 ${m.rates.length}단계 × 잡음 시드 ${m.seeds}개${profile}${budget}`;
 
   $('keys-detect').innerHTML = items

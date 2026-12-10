@@ -361,7 +361,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("dataset", help="탐지기 OFF 실행에서 스텝별 특징·라벨을 모은다(.npz)")
     d.add_argument("--seeds", type=int, default=150, help="위조 유형·시나리오마다 쓸 시드 수(점프는 이것의 1/4)")
-    d.add_argument("--profile", choices=["random", "fixed"], default="random")
+    d.add_argument("--profile", choices=["random", "fixed", "channel"], default="random")
     d.add_argument("-o", "--out", default="results/ml/dataset.npz")
     t = sub.add_parser("train", help="교차 검증과 최종 학습을 하고 가중치 JSON을 쓴다")
     t.add_argument("dataset")

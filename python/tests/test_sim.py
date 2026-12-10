@@ -210,3 +210,30 @@ def test_limit_curve_compares_detectors_at_the_same_budget():
     ml_ = ids.index("ml")
     assert m["variants"][ml_]["z"] is not None
     assert curve["minRate"][ml_] is not None and curve["minRate"][ml_] < curve["minRate"][rule]
+
+
+
+def test_channel_profile_adds_only_current_shifts():
+    """channel 프로필은 같은 시드의 random에 수로 조류 바뀜만 더한다. 바뀐 값은 다음 바뀜까지 이어진다."""
+    n = int(round(DURATION / DT))
+    seeds = range(2001, 2041)
+    on = make_noise(seeds, n, "channel")
+    off = make_noise(seeds, n, "random")
+    assert on["profile"] == "channel" and off["profile"] == "random"
+    for key in ("gps", "hdg", "spd", "wind", "spoof_t0", "spoof_ang"):
+        assert np.array_equal(on[key], off[key]), key
+    diff = on["current"] - off["current"]
+    marks = [[m for m in nat if m["label"] == "수로 조류 바뀜"] for nat in on["natural"]]
+    assert 0 < sum(1 for m in marks if m) < len(marks)          # 시드 일부에서만 켜진다
+    for k, mk in enumerate(marks):
+        if not mk:
+            assert np.allclose(diff[k], 0.0)
+            continue
+        assert np.allclose(diff[k, 0], 0.0)                    # 첫 바뀜 전에는 0
+        last = mk[-1]
+        if last["t1"] < DURATION - 1:                          # 마지막 바뀜이 끝난 뒤에는 값이 그대로다
+            tail = diff[k, int(last["t1"] / DT) + 1:]
+            assert np.allclose(tail, tail[0])
+            assert np.hypot(*tail[0]) <= sim.CHANNEL_PROFILE["shift_level"] + 1e-9
+    assert not any(m["label"] == "수로 조류 바뀜" for nat in off["natural"] for m in nat)
+    assert sim.RANDOM_PROFILE["shift_prob"] == 0.0

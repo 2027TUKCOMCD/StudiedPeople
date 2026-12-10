@@ -41,6 +41,8 @@ REGION_SEEDS = 2000
 # 해역별로 다시 보정하는 실제 해역. 외레순은 조류가 없어 가상 시나리오 값으로도 예산 안이고(docs/real-data.md §6),
 # 원자료를 다시 배포하지 못하는 로컬 시나리오라 패키지 매개변수가 그 표본에 기대지 않게 뺀다.
 REGIONS = ("nyc", "sf")
+# 따로 보정해 detector_params.json의 "profiles"에 두는 교란 프로필(sim.PROFILES). 맨 위 값(random)은 건드리지 않는다.
+SEPARATE_PROFILES = ("channel",)
 
 
 def _clean_stats(seed0, seeds, profile, avoidance, scenarios=CORE):
@@ -158,7 +160,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="spoofguard calibrate", description="오경보 예산으로 탐지기 임계값을 고른다")
     ap.add_argument("--budget", type=float, default=0.05, help="위조 없는 실행 하나(평가 길이)에서 허용할 오경보 비율")
     ap.add_argument("--seeds", type=int, default=CAL_SEEDS, help="시나리오마다 쓸 보정 시드 수(1부터)")
-    ap.add_argument("--profile", choices=["random", "fixed"], default="random")
+    ap.add_argument("--profile", choices=["random", "fixed", *SEPARATE_PROFILES], default="random",
+                    help=f"교란 프로필. {', '.join(SEPARATE_PROFILES)}는 -o 파일의 profiles 아래에 따로 쓴다")
     ap.add_argument("--regions", nargs="*", choices=[k for k in SCENARIOS if k not in CORE], default=list(REGIONS),
                     help="따로 보정할 실제 해역(기본: nyc sf). 빈 목록이면 가상 시나리오만 보정한다")
     ap.add_argument("--region-seeds", type=int, default=REGION_SEEDS, help="해역마다 쓸 보정 시드 수(400001부터)")
@@ -167,22 +170,32 @@ def main(argv=None):
     ap.add_argument("-o", "--out", default=detectors.PARAMS_FILE, help="저장할 파일(기본: 패키지의 detector_params.json)")
     a = ap.parse_args(argv)
     t0 = time.perf_counter()
-    if a.regions_only:
+    try:
         with open(a.out, encoding="utf-8") as fh:
-            result = json.load(fh)
-        result["regions"] = {sc: calibrate_region(sc, a.budget, a.region_seeds, a.profile) for sc in a.regions}
+            saved = json.load(fh)
+    except (OSError, ValueError):
+        saved = {}
+    separate = a.profile in SEPARATE_PROFILES
+    if a.regions_only:
+        target = saved.setdefault("profiles", {}).setdefault(a.profile, {}) if separate else saved
+        target["regions"] = {sc: calibrate_region(sc, a.budget, a.region_seeds, a.profile) for sc in a.regions}
         with open(a.out, "w", encoding="utf-8") as fh:
-            json.dump(result, fh, ensure_ascii=False, indent=2)
+            json.dump(saved, fh, ensure_ascii=False, indent=2)
             fh.write("\n")
-        for reg in result["regions"].values():
+        for reg in target["regions"].values():
             print(f"{reg['label']}({reg['duration']:g} s): 규칙 {reg['rule']['threshold']} m · CUSUM h {reg['cusum']['h']} · "
                   f"결합 {reg['fused']['threshold']} m / h {reg['fused']['h']}"
                   + (f" · ML 로짓 {reg['ml']['z']}" if "ml" in reg else ""), file=sys.stderr)
         print(f"{a.out}의 regions를 바꿨습니다({time.perf_counter() - t0:.1f}초)", file=sys.stderr)
         return 0
     result = calibrate(a.budget, a.seeds, a.profile, regions=a.regions, region_seeds=a.region_seeds)
+    if separate:
+        saved.setdefault("profiles", {})[a.profile] = result
+        out = saved
+    else:   # 따로 둔 프로필 값은 그대로 둔다
+        out = {**result, **({"profiles": saved["profiles"]} if saved.get("profiles") else {})}
     with open(a.out, "w", encoding="utf-8") as fh:
-        json.dump(result, fh, ensure_ascii=False, indent=2)
+        json.dump(out, fh, ensure_ascii=False, indent=2)
         fh.write("\n")
     v = result["validation"]
     ml_text = f" · ML 로짓 {result['ml']['z']}" if "ml" in result else " · ML 모델 없음(건너뜀)"

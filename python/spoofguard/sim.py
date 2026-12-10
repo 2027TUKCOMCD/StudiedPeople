@@ -94,8 +94,19 @@ RANDOM_PROFILE = {
     "wind_max": 14.0,            # 평균 풍속 U(0, 이 값) m/s, 방향은 아무 쪽
     "gust": (0.5, 2.5),          # 돌풍 세기(m/s)
     "field_scale": (0.3, 1.3),   # 해도 조류장(창조류·소용돌이) 세기 배율
+    # 수로 조류 바뀜: 좁은 수로처럼 조류가 몇 분 사이 새 값으로 바뀌고 그대로 이어진다. 이 프로필에서는 끈다(shift_prob 0).
+    # 켜진 시드는 540 s당 평균 U(shift_rate)번 바뀐다. 새 값은 기본 조류에 더하는 크기 U(0, shift_level) m/s,
+    # 방향 무작위이고, 앞 값에서 shift_ramp s 동안 매끄럽게 옮겨 간다.
+    "shift_prob": 0.0,
+    "shift_rate": (0.5, 1.5),
+    "shift_level": 0.8,
+    "shift_ramp": (30.0, 150.0),
 }
-PROFILES = {"fixed": "시연용 고정 교란", "random": "평가용 무작위 교란"}
+# 좁은 수로 프로필: 평가용 무작위 교란에 수로 조류 바뀜을 시드 절반에서 켠다. 값은 실측 항해 기록(오스카 다이슨호,
+# 캐나다 내항로)의 3분 겉보기 조류 변화 분포에 맞췄다(docs/real-data.md §7, docs/detector-design.md §12).
+# 보정값은 detector_params.json의 profiles.channel에 따로 둔다(calibrate --profile channel).
+CHANNEL_PROFILE = {**RANDOM_PROFILE, "shift_prob": 0.5}
+PROFILES = {"fixed": "시연용 고정 교란", "random": "평가용 무작위 교란", "channel": "좁은 수로 교란(무작위 + 수로 조류 바뀜)"}
 
 
 def run_steps(scenario):
@@ -168,9 +179,10 @@ def make_noise(seeds, n_steps, profile="fixed"):
     """시드별 잡음을 미리 만든다. 같은 시드의 실행은 OFF/ON, 위조 속도와 상관없이 같은 잡음을 쓴다.
 
     반환 배열의 모양은 [시드, 스텝, ...]. profile="random"이면 교란·센서 오차·위조 시작과 방향도 시드마다 뽑는다.
+    profile="channel"은 같은 시드의 "random"에 수로 조류 바뀜만 더한다(다른 교란은 같다).
     """
-    if profile == "random":
-        return _make_noise_random(seeds, n_steps)
+    if profile in ("random", "channel"):
+        return _make_noise_random(seeds, n_steps, profile)
     seeds = list(seeds)
     s, n = len(seeds), n_steps + 1
     theta = np.empty(s)
@@ -212,9 +224,33 @@ def make_noise(seeds, n_steps, profile="fixed"):
     }
 
 
-def _make_noise_random(seeds, n_steps):
+def _channel_shifts(seed, t, dur, density, out, rp):
+    """수로 조류 바뀜(프로필의 shift_*)을 out([스텝, 2])에 더하고 표시용 구간 목록을 돌려준다.
+
+    난수열을 따로 둬([seed, 7]) 다른 교란은 바뀌지 않는다. 처음 값은 0이고, 바뀔 때마다 새 값
+    (크기 U(0, shift_level), 방향 무작위)으로 shift_ramp s 동안 sin² 모양으로 옮겨 가서 다음 바뀜까지 유지한다.
+    """
+    rng = np.random.default_rng([seed, 7])
+    if rng.uniform() >= rp["shift_prob"]:
+        return []
+    count = rng.poisson(rng.uniform(*rp["shift_rate"]) * density)
+    times = np.sort(rng.uniform(0.0, dur, size=count))
+    level = np.zeros(2)
+    marks = []
+    for t0 in times:
+        mag, ang = rng.uniform(0.0, rp["shift_level"]), rng.uniform(0.0, 2.0 * math.pi)
+        new = mag * np.array([math.sin(ang), math.cos(ang)])
+        ramp = rng.uniform(*rp["shift_ramp"])
+        w = np.clip((t - t0) / ramp, 0.0, 1.0)
+        out += (np.sin(0.5 * math.pi * w) ** 2)[:, None] * (new - level)
+        level = new
+        marks.append({"t0": round(float(t0), 1), "t1": round(float(min(dur, t0 + ramp)), 1), "label": "수로 조류 바뀜"})
+    return marks
+
+
+def _make_noise_random(seeds, n_steps, profile="random"):
     seeds = list(seeds)
-    rp = RANDOM_PROFILE
+    rp = CHANNEL_PROFILE if profile == "channel" else RANDOM_PROFILE
     s, n = len(seeds), n_steps + 1
     t = np.arange(n) * DT
     dur = n_steps * DT
@@ -230,8 +266,10 @@ def _make_noise_random(seeds, n_steps):
     spoof_t0 = np.empty(s)
     spoof_ang = np.empty(s)
     wind_speed, wind_from, gusts, field_scale = np.empty(s), np.empty(s), np.empty(s), np.empty(s)
+    shift_sum = np.zeros((s, n, 2))
     natural = []
     for k, seed in enumerate(seeds):
+        marks = _channel_shifts(seed, t, dur, density, shift_sum[k], rp)
         env_rng = np.random.default_rng([seed, 6])      # 바람·조류장(따로 둬 다른 교란 난수열을 건드리지 않는다)
         wind_speed[k] = env_rng.uniform(0.0, rp["wind_max"])
         wind_from[k] = env_rng.uniform(0.0, 360.0)
@@ -242,7 +280,6 @@ def _make_noise_random(seeds, n_steps):
         th = rng.uniform(0.0, 2.0 * math.pi)
         base[k] = rng.uniform(0.0, rp["current_max"]) * np.array([math.sin(th), math.cos(th)])
         ou_sigma[k] = rng.uniform(*rp["ou_sigma"])
-        marks = []
         for _ in range(rng.integers(0, int(round(rp["events_max"] * density)) + 1)):
             t0 = rng.uniform(0.0, dur - 20.0)
             length = rng.uniform(*rp["event_len"])
@@ -269,11 +306,11 @@ def _make_noise_random(seeds, n_steps):
     gps = np.empty((s, n, 2))
     for i in range(n):
         ou = ou - (ou / 60.0) * DT + ou_sigma[:, None] * math.sqrt(DT) * g[:, i, 0:2]
-        current[:, i] = base + ou + events_sum[:, i]
+        current[:, i] = base + ou + events_sum[:, i] + shift_sum[:, i]
         bias = 0.995 * bias + 0.15 * g[:, i, 2:4]
         gps[:, i] = bias + gps_sigma[:, None] * g[:, i, 4:6] + glitch[:, i]
     return {
-        "profile": "random",
+        "profile": profile,
         "current": current,
         "gps": gps,
         "hdg": gyro_bias[:, None] + 0.3 * g[:, :, 6],
@@ -361,7 +398,7 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
     min_hazard_id = np.full(r, -1)
     hz_prev = np.full(r, -1)
     # 임계값: 해역별로 다시 보정한 실제 해역은 그 값, 아니면 가상 시나리오 보정값(detectors.params_for)
-    det = _det.Detector(r, detector, det_on, threshold, cusum_h, params=_det.params_for(scenario), dt=DT,
+    det = _det.Detector(r, detector, det_on, threshold, cusum_h, params=_det.params_for(scenario, profile=noise.get("profile")), dt=DT,
                         features=features, scenario=scenario)
     feat_rec = [] if features else None
     collision_t = np.full(r, np.nan)
@@ -662,9 +699,9 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
     return out
 
 
-def _ml_meta(scenario=None):
+def _ml_meta(scenario=None, profile=None):
     model = _ml.load_model()
-    return {"mlZ": round(_det.params_for(scenario)["ml"]["z"], 3), "mlHold": _ml.HOLD, "mlWindow": _ml.WINDOW,
+    return {"mlZ": round(_det.params_for(scenario, profile=profile)["ml"]["z"], 3), "mlHold": _ml.HOLD, "mlWindow": _ml.WINDOW,
             "mlModel": {"type": model["type"], "features": model["features"], "trainedAt": model.get("trainedAt")}}
 
 
@@ -833,8 +870,8 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
                          "gain": _det.BASE["gain"], "holdSteps": _det.BASE["hold_steps"],
                          "ruleThreshold": thr, "cusumH": h, "delta": _det.BASE["delta"],
                          "tauSlow": _det.BASE["tau_slow"], "falseAlarmBudget": _det.PARAMS.get("budget"),
-                         "calibration": _det.params_for(scenario).get("region") or "core",
-                         **(_ml_meta(scenario) if detector == "ml" else {}),
+                         "calibration": _det.calibration_label(scenario, profile),
+                         **(_ml_meta(scenario, profile) if detector == "ml" else {}),
                          **({"plugin": True, "pluginThreshold": _num(res["plugin_threshold"][1])}
                             if detector not in _det.TYPES else {})},
             "avoidance": {"enabled": avoidance, "dSafe": D_SAFE},

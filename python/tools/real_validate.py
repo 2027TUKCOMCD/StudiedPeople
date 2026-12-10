@@ -125,10 +125,11 @@ def window_features(g, v, hdg_deg):
 SIM_SEED0 = 300001    # 보정(1~, 400001~)과 검증(50001~) 시드와 겹치지 않는 평가 시드
 
 
-def sim_windows(scenarios, seeds, seed0=SIM_SEED0, length=540, stride=270, min_speed=2.0, avoidance=True):
+def sim_windows(scenarios, seeds, seed0=SIM_SEED0, length=540, stride=270, min_speed=2.0, avoidance=True,
+                profile="random"):
     """시뮬레이터의 위조 없는 실행에서 탐지기가 받는 입력(GPS, 속력계와 자이로 속도)을 기록해 창으로 자른다.
 
-    보정과 같은 조건(평가용 무작위 교란, 회피 켬, 탐지기는 항법에 영향 없음)이다. 실행 길이는 시나리오의 평가
+    보정과 같은 조건(평가용 교란 profile, 회피 켬, 탐지기는 항법에 영향 없음)이다. 실행 길이는 시나리오의 평가
     길이다. 가상 시나리오(540 s)는 실행 하나가 창 하나다. 실측과 같은 window_features를 붙인다.
     """
     from spoofguard import sim
@@ -146,7 +147,7 @@ def sim_windows(scenarios, seeds, seed0=SIM_SEED0, length=540, stride=270, min_s
         sim._det.Detector = _Recorder
         for sc in scenarios:
             n = sim.run_steps(sc)
-            noise = sim.make_noise(range(seed0, seed0 + seeds), n, "random")
+            noise = sim.make_noise(range(seed0, seed0 + seeds), n, profile)
             _Recorder.log = []
             sim.run_batch(sc, "none", 0.0, np.arange(seeds), False, noise, avoidance=avoidance, detector="rule")
             g_all = np.stack([a for a, _ in _Recorder.log], axis=1)      # (R, 스텝, 2)
@@ -345,7 +346,7 @@ def evaluate(gps, vel, kinds=KINDS, rates=RATES, params=None, seed=1, scenario=N
 def report_md(res, meta, args):
     L = ["# 실측 항해 기록으로 한 탐지기 검증\n" if args.track else "# 시뮬레이터 실행을 실측과 같은 방식으로 잰 탐지기 검증\n"]
     src = (os.path.basename(args.track) if args.track
-           else f"시뮬레이터 {', '.join(args.sim)}(위조 없음, 시드 {args.sim_seed0}부터 {args.sim_seeds}개, 회피 켬)")
+           else f"시뮬레이터 {', '.join(args.sim)}(위조 없음, {args.profile} 교란, 시드 {args.sim_seed0}부터 {args.sim_seeds}개, 회피 켬)")
     L.append(f"- 생성: {time.strftime('%Y-%m-%dT%H:%M:%S')}, 입력 {src}, "
              f"창 {res['windows']}개(길이 {res['length']} s, 간격 {args.stride} s, 대수 속력 {args.min_speed} m/s 이상)")
     cur = np.array([m["current"] for m in meta]) if meta else np.zeros(0)
@@ -364,7 +365,7 @@ def report_md(res, meta, args):
     if tr:
         L.append(f"- 속력계 보정: 창마다 그 앞 {tr['hours']:g}시간의 GNSS로 맞춘 눈금 배율(창과 겹치지 않음). "
                  f"배율 중앙값 {tr['scaleMedian']:.3f}, 10~90% {tr['scaleP10']:.3f}~{tr['scaleP90']:.3f}")
-    L.append(f"- 임계값: 시뮬레이터 보정값({args.thresholds}). 위조: 서서히 틀기, 시작 60~240 s, 방향 무작위, 상한 {CAP:.0f} m, 시드 {args.seed}\n")
+    L.append(f"- 임계값: 시뮬레이터 보정값({args.thresholds}{', ' + args.profile + ' 프로필' if args.profile != 'random' else ''}). 위조: 서서히 틀기, 시작 60~240 s, 방향 무작위, 상한 {CAP:.0f} m, 시드 {args.seed}\n")
     L.append("## 1. 오경보\n")
     L.append("| 탐지기 | 시뮬레이터 임계값 | 오경보 (95% 구간) | 재획득 검사 경보 | 이 자료로 맞춘 5% 임계값 |")
     L.append("|---|---|---|---|---|")
@@ -424,6 +425,8 @@ def main(argv=None):
     ap.add_argument("--stride", type=int, default=270, help="창 간격(s)")
     ap.add_argument("--min-speed", type=float, default=2.0, help="창 안 대수 속력의 최솟값(m/s)")
     ap.add_argument("--thresholds", default="core", help="core(가상 시나리오 보정값) 또는 해역 이름(nyc, sf)")
+    ap.add_argument("--profile", choices=("random", "channel"), default="random",
+                    help="보정값을 고를 교란 프로필(channel: 좁은 수로). --sim이면 시뮬레이터 실행의 교란도 이 프로필이다")
     ap.add_argument("--rates", type=float, nargs="+", default=list(RATES))
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--plugin", action="append", default=[], help="플러그인(모듈:클래스 또는 파일.py:클래스)")
@@ -445,7 +448,9 @@ def main(argv=None):
                 if plugins.is_plugin(name):
                     plugins.set_params(name, pp)
     scenario = None if args.thresholds == "core" else args.thresholds
-    params = detectors.params_for(scenario)
+    params = detectors.params_for(scenario, profile=args.profile)
+    if args.profile != "random" and params.get("profile") != args.profile:
+        raise SystemExit(f"{args.profile} 프로필 보정값이 없습니다(detector_params.json의 profiles)")
     if scenario and not params.get("region"):
         raise SystemExit(f"{scenario}의 해역 보정값이 없습니다(detector_params.json의 regions)")
 
@@ -455,7 +460,7 @@ def main(argv=None):
         if args.antenna_offset or args.cal_split is not None or args.cal_trailing:
             raise SystemExit("--sim에는 속력계와 안테나 보정을 쓰지 않습니다")
         gps, vel, meta = sim_windows(args.sim, args.sim_seeds, args.sim_seed0, args.length, args.stride,
-                                     args.min_speed)
+                                     args.min_speed, profile=args.profile)
         return _finish(args, gps, vel, meta, kinds, params, scenario, None, None, None)
     track = load_track(args.track)
     ant = None
