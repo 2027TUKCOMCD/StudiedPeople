@@ -14,6 +14,7 @@ Most detailed documents in `docs/` are in Korean. This file gives the main facts
 - Detector plug-ins: other researchers can add their own detector as one Python class. The `bench` command compares it with the built-in detectors under the same scenarios, seeds, false-alarm budget, post-alarm navigation, and accident metrics. Guide and example: [docs/plugins.md](docs/plugins.md).
 - Simulated attacker: eight attack types. They are GPS spoofing (slow drift, jump, accelerating drift, oscillation, detector-aware drift), GPS jamming, jamming followed by spoofing, and a fake AIS ship. Nine attack scenarios give each attack a goal, for example a collision or a grounding. Results: [docs/attacks.md](docs/attacks.md).
 - Real waters: scenarios for New York Upper Bay and the Golden Gate use NOAA electronic charts (ENC) and real NOAA AIS records. These scenarios are for testing only. Calibration and training do not use them. An Øresund crossing scenario uses Danish Maritime Authority AIS data. The sample is not in this repository, so you must build it yourself. Details: [docs/real-data.md](docs/real-data.md).
+- Measured voyage check: a 52-hour record from the NOAA ship Oscar Dyson (GNSS, gyro, and speed log) tests the detectors. Fast current changes in narrow channels gave the CUSUM and ML detectors 19 to 22% false alarms with the default thresholds. A separate narrow-channel noise profile (`channel`) adds these changes and has its own thresholds. The cost is lower detection of slow spoofing. Details: [docs/real-data.md §7](docs/real-data.md) and [docs/detector-design.md §12](docs/detector-design.md) (Korean).
 - Experiment automation: one configuration file runs every combination of scenario, attack type, rate, seed, threshold, avoidance, and detector. It writes CSV, JSON, and a report.
 - Logs: the tools export v2 logs (JSON, NDJSON, CSV), convert them between formats, and find schema errors in them. An optional relay server streams an NDJSON file over WebSocket, so a program outside the browser can show live data.
 
@@ -69,6 +70,8 @@ Run these commands in the `python/` folder after you install the requirements.
 ../.venv/bin/python -m spoofguard experiment experiments/quick.json -o ../results/quick     # experiment automation
 ../.venv/bin/python -m spoofguard calibrate --budget 0.05 --seeds 1000                    # calibrate detector thresholds
 ../.venv/bin/python -m spoofguard compare --seeds 200 -o ../results/compare                # compare the detectors
+../.venv/bin/python -m spoofguard calibrate --profile channel --seeds 1000                 # thresholds for the narrow-channel profile
+../.venv/bin/python -m spoofguard compare --profile channel -o ../results/compare-channel   # compare under the narrow-channel profile
 ../.venv/bin/python -m spoofguard attacks --seeds 100 -o ../results/attacks                # evaluate attack types
 ../.venv/bin/python -m spoofguard bench --plugin examples/plugins/velocity_consistency.py:VelocityConsistency -o ../results/bench
 ../.venv/bin/python -m spoofguard precompute ../data                                        # rebuild the viewer data

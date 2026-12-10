@@ -321,7 +321,26 @@ curl -sSfL http://aisdata.ais.dk/aisdk-2025-03-12.zip | bsdtar -xOf - | ../.venv
 
    디스커버리 수로와 존스턴 해협은 이 경로에서 조류가 가장 센 곳이다. 넓은 조지아 해협과 퀸샬럿 해협에서는 CUSUM 오경보가 9~12%다. 속력계 오차는 경로 전체에 있으므로, 해역 차이는 실제 조류의 변화가 큰 몫이라는 뜻이다(추정). 변침 창의 37%, 직선 창의 10%가 0.3 m/s 이상이다.
 
-정리하면 실측의 초과 오경보는 대부분 시뮬레이터가 만들지 않는 크기의 조류 변화에서 나온다. 탐지기의 임계값을 실측에 맞추기 전에, 시뮬레이터의 조류 모델에 좁은 수로의 빠른 조류 변화를 넣고 다시 보정하는 것이 순서다.
+정리하면 실측의 초과 오경보는 대부분 시뮬레이터가 만들지 않는 크기의 조류 변화에서 나온다. 그래서 이 변화를 넣은 교란 프로필을 따로 만들었다(아래).
+
+### 좁은 수로 프로필로 다시 잰 결과
+
+평가용 무작위 교란에 "수로 조류 바뀜"을 더한 프로필 `channel`을 만들었다. 시드 절반에서 조류가 몇 분 사이 최대 0.8 m/s 바뀌고 그대로 이어진다. 값은 이 실측 기록의 3분 조류 변화 분포에 맞췄다. 그 프로필로 임계값을 따로 보정했고, 기본 프로필 `random`의 값은 그대로 두었다. 모델과 보정값은 [detector-design.md §12](detector-design.md)에 있다.
+
+`channel` 시뮬레이터 창에서 조류 변화가 0.3 m/s 이상인 비율은 가상 시나리오 19.1%, 뉴욕항 22.6%, 금문교 22.3%, 외레순 20.8%다(실측 25.5%). 같은 방식으로 잰 오경보는 1.1~5.9%다.
+
+실측 창(직전 6시간 보정 + 안테나, 663개)의 오경보와 합성 위조 탐지율이다. 탐지율은 0.5 / 0.8 / 1.0 m/s 순서다.
+
+| 임계값 | 규칙 | CUSUM | 결합 | ML |
+|---|---|---|---|---|
+| `random`, core | 5.1%, 탐지 7 / 29 / 88% | 22.0%, 92 / 99 / 98% | 18.7%, 90 / 99 / 99% | 19.0%, 85 / 98 / 97% |
+| `channel`, core | 4.4%, 탐지 6 / 21 / 77% | 8.0%, 25 / 92 / 99% | 6.3%, 14 / 73 / 97% | 7.4%, 15 / 78 / 98% |
+| `channel`, 뉴욕항 | 4.2%, 탐지 5 / 12 / 49% | 5.0%, 12 / 55 / 94% | 3.9%, 7 / 20 / 62% | 5.7%, 11 / 58 / 96% |
+| `channel`, 금문교 | 3.8%, 탐지 4 / 10 / 36% | 3.6%, 8 / 24 / 73% | 3.5%, 4 / 9 / 26% | 5.0%, 9 / 35 / 90% |
+
+1. `channel` 임계값으로 오경보가 예산 근처로 내려온다. 해역 값(실행이 긴 쪽으로 보정)이면 넷 모두 3.5~5.7%다. 속력계를 맞추지 않으면 여전히 10~18%다.
+2. 대가는 느린 위조다. 0.5 m/s 탐지율이 CUSUM 92% → 25%, ML 85% → 15%로 떨어진다. 1 m/s는 CUSUM과 ML이 94~99%로 거의 그대로다(core, 뉴욕항 값).
+3. 같은 시뮬레이터 비교에서도 0.3~0.8 m/s 탐지가 CUSUM 89% → 39%, ML 79% → 29%로 줄었다. 이 해역 같은 수로에서는 GPS, 속력계, 자이로만으로 0.8 m/s 아래의 위조와 조류 변화를 가르기 어렵다.
 
 ### 한계
 
@@ -339,11 +358,13 @@ cd python
 ../.venv/bin/python -I tools/real_validate.py ../results/ncei-0302616/track.csv -o ../results/ncei-0302616/runs/split-before-core --cal-split 101014 --cal-train before
 ../.venv/bin/python -I tools/real_validate.py --sim headon crossing overtaking reef multi --sim-seeds 400 -o ../results/ncei-0302616/sim/core
 ../.venv/bin/python -I tools/real_validate.py --sim nyc --sim-seeds 400 --thresholds nyc -o ../results/ncei-0302616/sim/nyc
+../.venv/bin/python -I tools/real_validate.py ../results/ncei-0302616/track.csv -o ../results/ncei-0302616/channel/trail6-ant-nyc --thresholds nyc --profile channel --cal-trailing 6 --antenna-offset auto
+../.venv/bin/python -I tools/real_validate.py --sim headon crossing overtaking reef multi --sim-seeds 400 --profile channel -o ../results/ncei-0302616/channel/sim-core
 ```
 
 원자료는 NCEI 보관 폴더 `https://www.nodc.noaa.gov/archive/arc0238/0302616/1.1/data/0-data/`의 날짜 폴더(`WTEP-20250301_010000`, `WTEP-20250302_005959`, `WTEP-20250303_010000`) 아래 `EMLOG`, `GYRO`, `GPSGP170`에 있다. 3월 1일은 19:56:27Z에 시작하는 파일을 쓴다.
 
-**남은 과제**: 시뮬레이터의 조류 모델에 몇 분 사이 0.3~1 m/s 바뀌는 조류(좁은 수로의 조류장)를 넣고, 임계값을 다시 보정하고 ML을 다시 학습한다. 그다음 이 실측 자료로 다시 잰다. 빠른 조류 변화와 느린 위조를 가르는 방법도 찾는다(예: 조류 추정의 시간 상수, 선회 중 통계 누적 방식). NOAA SCS 모음의 다른 배와 해역으로 넓힌다.
+**남은 과제**: 빠른 조류 변화와 느린 위조를 가르려면 탐지기 밖의 조류 정보가 필요하다(조류 예보, 주변 배들의 AIS, 도플러 조류계). 그 정보를 넣는 방법을 찾는다. `random`과 `channel` 값을 해역에 따라 고르는 기준도 정한다. NOAA SCS 모음의 다른 배와 해역(속력계가 더 정확한 배, 넓은 바다)으로 넓혀 `channel`이 너무 강하지 않은지 본다.
 
 ## 출처
 

@@ -10,6 +10,7 @@
 - **탐지기 플러그인**: 다른 연구자가 자기 탐지기를 클래스 하나로 끼워 내장 탐지기와 같은 시나리오, 시드, 오경보 예산, 경보 뒤 항법, 사고 지표로 비교한다(`python -m spoofguard bench`). 만드는 법과 예제는 [docs/plugins.md](docs/plugins.md).
 - **가상 공격자**: GPS 위조(서서히·점프·가속·흔들기·탐지 회피), GPS 재밍, 재밍 후 위조, AIS 유령 선박 여덟 가지 공격 방식과, 공격 의도를 담은 공격 시나리오 아홉 개. 공격 방식마다 탐지기 5종을 비교했다([docs/attacks.md](docs/attacks.md)).
 - **실제 해역**: NOAA 전자해도(ENC)와 NOAA AIS 실제 기록으로 만든 뉴욕항·금문교 시나리오(시험용, 보정·학습에 쓰지 않음). 덴마크 AIS로 만든 외레순 횡단(`oresund`)은 표본을 다시 배포하지 않아 뷰어에 없고, 표본을 직접 만들어야 로컬에서 돈다. 공개 자료 조사와 만드는 법은 [docs/real-data.md](docs/real-data.md).
+- **실측 항해 기록 검증**: NOAA 조사선 오스카 다이슨호의 52시간 기록(GNSS, 자이로, 속력계)으로 탐지기를 검증했다. 좁은 수로의 빠른 조류 변화 때문에 기본 보정값으로는 CUSUM과 ML의 오경보가 19~22%였다. 그래서 그 변화를 넣은 좁은 수로 교란 프로필(`channel`)과 보정값을 따로 둔다. 결과와 대가(느린 위조 탐지가 줄어듦)는 [docs/real-data.md §7](docs/real-data.md)과 [docs/detector-design.md §12](docs/detector-design.md).
 - **실험 자동화**: 설정 파일 하나로 시나리오 × 위조 방식 × 속도 × 시드 × 임계값 × 회피 × 탐지기 조합을 돌리고 CSV·JSON·보고서를 쓴다.
 - **로그**: v2 로그(JSON·NDJSON·CSV) 내보내기·검증·변환. 선택 사항으로, 브라우저 밖 프로그램이 쓰는 NDJSON 파일을 WebSocket으로 생중계하는 중계 서버.
 
@@ -84,6 +85,8 @@ cd python
 ../.venv/bin/python -m spoofguard calibrate --regions-only                                  # 가상 시나리오 값은 두고 해역별 값만 다시 보정
 ../.venv/bin/python -m spoofguard compare --seeds 200 -o ../results/compare                  # 탐지기 5종 비교(McNemar) → report.md
 ../.venv/bin/python -m spoofguard compare --scenarios nyc sf -o ../results/compare-real       # 실제 해역에서 시험
+../.venv/bin/python -m spoofguard calibrate --profile channel --seeds 1000                    # 좁은 수로 교란 프로필의 임계값을 따로 보정(profiles.channel)
+../.venv/bin/python -m spoofguard compare --profile channel -o ../results/compare-channel     # 좁은 수로 교란에서 비교
 ../.venv/bin/python -m spoofguard attacks --seeds 100 -o ../results/attacks                  # 공격 방식 × 탐지기 평가 → report.md
 ../.venv/bin/python -m spoofguard bench --plugin examples/plugins/velocity_consistency.py:VelocityConsistency -o ../results/bench   # 탐지기 플러그인 보정과 비교
 ../.venv/bin/python tools/enc_chart.py --all                                                 # NOAA ENC → 실제 해도(charts/*.json)
