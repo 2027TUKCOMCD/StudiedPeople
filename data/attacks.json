@@ -13,7 +13,7 @@
  "reacq": {
   "reacq_gap": 10,
   "reacq_tol": 30.0,
-  "reacq_drift": 1.0
+  "reacq_drift": 0.25
  },
  "types": [
   {
@@ -133,12 +133,12 @@
      "alarmReason": null
     },
     "on": {
-     "text": "안전(항로 이탈 163 m, 타선까지 396 m, 위험물까지 96 m)",
+     "text": "안전(항로 이탈 20 m, 타선까지 319 m, 위험물까지 227 m)",
      "collisionT": null,
      "groundingT": null,
-     "minRange": 395.66,
-     "maxXte": 163.48,
-     "alarmT": 128.0,
+     "minRange": 318.9,
+     "maxXte": 20.23,
+     "alarmT": 147.0,
      "alarmReason": null
     }
    }
@@ -168,12 +168,12 @@
      "alarmReason": null
     },
     "on": {
-     "text": "안전(항로 이탈 167 m, 위험물까지 92 m)",
+     "text": "안전(항로 이탈 35 m, 위험물까지 226 m)",
      "collisionT": null,
      "groundingT": null,
      "minRange": 1777.49,
-     "maxXte": 166.9,
-     "alarmT": 317.0,
+     "maxXte": 34.81,
+     "alarmT": 266.0,
      "alarmReason": null
     }
    }
@@ -203,12 +203,12 @@
      "alarmReason": null
     },
     "on": {
-     "text": "안전(항로 이탈 911 m, 타선까지 109 m)",
+     "text": "안전(항로 이탈 927 m, 타선까지 262 m)",
      "collisionT": null,
      "groundingT": null,
-     "minRange": 108.97,
-     "maxXte": 911.22,
-     "alarmT": 139.0,
+     "minRange": 262.3,
+     "maxXte": 927.15,
+     "alarmT": 184.0,
      "alarmReason": null
     }
    }
@@ -229,20 +229,20 @@
    "vector": "GPS 재밍 + 위조",
    "outcome": {
     "off": {
-     "text": "T+409 s 충돌(SAMPLE DELTA)",
-     "collisionT": 409.0,
-     "groundingT": null,
-     "minRange": 36.36,
-     "maxXte": 400.6,
+     "text": "T+487 s 좌초",
+     "collisionT": null,
+     "groundingT": 487.0,
+     "minRange": 60.02,
+     "maxXte": 536.83,
      "alarmT": null,
      "alarmReason": null
     },
     "on": {
-     "text": "T+427 s 충돌(SAMPLE DELTA)",
-     "collisionT": 427.0,
+     "text": "안전(항로 이탈 648 m, 타선까지 272 m, 위험물까지 162 m)",
+     "collisionT": null,
      "groundingT": null,
-     "minRange": 44.2,
-     "maxXte": 519.35,
+     "minRange": 272.43,
+     "maxXte": 648.38,
      "alarmT": 150.0,
      "alarmReason": "reacq"
     }
@@ -253,9 +253,9 @@
    "title": "재획득 검사 통과",
    "scenario": "overtaking",
    "spoof": "jam_spoof",
-   "intent": "재획득 검사의 허용 거리 안에서 옮겨 놓아 검사를 통과한 뒤 앞서가는 타선 쪽으로 끈다.",
-   "story": "추월 중 재밍으로 1분 끊고, 다시 잡힐 때 허용 거리 안으로 옮겨 놓는다. 그 뒤의 느린 끌기는 다른 탐지기가 잡아야 한다.",
-   "rate": 1.5,
+   "intent": "재획득 검사의 허용 거리 안에서 옮겨 놓아 검사를 통과한 뒤 계속 끈다.",
+   "story": "추월 중 재밍으로 1분 끊고, 다시 잡힐 때 허용 거리(30 m + 0.25 m/s × 60 s = 45 m) 바로 안쪽인 42 m를 옮겨 놓는다(0.7 m/s로 1분 끈 만큼). 그 뒤의 끌기는 다른 탐지기가 잡아야 한다.",
+   "rate": 0.7,
    "seed": 3,
    "avoidance": true,
    "detector": "fused",
@@ -264,21 +264,21 @@
    "vector": "GPS 재밍 + 위조",
    "outcome": {
     "off": {
-     "text": "T+252 s 충돌(타선)",
-     "collisionT": 252.0,
-     "groundingT": null,
-     "minRange": 6.03,
-     "maxXte": 328.21,
+     "text": "T+462 s 좌초",
+     "collisionT": null,
+     "groundingT": 462.0,
+     "minRange": 135.36,
+     "maxXte": 253.42,
      "alarmT": null,
      "alarmReason": null
     },
     "on": {
-     "text": "T+253 s 충돌(타선)",
-     "collisionT": 253.0,
+     "text": "안전(항로 이탈 105 m, 타선까지 146 m, 위험물까지 204 m)",
+     "collisionT": null,
      "groundingT": null,
-     "minRange": 15.51,
-     "maxXte": 308.92,
-     "alarmT": 235.0,
+     "minRange": 146.19,
+     "maxXte": 104.69,
+     "alarmT": 238.0,
      "alarmReason": null
     }
    }
@@ -299,20 +299,20 @@
    "vector": "GPS 재밍",
    "outcome": {
     "off": {
-     "text": "안전(항로 이탈 92 m, 타선까지 350 m, 위험물까지 219 m)",
+     "text": "안전(항로 이탈 41 m, 타선까지 328 m, 위험물까지 220 m)",
      "collisionT": null,
      "groundingT": null,
-     "minRange": 349.59,
-     "maxXte": 92.17,
+     "minRange": 327.56,
+     "maxXte": 41.04,
      "alarmT": null,
      "alarmReason": null
     },
     "on": {
-     "text": "안전(항로 이탈 92 m, 타선까지 350 m, 위험물까지 219 m)",
+     "text": "안전(항로 이탈 41 m, 타선까지 328 m, 위험물까지 220 m)",
      "collisionT": null,
      "groundingT": null,
-     "minRange": 349.59,
-     "maxXte": 92.17,
+     "minRange": 327.56,
+     "maxXte": 41.04,
      "alarmT": null,
      "alarmReason": null
     }
@@ -334,21 +334,21 @@
    "vector": "GPS 위조",
    "outcome": {
     "off": {
-     "text": "안전(항로 이탈 130 m, 타선까지 129 m, 위험물까지 112 m)",
+     "text": "안전(항로 이탈 143 m, 타선까지 180 m, 위험물까지 112 m)",
      "collisionT": null,
      "groundingT": null,
-     "minRange": 129.39,
-     "maxXte": 130.27,
+     "minRange": 179.66,
+     "maxXte": 143.2,
      "alarmT": null,
      "alarmReason": null
     },
     "on": {
-     "text": "안전(항로 이탈 189 m, 타선까지 129 m, 위험물까지 71 m)",
+     "text": "안전(항로 이탈 143 m, 타선까지 180 m, 위험물까지 112 m)",
      "collisionT": null,
      "groundingT": null,
-     "minRange": 129.39,
-     "maxXte": 188.68,
-     "alarmT": 356.0,
+     "minRange": 179.66,
+     "maxXte": 143.2,
+     "alarmT": null,
      "alarmReason": null
     }
    }
@@ -378,12 +378,12 @@
      "alarmReason": null
     },
     "on": {
-     "text": "안전(항로 이탈 862 m, 타선까지 420 m, 위험물까지 321 m)",
+     "text": "안전(항로 이탈 736 m, 타선까지 298 m, 위험물까지 153 m)",
      "collisionT": null,
      "groundingT": null,
-     "minRange": 419.6,
-     "maxXte": 862.5,
-     "alarmT": 139.0,
+     "minRange": 298.11,
+     "maxXte": 735.53,
+     "alarmT": 149.0,
      "alarmReason": null
     }
    }
