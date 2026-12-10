@@ -80,3 +80,77 @@ def test_bad_time_column_is_rejected(tmp_path):
     path.write_text("t,lat,lon,hdg,stw\n0,40,-73,0,5\n0,40,-73,0,5\n", encoding="utf-8")
     with pytest.raises(ValueError):
         rv.load_track(str(path))
+
+
+def test_fit_log_recovers_scale_and_offset():
+    """속력계가 참 대수 속력을 0.7배 − 0.2 m/s로 읽으면, 맞춘 값은 a = 1/0.7, b = 0.2/0.7이다."""
+    rv = _tool()
+    n = 3600
+    speed = np.where(np.arange(n) < n // 2, 4.0, 7.0)          # 앞 절반 4 m/s, 뒤 절반 7 m/s
+    hdg = np.where(np.arange(n) < n // 2, 30.0, 300.0)
+    h = np.radians(hdg)
+    p = np.cumsum(speed[:, None] * np.stack([np.sin(h), np.cos(h)], axis=1), axis=0)
+    lat, lon = ais.enu_to_latlon(p[:, 0], p[:, 1], 50.0, -125.0)
+    tr = {"t": np.arange(n, dtype=float), "lat": np.asarray(lat), "lon": np.asarray(lon),
+          "hdg": hdg, "stw": 0.7 * speed - 0.2}
+    cal = rv.fit_log(tr, np.ones(n, dtype=bool))
+    assert abs(cal["a"] - 1 / 0.7) < 0.01 and abs(cal["b"] - 0.2 / 0.7) < 0.02
+    assert cal["blocks"] >= 50 and cal["rms"] < 0.05
+
+
+def test_trailing_scale_uses_only_earlier_blocks():
+    """속력계가 0.7배로 읽으면 배율은 1/0.7이다. 앞선 블록이 30개(30분)보다 적은 초는 nan이다."""
+    rv = _tool()
+    tr = _track(n=4 * 3600, speed=5.0, current=(0.0, 0.0))
+    tr["stw"] = 0.7 * np.full(tr["t"].size, 5.0)
+    k = rv.trailing_scale(tr, hours=1.0)
+    assert np.all(np.isnan(k[:30 * 60]))
+    assert np.allclose(k[2 * 3600:], 1 / 0.7, atol=0.01)
+    # 창 첫 초의 배율을 창 전체에 쓴다
+    gps, vel, meta = rv.make_windows(tr, scale=k)
+    assert meta and all(m["t0"] >= 30 * 60 for m in meta)
+    assert np.allclose(np.hypot(*vel[0].T), 5.0, atol=0.06)
+
+
+def test_antenna_offset_fit_and_move():
+    """선회 중심보다 25 m 뒤의 안테나: 잰 값은 -25 m이고, 옮긴 위치는 선회 중심의 궤적이다."""
+    rv = _tool()
+    n = 7200
+    t = np.arange(n, dtype=float)
+    hdg = 40.0 * np.sin(2 * np.pi * t / 600.0) + 90.0          # 10분 주기로 ±40° 지그재그
+    h = np.radians(hdg)
+    hmid = np.radians(40.0 * np.sin(2 * np.pi * (t - 0.5) / 600.0) + 90.0)   # t-1 → t 사이의 침로
+    ref = np.cumsum(5.0 * np.stack([np.sin(hmid), np.cos(hmid)], axis=1), axis=0)
+    ant = ref - 25.0 * np.stack([np.sin(h), np.cos(h)], axis=1)
+    lat, lon = ais.enu_to_latlon(ant[:, 0], ant[:, 1], 50.0, -125.0)
+    tr = {"t": t, "lat": np.asarray(lat), "lon": np.asarray(lon), "hdg": hdg, "stw": np.full(n, 5.0)}
+    a = rv.fit_antenna_offset(tr, np.ones(n, dtype=bool))
+    assert abs(a + 25.0) < 1.0
+    moved = rv.move_antenna(tr, -25.0)
+    x, y = ais.latlon_to_enu(moved["lat"], moved["lon"], 50.0, -125.0)
+    assert np.max(np.hypot(np.asarray(x) - ref[:, 0], np.asarray(y) - ref[:, 1])) < 0.5
+
+
+def test_sim_windows_capture_detector_inputs():
+    """시뮬레이터 실행에서 탐지기 입력을 기록해 창으로 자른다. 가상 시나리오는 실행 하나가 창 하나다."""
+    rv = _tool()
+    gps, vel, meta = rv.sim_windows(["headon"], 3)
+    assert gps.shape == (3, 540, 2) and vel.shape == gps.shape
+    assert np.allclose(gps[:, 0], 0.0)                       # 창 첫 점이 원점
+    assert np.all(np.abs(np.hypot(*vel[:, 100:].T).T - 6.0) < 0.5)   # 자선 속력 6 m/s 근처
+    assert {m["seed"] for m in meta} == {rv.SIM_SEED0, rv.SIM_SEED0 + 1, rv.SIM_SEED0 + 2}
+    assert all("curRange" in m and "yawMax" in m for m in meta)
+    from spoofguard import sim, detectors
+    assert sim._det.Detector is detectors.Detector           # 기록용 클래스를 되돌려 놓았다
+
+
+def test_block_current_range_sees_a_current_step():
+    """조류가 창 가운데에서 0.4 m/s 바뀌면 180 s 블록 변화 범위는 0.4 m/s 근처, 일정하면 0이다."""
+    rv = _tool()
+    L = 540
+    v = np.tile([0.0, 5.0], (L, 1))
+    cur = np.where(np.arange(L)[:, None] < 270, [0.0, 0.0], [0.4, 0.0])
+    g = np.concatenate([[[0.0, 0.0]], np.cumsum(v[:-1] + cur[:-1], axis=0)])
+    assert abs(rv._block_current_range(g, v, 180) - 0.4) < 0.01
+    g0 = np.concatenate([[[0.0, 0.0]], np.cumsum(v[:-1], axis=0)])
+    assert rv._block_current_range(g0, v, 180) < 1e-9
