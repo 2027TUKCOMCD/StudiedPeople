@@ -5,6 +5,7 @@
 - **리플레이**: 같은 위조 GPS 신호를 받은 무인선박 두 척(탐지기 OFF/ON)을 나란히 재생한다. 타선 여러 척(AIS), 충돌 회피, COLREG 판정, 충돌·좌초 후 처리, 가상 해도(수심·육지·암초·장애물·부표·조류·바람)까지 함께 보여 준다.
 - **탐지 한계 곡선**: 위조 속도와 잡음 시드를 바꿔 수천 번 돌려 탐지기별 탐지율·오경보, 탐지기 유무별 근접 위험 비율을 낸다.
 - **탐지기 5종 비교**: 규칙(보정 전·보정), CUSUM, 결합, ML(로지스틱 회귀)을 같은 오경보 예산·같은 시드로 비교하고 McNemar 짝 비교로 판정한다. 결과는 [docs/detector-comparison.md](docs/detector-comparison.md).
+- **탐지기 플러그인**: 다른 연구자가 자기 탐지기를 클래스 하나로 끼워 내장 탐지기와 같은 시나리오, 시드, 오경보 예산, 경보 뒤 항법, 사고 지표로 비교한다(`python -m spoofguard bench`). 만드는 법과 예제는 [docs/plugins.md](docs/plugins.md).
 - **가상 공격자**: GPS 위조(서서히·점프·가속·흔들기·탐지 회피), GPS 재밍, 재밍 후 위조, AIS 유령 선박 여덟 가지 공격 방식과, 공격 의도를 담은 공격 시나리오 아홉 개. 공격 방식마다 탐지기 5종을 비교했다([docs/attacks.md](docs/attacks.md)).
 - **실제 해역**: NOAA 전자해도(ENC)와 NOAA AIS 실제 기록으로 만든 뉴욕항·금문교 시나리오(시험용, 보정·학습에 쓰지 않음). 덴마크 AIS로 만든 외레순 횡단(`oresund`)은 표본을 다시 배포하지 않아 뷰어에 없고, 표본을 직접 만들어야 로컬에서 돈다. 공개 자료 조사와 만드는 법은 [docs/real-data.md](docs/real-data.md).
 - **실험 자동화**: 설정 파일 하나로 시나리오 × 위조 방식 × 속도 × 시드 × 임계값 × 회피 × 탐지기 조합을 돌리고 CSV·JSON·보고서를 쓴다.
@@ -82,6 +83,7 @@ cd python
 ../.venv/bin/python -m spoofguard compare --seeds 200 -o ../results/compare                  # 탐지기 5종 비교(McNemar) → report.md
 ../.venv/bin/python -m spoofguard compare --scenarios nyc sf -o ../results/compare-real       # 실제 해역에서 시험
 ../.venv/bin/python -m spoofguard attacks --seeds 100 -o ../results/attacks                  # 공격 방식 × 탐지기 평가 → report.md
+../.venv/bin/python -m spoofguard bench --plugin examples/plugins/velocity_consistency.py:VelocityConsistency -o ../results/bench   # 탐지기 플러그인 보정과 비교
 ../.venv/bin/python tools/enc_chart.py --all                                                 # NOAA ENC → 실제 해도(charts/*.json)
 ../.venv/bin/python tools/ais_sample.py nyc_upper_bay                                        # NOAA AIS 일별 파일 → AIS 샘플(samples/*.csv)
 ../.venv/bin/python tools/dma_sample.py oresund_helsingor aisdk-2025-03-12.csv               # 덴마크 AIS 일별 파일 → 로컬 샘플(git·이미지에 넣지 않음)
@@ -118,6 +120,7 @@ SPOOFGUARD_E2E_API=http://127.0.0.1:8791 npx playwright test api.spec   # + 떠 
 | `python/spoofguard/avoidance.py` | COLREG를 따르는 규칙 기반 회피(자선이 믿는 위치 기준) |
 | `python/spoofguard/ais.py`, `samples/` | AIS CSV 읽기(NOAA 형식), 위경도↔ENU, 항적 보간, 가상 AIS 샘플 |
 | `python/spoofguard/detectors.py`, `calibrate.py` | 탐지기(규칙·CUSUM·결합·ML)와 오경보 예산 보정(`detector_params.json`) |
+| `python/spoofguard/plugins.py`, `python/examples/plugins/` | 탐지기 플러그인 인터페이스(관측, 등록, 보정, `bench` 명령)와 예제 플러그인 |
 | `python/spoofguard/ml.py`, `ml_model.json` | ML 탐지기: 60 s 창 특징, 데이터셋, numpy 로지스틱 회귀 학습·추론, 가중치 JSON(서버 DB에 버전으로 등록) |
 | `python/spoofguard/sweep.py` | 탐지 한계 곡선(같은 오경보 예산에서 탐지기별 비교) |
 | `python/spoofguard/attacks.py` | 가상 공격자: 공격 방식 설명, 공격 시나리오(의도를 담은 조합), 공격 방식 × 탐지기 평가. 뷰어 카탈로그 `data/attacks.json` |
@@ -140,7 +143,7 @@ SPOOFGUARD_E2E_API=http://127.0.0.1:8791 npx playwright test api.spec   # + 떠 
 - 해도: 가상 항만 접근 수로(서쪽 해안, 동쪽 섬, 암초 3곳, 침몰선, 양식장, IALA B 부표). 흘수보다 얕거나 장애물 안이면 좌초하고 4 s 시간상수로 멈춘다.
 - 조류: 수로 방향 창조류(가운데 0.35 m/s, 가장자리로 갈수록 약함) + 곶 뒤 소용돌이 + 0.2 m/s 배경 조류와 느린 변동 + 10~50 s 구간 조류 변화(자연 교란). 바람: 평균 9 m/s(300°에서) + 돌풍. 추측항법은 조류와 압류를 모른다. 경보 뒤에는 GPS를 믿던 동안 추정한 겉보기 조류(조류 + 압류)를 더한다.
 - 공격자는 지정한 타선(또는 암초 유도에서는 암초) 반대쪽으로 GPS 위치를 틀어서, 자동항법이 자선을 그쪽으로 끌고 가게 만든다.
-- 탐지기: 규칙(잔차가 임계값을 5초 연속 넘음), CUSUM(겉보기 조류 변화 누적), 결합(둘 중 먼저). 기본은 결합. 임계값은 위조 없는 실행의 오경보 5% 예산으로 보정한다([docs/detector-design.md](docs/detector-design.md)). 실제 해역 뉴욕항, 금문교는 그 해역의 평가 길이로 따로 보정한 값을 쓴다. 경보 후에는 GPS를 버리고, 위조가 시작되기 전으로 추정한 시점의 위치와 겉보기 조류에서 추측항법으로 항해한다([detector-design.md §10](docs/detector-design.md)).
+- 탐지기: 규칙(잔차가 임계값을 5초 연속 넘음), CUSUM(겉보기 조류 변화 누적), 결합(둘 중 먼저). 기본은 결합. 임계값은 위조 없는 실행의 오경보 5% 예산으로 보정한다([docs/detector-design.md](docs/detector-design.md)). 실제 해역 뉴욕항, 금문교는 그 해역의 평가 길이로 따로 보정한 값을 쓴다. 경보 후에는 GPS를 버리고, 위조가 시작되기 전으로 추정한 시점의 위치와 겉보기 조류에서 추측항법으로 항해한다([detector-design.md §10](docs/detector-design.md)). 경보 없이 GPS가 끊기면 탐지 필터의 조류 지연을 뺀 위치에서 추측항법을 시작한다(§11.6).
 - 교란 프로필: 시연용 고정(`fixed`)과 평가용 무작위(`random`: 조류·변화 구간·GPS 튐·센서 오차·위조 시작과 방향을 시드마다 뽑음). 탐지 한계 곡선과 보정은 무작위 프로필을 쓴다.
 - 충돌 회피: 안전 거리 220 m, 300 s 안의 위험만 본다. 자선의 위치와 대지침로·속력(30 s 위치 변화)은 **자선이 믿는 값**을 쓰므로 위조되면 회피도 속는다. 타선은 피하지 않고, 타선의 이동 방향은 AIS COG를 쓴다.
   GPS 잡음만으로 움직이지 않도록, 위협이 TCPA에 비례한 여유(0.2 m/s × TCPA)를 둬도 남거나 항로 침로로 예측해도 남고 그 상태가 10 s 이어질 때만 시작한다. TCPA 120 s 안에서는 DCPA 150 m 안일 때만 새로 시작한다(늦은 변침은 타선 선수로 파고든다).
