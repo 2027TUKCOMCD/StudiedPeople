@@ -83,7 +83,7 @@ def _min_rate(detect, rates):
 
 def _per_hour(p, run_s):
     """실행(평균 run_s초)당 오경보 비율 → 시간당 오경보 횟수(포아송 근사)."""
-    return None if p is None or p >= 1.0 else round(-math.log(1.0 - p) / (run_s / 3600.0), 2)
+    return None if p is None or p >= 1.0 else round(-math.log(1.0 - p) / (run_s / 3600.0), 2) + 0.0   # -0 → 0
 
 
 def run_compare(seeds=200, scenarios=None, rates=RATES, variants=VARIANTS, avoidance=True, profile="random",
@@ -123,6 +123,10 @@ def run_compare(seeds=200, scenarios=None, rates=RATES, variants=VARIANTS, avoid
         acc["jump_det"].append(jdet)
         acc["jump_delay"].append(np.where(jdet, (jump["alarm_t"] - jump["spoof_start"]).reshape(nv, s), np.nan))
         for j, v in enumerate(variants):
+            if detectors.plugins_is(v["detector"]):   # 플러그인: 그 플러그인의 임계값만
+                used = {"threshold": float(vr["rule_threshold"][j])}
+                v.setdefault("byScenario", {})[scn] = used
+                continue
             used = {"threshold": round(float(vr["rule_threshold"][j]), 2), "h": round(float(vr["cusum_h"][j]), 2)}
             if v["detector"] == "ml":
                 used["z"] = round(float(detectors.params_for(scn)["ml"]["z"]), 3)
@@ -267,7 +271,7 @@ def report_md(res):
     lab = {v["id"]: v["label"] for v in vs}
     over = {v["id"]: v.get("overBudget", False) for v in vs}
     L = []
-    L.append("# 탐지기 5종 비교 보고서\n")
+    L.append(f"# 탐지기 {len(vs)}종 비교 보고서\n")
     L.append(f"- 생성: {m['createdAt']} · 소요 {m['seconds']}초 · 실행 {m['runs']:,}개")
     L.append(f"- 시나리오: {', '.join(m['scenarioLabels'])} · 시나리오마다 시드 {m['seeds']}개({m['seed0']}~)")
     L.append(f"- 교란: {'평가용 무작위' if m['profile'] == 'random' else '시연용 고정'} · 회피 {'켬' if m['avoidance'] else '끔'}"
@@ -292,6 +296,8 @@ def report_md(res):
             cfg = f"h {v['h']}"
         elif v["detector"] == "fused":
             cfg = f"{v['threshold']} m · h {v['h']}"
+        elif detectors.plugins_is(v["detector"]):
+            cfg = f"임계값 {v['threshold']:.4g}"
         else:
             cfg = f"{v['threshold']} m"
         i0 = rates.index(r0) if r0 in rates else None

@@ -83,6 +83,10 @@ def limit_curve(scenario="headon", seeds=40, rates=RATES, avoidance=True, profil
     fa_hits = ~np.isnan(clean["alarm_t"])
     false_alarm = fa_hits.mean(axis=1)
     for j, v in enumerate(variants):
+        if detectors.plugins_is(v["detector"]):   # 플러그인: 임계값만(단위는 플러그인 점수)
+            v["threshold"] = float(vr["rule_threshold"][j])
+            v.pop("h", None)
+            continue
         v["threshold"] = round(float(vr["rule_threshold"][j]), 2)
         v["h"] = round(float(vr["cusum_h"][j]), 2)
         if v["detector"] == "ml":

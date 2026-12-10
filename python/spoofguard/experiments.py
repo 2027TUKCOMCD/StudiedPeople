@@ -128,10 +128,10 @@ def _accepted_kwargs() -> set:
 
 def _detector_types() -> dict:
     try:
-        from .detectors import TYPES
+        from .detectors import all_types
     except Exception:  # 탐지기 모듈이 없는 예전 시뮬레이터
         return {"rule": "규칙 기반"}
-    return TYPES
+    return all_types()   # 내장 탐지기와 등록된 플러그인(plugins.py)
 
 
 def _base_threshold(detector_type=None, scenario=None) -> float:

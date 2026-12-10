@@ -310,7 +310,8 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
     """실행 여러 개를 한꺼번에 계산한다.
 
     rates, seed_idx, detector_on, threshold, avoidance, detector, cusum_h는 실행마다 값을 하나씩 갖는
-    1차원 배열(또는 스칼라). detector는 "rule" | "cusum" | "fused" | "ml", threshold는 규칙 임계값(m),
+    1차원 배열(또는 스칼라). detector는 "rule" | "cusum" | "fused" | "ml" 또는 등록된 플러그인 이름(plugins.py),
+    threshold는 규칙 임계값(m, 플러그인이면 그 플러그인의 임계값),
     cusum_h는 CUSUM 경보 기준이며 None·nan이면 보정값(detector_params.json)을 쓴다.
     seed_idx는 noise의 첫 번째 축 인덱스다. 실행 길이는 noise의 스텝 수로 정해진다(run_steps).
     record=True면 매 스텝의 상태와 실행별 사건 목록도 돌려준다.
@@ -361,7 +362,7 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
     hz_prev = np.full(r, -1)
     # 임계값: 해역별로 다시 보정한 실제 해역은 그 값, 아니면 가상 시나리오 보정값(detectors.params_for)
     det = _det.Detector(r, detector, det_on, threshold, cusum_h, params=_det.params_for(scenario), dt=DT,
-                        features=features)
+                        features=features, scenario=scenario)
     feat_rec = [] if features else None
     collision_t = np.full(r, np.nan)
     collision_target = np.full(r, -1)
@@ -624,12 +625,15 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
         "rule_stat_max": det.rule_stat_max,
         "cusum_stat_max": det.cusum_stat_max,
         "ml_stat_max": det.ml_stat_max,
+        "plugin_stat_max": det.plugin_stat_max,
+        "plugin_threshold": det.plugin_threshold,
         "reacq_alarm": det.reacq_alarm,
         "reacq_jump": det.reacq_jump,
         "spoof_offset": spoof_offset,        # 끝났을 때 GPS를 옮겨 놓은 거리(m)
         "gps_lost_s": gps_lost_s,
-        "rule_threshold": det.rule_threshold,
-        "cusum_h": det.cusum_h,
+        # 실행이 실제로 쓴 임계값. 플러그인 실행은 그 플러그인의 임계값이고 CUSUM h는 없다(nan)
+        "rule_threshold": np.where(det.kind == _det.PLUGIN, det.plugin_threshold, det.rule_threshold),
+        "cusum_h": np.where(det.kind == _det.PLUGIN, np.nan, det.cusum_h),
         "collision_t": collision_t,
         "collision_target": collision_target,
         "min_range": min_range,
@@ -696,8 +700,8 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
         raise ValueError(f"알 수 없는 공격 방식: {spoof_type} ({', '.join(SPOOF_TYPES)} 중 하나)")
     targets_meta = trk["meta"] + ([dict(GHOST_META)] if spoof_type == "ais_ghost" else [])
     ids = [m["id"] for m in targets_meta]
-    if detector not in _det.TYPES:
-        raise ValueError(f"알 수 없는 탐지기: {detector} ({', '.join(_det.TYPES)} 중 하나)")
+    if not _det.known_kind(detector):
+        raise ValueError(f"알 수 없는 탐지기: {detector} ({', '.join(_det.all_types())} 중 하나)")
     if profile not in PROFILES:
         raise ValueError(f"알 수 없는 교란 프로필: {profile} (fixed, random 중 하나)")
     noise = make_noise([seed], n_steps, profile)
@@ -825,12 +829,14 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
             "targets": targets_meta,
             "profile": profile,
             "thresholds": {"collision": COLLISION_M, "danger": DANGER_M, "residual": thr},
-            "detector": {"type": detector, "label": _det.TYPES[detector],
+            "detector": {"type": detector, "label": _det.all_types()[detector],
                          "gain": _det.BASE["gain"], "holdSteps": _det.BASE["hold_steps"],
                          "ruleThreshold": thr, "cusumH": h, "delta": _det.BASE["delta"],
                          "tauSlow": _det.BASE["tau_slow"], "falseAlarmBudget": _det.PARAMS.get("budget"),
                          "calibration": _det.params_for(scenario).get("region") or "core",
-                         **(_ml_meta(scenario) if detector == "ml" else {})},
+                         **(_ml_meta(scenario) if detector == "ml" else {}),
+                         **({"plugin": True, "pluginThreshold": _num(res["plugin_threshold"][1])}
+                            if detector not in _det.TYPES else {})},
             "avoidance": {"enabled": avoidance, "dSafe": D_SAFE},
             "spoof": {"type": spoof_type, "label": SPOOF_TYPES[spoof_type], "rate": rate,
                       "start": spoof_start, "targetId": trk["aim"]["target"], "hazardId": trk["aim"].get("hazard"),
