@@ -8,6 +8,8 @@ SCS 원자료는 센서 문장마다 파일이 따로 있고, 한 줄이 "수신
   옆 방향 대수 속도는 stw_tr 열(m/s, 우현 +)에 따로 적는다. real_validate는 쓰지 않는다.
 
 NMEA 검사합이 틀린 줄, 위치 품질이 0인 GGA, 주변 2 s 안에 값이 없는 초는 빈칸으로 둔다.
+검사합이 아예 없는 문장(예: 고든 건터호 자이로의 `$HEHDT,273.5,T`)은 쓰되 따로 센다.
+HDT는 끝 필드가 T(진방위)일 때만 쓴다.
 출력 열: t(첫 초부터 s), utc, lat, lon, hdg(도), stw(m/s), stw_tr(m/s).
 
     cd python && ../.venv/bin/python -I tools/scs_nav.py <원자료 파일...> -o track.csv
@@ -28,8 +30,11 @@ MAX_GAP = 2.0     # 보간할 때 앞뒤 값 사이의 최대 간격(s)
 
 
 def _checksum_ok(sentence):
-    if not sentence.startswith("$") or "*" not in sentence:
+    """검사합이 맞으면 True, 틀리면 False, 검사합이 없으면 None."""
+    if not sentence.startswith("$"):
         return False
+    if "*" not in sentence:
+        return None
     body, _, cs = sentence[1:].partition("*")
     x = 0
     for ch in body:
@@ -66,9 +71,11 @@ def _gga_epoch(hhmmss, recv):
 
 
 def read_scs(paths):
-    """원자료 파일들 → {"gga": [(t, lat, lon)], "hdt": [(t, hdg)], "vbw": [(t, stw, stw_tr)]}와 버린 줄 수."""
+    """원자료 파일들 → ({"gga": [(t, lat, lon)], "hdt": [(t, hdg)], "vbw": [(t, stw, stw_tr)]}, 버린 줄 수,
+    검사합이 없는 줄 수)."""
     out = {"gga": [], "hdt": [], "vbw": []}
     bad = 0
+    unchecked = 0
     for path in paths:
         with open(path, encoding="utf-8-sig", errors="replace") as f:
             for line in f:
@@ -76,7 +83,8 @@ def read_scs(paths):
                 if len(parts) < 3 or not parts[0][:1].isdigit():
                     continue
                 sentence = parts[2].strip()
-                if not _checksum_ok(sentence):
+                cs = _checksum_ok(sentence)
+                if cs is False:
                     bad += 1
                     continue
                 try:
@@ -89,15 +97,17 @@ def read_scs(paths):
                         out["gga"].append((_gga_epoch(fields[1], recv), _deg(fields[2], fields[3]),
                                            _deg(fields[4], fields[5])))
                     elif kind == "HDT":
-                        if fields[1]:
+                        if fields[1] and fields[2] == "T":
                             out["hdt"].append((recv, float(fields[1]) % 360.0))
                     elif kind == "VBW":
                         if fields[3] == "A" and fields[1]:
                             tr = float(fields[2]) * KNOT if fields[2] else float("nan")
                             out["vbw"].append((recv, float(fields[1]) * KNOT, tr))
+                    if cs is None:
+                        unchecked += 1
                 except (ValueError, IndexError):
                     bad += 1
-    return out, bad
+    return out, bad, unchecked
 
 
 def _interp(grid, t, v, period=None):
@@ -162,13 +172,13 @@ def main(argv=None):
     ap.add_argument("files", nargs="+", help="SCS RAW 파일(GGA, HDT, VBW 문장)")
     ap.add_argument("-o", "--out", required=True, help="출력 CSV")
     args = ap.parse_args(argv)
-    rec, bad = read_scs(args.files)
+    rec, bad, unchecked = read_scs(args.files)
     track = to_track(rec)
     write_csv(track, args.out)
     n = track["epoch"].size
     cov = {k: float(np.isfinite(track[k]).mean()) for k in ("lat", "hdg", "stw")}
     print(f"{args.out}: {n} s ({n / 3600:.1f} h), GGA {len(rec['gga'])}, HDT {len(rec['hdt'])}, "
-          f"VBW {len(rec['vbw'])}, 버린 줄 {bad}, 채운 비율 위치 {cov['lat']:.1%}, 침로 {cov['hdg']:.1%}, "
+          f"VBW {len(rec['vbw'])}, 버린 줄 {bad}, 검사합 없는 줄 {unchecked}, 채운 비율 위치 {cov['lat']:.1%}, 침로 {cov['hdg']:.1%}, "
           f"속력 {cov['stw']:.1%}", file=sys.stderr)
 
 

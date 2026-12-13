@@ -1,4 +1,4 @@
-"""NOAA SCS 원자료 파서(tools/scs_nav.py): 검사합, 자정 넘김, 상태 V, 1 Hz 보간."""
+"""NOAA SCS 원자료 파서(tools/scs_nav.py): 검사합, 검사합 없는 문장, 자정 넘김, 상태 V, 1 Hz 보간."""
 import csv
 import importlib.util
 import os
@@ -56,8 +56,9 @@ def _files(tmp_path):
 
 def test_parse_and_resample(tmp_path):
     sn = _tool()
-    rec, bad = sn.read_scs(_files(tmp_path))
+    rec, bad, unchecked = sn.read_scs(_files(tmp_path))
     assert bad == 1                                   # 검사합이 틀린 GGA 한 줄
+    assert unchecked == 0
     assert len(rec["gga"]) == 5 and len(rec["hdt"]) == 5 and len(rec["vbw"]) == 4   # 상태 V는 뺀다
     tr = sn.to_track(rec)
     assert tr["epoch"].size == 5                      # 23:59:58 ~ 00:00:02, 자정을 넘어도 이어진다
@@ -79,7 +80,7 @@ def test_parse_and_resample(tmp_path):
 
 def test_csv_round_trip_with_real_validate(tmp_path):
     sn = _tool()
-    rec, _ = sn.read_scs(_files(tmp_path))
+    rec, _, _ = sn.read_scs(_files(tmp_path))
     out = tmp_path / "track.csv"
     sn.write_csv(sn.to_track(rec), str(out))
     with open(out, encoding="utf-8") as f:
@@ -92,3 +93,19 @@ def test_csv_round_trip_with_real_validate(tmp_path):
     spec.loader.exec_module(rv)
     tr = rv.load_track(str(out))
     assert tr["t"].size == 5 and np.isnan(tr["stw"][4])
+
+
+def test_sentences_without_checksum(tmp_path):
+    """검사합이 없는 문장은 쓰고 따로 센다. 검사합이 틀린 줄과 끝 필드가 T가 아닌 HDT는 버린다."""
+    sn = _tool()
+    p = tmp_path / "HEHDT.RAW.log"
+    _write(p, "HEHDT", [("2025-10-01T00:00:00.1Z", "$HEHDT,273.5,T"),
+                        ("2025-10-01T00:00:00.6Z", "$HEHDT,274.0,T"),
+                        ("2025-10-01T00:00:01.1Z", "$HEHDT,275.0,T*00"),     # 검사합이 틀림
+                        ("2025-10-01T00:00:01.6Z", "$HEHDT,276.0"),          # 끝 필드가 없음
+                        ("2025-10-01T00:00:02.1Z", "$HEHDT,276.5,M"),        # 진방위가 아님
+                        ("2025-10-01T00:00:02.6Z", _nmea("HEHDT,277.0,T"))])
+    rec, bad, unchecked = sn.read_scs([str(p)])
+    assert [h for _, h in rec["hdt"]] == [273.5, 274.0, 277.0]
+    assert bad == 2                                   # 검사합이 틀린 줄, 필드가 모자란 줄
+    assert unchecked == 3                             # 검사합이 없는 줄(쓰지 않은 M 줄 포함)
