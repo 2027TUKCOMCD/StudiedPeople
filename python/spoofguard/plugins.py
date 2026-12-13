@@ -265,8 +265,11 @@ def calibrate(name, budget=None, seeds=None, profile="random", avoidance=True, r
 
 
 def bench(specs, seeds=40, outdir="results/bench", scenarios=None, params_path=None, calibrate_seeds=None,
-          regions=None, region_seeds=None, budget=None, quiet=False):
-    """플러그인을 불러와 보정하고, 내장 탐지기와 같은 시드로 비교한 결과를 outdir에 쓴다."""
+          regions=None, region_seeds=None, budget=None, quiet=False, profile="random"):
+    """플러그인을 불러와 보정하고, 내장 탐지기와 같은 시드로 비교한 결과를 outdir에 쓴다.
+
+    profile은 교란 프로필이다. 플러그인은 그 프로필로 보정하고, 내장 탐지기는 그 프로필의 보정값을 쓴다.
+    """
     from . import compare, ml
     from .sweep import VARIANTS
 
@@ -285,8 +288,8 @@ def bench(specs, seeds=40, outdir="results/bench", scenarios=None, params_path=N
         else:
             if not quiet:
                 print(f"  {n}: 보정 중", file=sys.stderr)
-            cal_out[n] = calibrate(n, budget=budget, seeds=calibrate_seeds, regions=regions, region_seeds=region_seeds,
-                                   quiet=quiet)
+            cal_out[n] = calibrate(n, budget=budget, seeds=calibrate_seeds, profile=profile, regions=regions,
+                                   region_seeds=region_seeds, quiet=quiet)
     os.makedirs(outdir, exist_ok=True)
     with open(os.path.join(outdir, "plugin_params.json"), "w", encoding="utf-8") as fh:
         json.dump(cal_out, fh, ensure_ascii=False, indent=1)
@@ -294,7 +297,7 @@ def bench(specs, seeds=40, outdir="results/bench", scenarios=None, params_path=N
     builtin = VARIANTS if ml.load_model() is not None else [v for v in VARIANTS if v["detector"] != "ml"]
     variants = list(builtin) + [{"id": n, "label": f"{get(n).label or n} (플러그인, 보정)", "detector": n}
                                 for n in names]
-    res = compare.run_compare(seeds, scenarios, variants=variants, quiet=quiet)
+    res = compare.run_compare(seeds, scenarios, variants=variants, profile=profile, quiet=quiet)
     compare.write_outputs(res, outdir)
     return {"params": cal_out, "compare": res, "outdir": outdir}
 
@@ -313,12 +316,14 @@ def main(argv=None):
     ap.add_argument("--regions", nargs="*", default=None, help="따로 보정할 실제 해역(기본 nyc sf, 빈 값이면 하지 않음)")
     ap.add_argument("--region-seeds", type=int, default=None, help="해역 보정 시드 수(기본 2000)")
     ap.add_argument("--budget", type=float, default=None, help="오경보 예산(기본: 내장 탐지기와 같은 값)")
+    ap.add_argument("--profile", choices=["random", "channel"], default="random",
+                    help="교란 프로필. channel이면 플러그인도 그 프로필로 보정하고 내장 탐지기는 profiles.channel 값을 쓴다")
     ap.add_argument("-o", "--out", default="results/bench", help="출력 디렉터리")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)
     out = bench(a.plugin, seeds=a.seeds, outdir=a.out, scenarios=a.scenarios, params_path=a.params,
                 calibrate_seeds=a.calibrate_seeds, regions=a.regions, region_seeds=a.region_seeds, budget=a.budget,
-                quiet=a.quiet)
+                quiet=a.quiet, profile=a.profile)
     if not a.quiet:
         print(f"{out['outdir']}에 report.md, summary.csv, mcnemar.csv, compare.json, plugin_params.json을 썼습니다",
               file=sys.stderr)
