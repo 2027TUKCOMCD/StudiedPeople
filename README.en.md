@@ -13,6 +13,7 @@ Most detailed documents in `docs/` are in Korean. This file gives the main facts
 - Detector comparison: it compares a rule detector (before and after calibration), a CUSUM detector, a fused detector, and an ML detector (logistic regression). All detectors use the same false-alarm budget and the same seeds. Paired McNemar tests decide which detector is better. Results: [docs/detector-comparison.md](docs/detector-comparison.md).
 - Detector plug-ins: other researchers can add their own detector as one Python class. The `bench` command compares it with the built-in detectors under the same scenarios, seeds, false-alarm budget, post-alarm navigation, and accident metrics. Guide and example: [docs/plugins.md](docs/plugins.md).
 - Baseline detector: a Kalman filter innovation test (the standard method in the literature) is included as a plug-in (`spoofguard.baselines`). It is compared with the built-in detectors under the same conditions. Results: [docs/detector-design.md §13](docs/detector-design.md) (in Korean).
+- Sensitivity analysis: the tool changes one setting at a time (speed log, gyro, GPS noise, and current). It shows how much the results depend on the simulator's assumptions (`tools/sensitivity.py`). Results: [docs/detector-design.md §14](docs/detector-design.md) (in Korean).
 - Simulated attacker: eight attack types. They are GPS spoofing (slow drift, jump, accelerating drift, oscillation, detector-aware drift), GPS jamming, jamming followed by spoofing, and a fake AIS ship. Nine attack scenarios give each attack a goal, for example a collision or a grounding. Results: [docs/attacks.md](docs/attacks.md).
 - Real waters: scenarios for New York Upper Bay and the Golden Gate use NOAA electronic charts (ENC) and real NOAA AIS records. These scenarios are for testing only. Calibration and training do not use them. An Øresund crossing scenario uses Danish Maritime Authority AIS data. The sample is not in this repository, so you must build it yourself. Details: [docs/real-data.md](docs/real-data.md).
 - Measured voyage check: a 52-hour record from the NOAA ship Oscar Dyson (GNSS, gyro, and speed log) tests the detectors. Fast current changes in narrow channels gave the CUSUM and ML detectors 19 to 22% false alarms with the default thresholds. A separate narrow-channel noise profile (`channel`) adds these changes and has its own thresholds. The cost is lower detection of slow spoofing. Details: [docs/real-data.md §7](docs/real-data.md) and [docs/detector-design.md §12](docs/detector-design.md) (Korean).
@@ -76,6 +77,8 @@ Run these commands in the `python/` folder after you install the requirements.
 ../.venv/bin/python -m spoofguard attacks --seeds 100 -o ../results/attacks                # evaluate attack types
 ../.venv/bin/python -m spoofguard bench --plugin examples/plugins/velocity_consistency.py:VelocityConsistency -o ../results/bench
 ../.venv/bin/python -m spoofguard bench --plugin spoofguard.baselines:KalmanNis --seeds 200 -o ../results/bench-kf/random
+../.venv/bin/python tools/sensitivity.py run --profile random -o ../results/sensitivity
+../.venv/bin/python tools/sensitivity.py report ../results/sensitivity
 ../.venv/bin/python -m spoofguard precompute ../data                                        # rebuild the viewer data
 ```
 

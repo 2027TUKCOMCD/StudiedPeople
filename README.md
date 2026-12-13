@@ -9,6 +9,7 @@
 - **탐지기 5종 비교**: 규칙(보정 전·보정), CUSUM, 결합, ML(로지스틱 회귀)을 같은 오경보 예산·같은 시드로 비교하고 McNemar 짝 비교로 판정한다. 결과는 [docs/detector-comparison.md](docs/detector-comparison.md).
 - **탐지기 플러그인**: 다른 연구자가 자기 탐지기를 클래스 하나로 끼워 내장 탐지기와 같은 시나리오, 시드, 오경보 예산, 경보 뒤 항법, 사고 지표로 비교한다(`python -m spoofguard bench`). 만드는 법과 예제는 [docs/plugins.md](docs/plugins.md).
 - **기준 탐지기**: 문헌의 표준 방법인 칼만 필터 혁신 검정을 플러그인으로 넣어 같은 조건으로 비교했다(`spoofguard.baselines`). 결과는 [docs/detector-design.md §13](docs/detector-design.md).
+- **민감도 분석**: 속력계, 자이로, GPS 잡음과 조류 설정을 하나씩 바꿔, 결과가 시뮬레이터의 가정에 얼마나 기대는지 쟀다(`tools/sensitivity.py`). 결과는 [docs/detector-design.md §14](docs/detector-design.md).
 - **가상 공격자**: GPS 위조(서서히·점프·가속·흔들기·탐지 회피), GPS 재밍, 재밍 후 위조, AIS 유령 선박 여덟 가지 공격 방식과, 공격 의도를 담은 공격 시나리오 아홉 개. 공격 방식마다 탐지기 5종을 비교했다([docs/attacks.md](docs/attacks.md)).
 - **실제 해역**: NOAA 전자해도(ENC)와 NOAA AIS 실제 기록으로 만든 뉴욕항·금문교 시나리오(시험용, 보정·학습에 쓰지 않음). 덴마크 AIS로 만든 외레순 횡단(`oresund`)은 표본을 다시 배포하지 않아 뷰어에 없고, 표본을 직접 만들어야 로컬에서 돈다. 공개 자료 조사와 만드는 법은 [docs/real-data.md](docs/real-data.md).
 - **실측 항해 기록 검증**: NOAA 조사선 오스카 다이슨호의 52시간 기록(GNSS, 자이로, 속력계)으로 탐지기를 검증했다. 좁은 수로의 빠른 조류 변화 때문에 기본 보정값으로는 CUSUM과 ML의 오경보가 19~22%였다. 그래서 그 변화를 넣은 좁은 수로 교란 프로필(`channel`)과 보정값을 따로 둔다. 결과와 대가(느린 위조 탐지가 줄어듦)는 [docs/real-data.md §7](docs/real-data.md)과 [docs/detector-design.md §12](docs/detector-design.md).
@@ -91,6 +92,8 @@ cd python
 ../.venv/bin/python -m spoofguard attacks --seeds 100 -o ../results/attacks                  # 공격 방식 × 탐지기 평가 → report.md
 ../.venv/bin/python -m spoofguard bench --plugin examples/plugins/velocity_consistency.py:VelocityConsistency -o ../results/bench   # 탐지기 플러그인 보정과 비교
 ../.venv/bin/python -m spoofguard bench --plugin spoofguard.baselines:KalmanNis --seeds 200 -o ../results/bench-kf/random   # 기준 탐지기(칼만 필터 혁신 검정)와 비교
+../.venv/bin/python tools/sensitivity.py run --profile random -o ../results/sensitivity        # 민감도 분석(설정 묶음마다 JSON)
+../.venv/bin/python tools/sensitivity.py report ../results/sensitivity                         # 묶음 JSON → report.md, summary.csv
 ../.venv/bin/python tools/enc_chart.py --all                                                 # NOAA ENC → 실제 해도(charts/*.json)
 ../.venv/bin/python tools/ais_sample.py nyc_upper_bay                                        # NOAA AIS 일별 파일 → AIS 샘플(samples/*.csv)
 ../.venv/bin/python tools/dma_sample.py oresund_helsingor aisdk-2025-03-12.csv               # 덴마크 AIS 일별 파일 → 로컬 샘플(git·이미지에 넣지 않음)
@@ -129,6 +132,7 @@ SPOOFGUARD_E2E_API=http://127.0.0.1:8791 npx playwright test api.spec   # + 떠 
 | `python/spoofguard/detectors.py`, `calibrate.py` | 탐지기(규칙·CUSUM·결합·ML)와 오경보 예산 보정(`detector_params.json`) |
 | `python/spoofguard/plugins.py`, `python/examples/plugins/` | 탐지기 플러그인 인터페이스(관측, 등록, 보정, `bench` 명령)와 예제 플러그인 |
 | `python/spoofguard/baselines.py`, `python/tools/tune_baseline.py` | 기준 탐지기(칼만 필터 혁신 검정) 플러그인과 그 설계값을 고르는 도구 |
+| `python/tools/sensitivity.py` | 민감도 분석: 센서와 조류 설정을 하나씩 바꿔 고정 임계값과 재보정 임계값으로 탐지기를 비교 |
 | `python/spoofguard/ml.py`, `ml_model.json` | ML 탐지기: 60 s 창 특징, 데이터셋, numpy 로지스틱 회귀 학습·추론, 가중치 JSON(서버 DB에 버전으로 등록) |
 | `python/spoofguard/sweep.py` | 탐지 한계 곡선(같은 오경보 예산에서 탐지기별 비교) |
 | `python/spoofguard/attacks.py` | 가상 공격자: 공격 방식 설명, 공격 시나리오(의도를 담은 조합), 공격 방식 × 탐지기 평가. 뷰어 카탈로그 `data/attacks.json` |
