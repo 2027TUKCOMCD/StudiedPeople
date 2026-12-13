@@ -20,6 +20,7 @@ GPS가 끊기면(재밍, 측정이 nan) 그동안은 추측항법에 기준 조�
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 
@@ -126,6 +127,17 @@ def load_params(path=PARAMS_FILE):
 
 
 PARAMS = load_params()
+
+
+@contextlib.contextmanager
+def use_params(params):
+    """보정값(PARAMS)을 잠시 바꾼다. 민감도 분석이 바뀐 교란에서 다시 보정한 값으로 비교할 때 쓴다(tools/sensitivity.py)."""
+    global PARAMS
+    old, PARAMS = PARAMS, params
+    try:
+        yield params
+    finally:
+        PARAMS = old
 
 
 def params_for(scenario=None, params=None, profile=None):

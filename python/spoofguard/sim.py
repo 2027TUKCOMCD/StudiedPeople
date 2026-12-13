@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import math
 
 import numpy as np
@@ -89,7 +90,9 @@ RANDOM_PROFILE = {
     "glitch_len": (2, 8),        # s
     "glitch_mag": (10.0, 40.0),  # m
     "gyro_bias": 1.0,            # 도, U(-이 값, 이 값)
+    "gyro_noise": 0.3,           # 도, 자이로 백색 잡음 표준편차
     "log_scale": 0.03,           # 속력계 눈금 오차 U(-이 값, 이 값)
+    "log_noise": 0.05,           # m/s, 속력계 백색 잡음 표준편차
     "spoof_t0": (60.0, 240.0),   # 위조 시작 s
     "wind_max": 14.0,            # 평균 풍속 U(0, 이 값) m/s, 방향은 아무 쪽
     "gust": (0.5, 2.5),          # 돌풍 세기(m/s)
@@ -107,6 +110,26 @@ RANDOM_PROFILE = {
 # 보정값은 detector_params.json의 profiles.channel에 따로 둔다(calibrate --profile channel).
 CHANNEL_PROFILE = {**RANDOM_PROFILE, "shift_prob": 0.5}
 PROFILES = {"fixed": "시연용 고정 교란", "random": "평가용 무작위 교란", "channel": "좁은 수로 교란(무작위 + 수로 조류 바뀜)"}
+PROFILE_VALUES = {"random": RANDOM_PROFILE, "channel": CHANNEL_PROFILE}
+
+
+@contextlib.contextmanager
+def profile_overrides(profile, **values):
+    """무작위 교란 프로필(random, channel)의 값을 잠시 바꾼다. 민감도 분석(tools/sensitivity.py)이 쓴다.
+
+    없는 키는 KeyError다. with 블록 안에서 만든 잡음(make_noise)만 바뀐 값을 쓰고, 블록을 나가면 원래 값으로 돌아간다.
+    값의 범위만 바꾸면 시드마다 뽑는 난수 개수가 같아서, 같은 시드의 다른 교란은 그대로다.
+    """
+    rp = PROFILE_VALUES[profile]
+    unknown = sorted(set(values) - set(rp))
+    if unknown:
+        raise KeyError(f"교란 프로필에 없는 값: {', '.join(unknown)}")
+    old = {k: rp[k] for k in values}
+    rp.update(values)
+    try:
+        yield rp
+    finally:
+        rp.update(old)
 
 
 def run_steps(scenario):
@@ -313,8 +336,8 @@ def _make_noise_random(seeds, n_steps, profile="random"):
         "profile": profile,
         "current": current,
         "gps": gps,
-        "hdg": gyro_bias[:, None] + 0.3 * g[:, :, 6],
-        "spd": OWN_SPEED * log_err[:, None] + 0.05 * g[:, :, 7],
+        "hdg": gyro_bias[:, None] + rp["gyro_noise"] * g[:, :, 6],
+        "spd": OWN_SPEED * log_err[:, None] + rp["log_noise"] * g[:, :, 7],
         "spoof_t0": np.round(spoof_t0),
         "spoof_ang": spoof_ang,
         "natural": natural,
