@@ -134,6 +134,22 @@ res = sim.run_batch("headon", "drift", 0.5, np.arange(10), True, noise, detector
 - 스텝 간격은 1 s다. 더 빠른 센서 자료(10 Hz 자이로 등)는 이 관측에 없다.
 - ML 플러그인을 학습시키는 데이터셋 도구는 내장 ML 전용이다(`python -m spoofguard ml dataset`). 플러그인은 자기 학습 자료를 따로 만든다. 학습에는 튜닝 시드 구간을 쓴다.
 
+## 기준 탐지기
+
+`spoofguard.baselines`에는 문헌의 표준 방법인 칼만 필터 혁신 검정이 플러그인으로 들어 있다. 두 클래스가 있다.
+
+- `KalmanNis`(`kfnis`): 평가용 무작위 교란(`random`)에 맞춘 설계값.
+- `KalmanNisChannel`(`kfnis_ch`): 좁은 수로 교란(`channel`)에 맞춘 설계값.
+
+방법, 설계값을 고른 방식, 결과는 [detector-design.md §13](detector-design.md)에 있다.
+
+```bash
+python -m spoofguard bench --plugin spoofguard.baselines:KalmanNis --seeds 200 -o ../results/bench-kf/random
+python -m spoofguard bench --plugin spoofguard.baselines:KalmanNisChannel --profile channel --seeds 200 -o ../results/bench-kf/channel
+```
+
+`--profile channel`을 주면 플러그인을 `channel` 교란으로 보정하고, 내장 탐지기는 `profiles.channel` 보정값을 쓴다. 기본값은 `random`이다.
+
 ## 예제 플러그인의 결과
 
 2026-12-10에 위 명령으로 잰 값이다(보정 1분, 비교 13초).

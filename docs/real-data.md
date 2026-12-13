@@ -342,6 +342,21 @@ curl -sSfL http://aisdata.ais.dk/aisdk-2025-03-12.zip | bsdtar -xOf - | ../.venv
 2. 대가는 느린 위조다. 0.5 m/s 탐지율이 CUSUM 92% → 25%, ML 85% → 15%로 떨어진다. 1 m/s는 CUSUM과 ML이 94~99%로 거의 그대로다(core, 뉴욕항 값).
 3. 같은 시뮬레이터 비교에서도 0.3~0.8 m/s 탐지가 CUSUM 89% → 39%, ML 79% → 29%로 줄었다. 이 해역 같은 수로에서는 GPS, 속력계, 자이로만으로 0.8 m/s 아래의 위조와 조류 변화를 가르기 어렵다.
 
+### 기준 탐지기(칼만 필터 혁신 검정)
+
+같은 창에 문헌의 표준 방법인 칼만 필터 혁신 검정도 돌렸다(2026-12-13, [detector-design.md §13](detector-design.md)). 프로필마다 설계값과 임계값이 다르다. 탐지율은 0.5 / 0.8 / 1.0 m/s 순서다.
+
+| 임계값 | 칼만 필터 |
+|---|---|
+| `random`, core | 14.0%, 탐지 61 / 99 / 98% |
+| `random`, 뉴욕항 | 9.8%, 탐지 29 / 97 / 99% |
+| `random`, 금문교 | 11.0%, 탐지 42 / 99 / 99% |
+| `channel`, core | 2.4%, 탐지 2 / 22 / 97% |
+| `channel`, 뉴욕항 | 2.1%, 탐지 2 / 12 / 91% |
+| `channel`, 금문교 | 2.1%, 탐지 2 / 7 / 56% |
+
+`random` 설계도 실측에서는 오경보가 예산을 넘는다(시뮬레이터 창 5.5%의 약 2.5배). CUSUM(약 4.8배)과 ML(약 3.5배)보다는 덜 커진다. `channel` 설계는 오경보가 예산보다 낮지만, 0.8 m/s 탐지율이 ML보다 훨씬 낮다. 표준 방법도 이 수로에서는 내장 탐지기와 같은 한계를 보인다.
+
 ### 한계
 
 - 배 한 척, 이틀, 한 해역이다. 조류가 세고 좁은 수로가 이어지는 해역이라 어려운 쪽의 예다.
@@ -360,6 +375,7 @@ cd python
 ../.venv/bin/python -I tools/real_validate.py --sim nyc --sim-seeds 400 --thresholds nyc -o ../results/ncei-0302616/sim/nyc
 ../.venv/bin/python -I tools/real_validate.py ../results/ncei-0302616/track.csv -o ../results/ncei-0302616/channel/trail6-ant-nyc --thresholds nyc --profile channel --cal-trailing 6 --antenna-offset auto
 ../.venv/bin/python -I tools/real_validate.py --sim headon crossing overtaking reef multi --sim-seeds 400 --profile channel -o ../results/ncei-0302616/channel/sim-core
+../.venv/bin/python -I tools/real_validate.py ../results/ncei-0302616/track.csv -o ../results/ncei-0302616/kf/channel/trail6-ant-core --profile channel --cal-trailing 6 --antenna-offset auto --plugin spoofguard.baselines:KalmanNis --plugin spoofguard.baselines:KalmanNisChannel --plugin-params ../results/bench-kf/channel/plugin_params.json
 ```
 
 원자료는 NCEI 보관 폴더 `https://www.nodc.noaa.gov/archive/arc0238/0302616/1.1/data/0-data/`의 날짜 폴더(`WTEP-20250301_010000`, `WTEP-20250302_005959`, `WTEP-20250303_010000`) 아래 `EMLOG`, `GYRO`, `GPSGP170`에 있다. 3월 1일은 19:56:27Z에 시작하는 파일을 쓴다.
