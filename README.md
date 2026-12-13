@@ -12,7 +12,7 @@
 - **민감도 분석**: 속력계, 자이로, GPS 잡음과 조류 설정을 하나씩 바꿔, 결과가 시뮬레이터의 가정에 얼마나 기대는지 쟀다(`tools/sensitivity.py`). 결과는 [docs/detector-design.md §14](docs/detector-design.md).
 - **가상 공격자**: GPS 위조(서서히·점프·가속·흔들기·탐지 회피), GPS 재밍, 재밍 후 위조, AIS 유령 선박 여덟 가지 공격 방식과, 공격 의도를 담은 공격 시나리오 아홉 개. 공격 방식마다 탐지기 5종을 비교했다([docs/attacks.md](docs/attacks.md)).
 - **실제 해역**: NOAA 전자해도(ENC)와 NOAA AIS 실제 기록으로 만든 뉴욕항·금문교 시나리오(시험용, 보정·학습에 쓰지 않음). 덴마크 AIS로 만든 외레순 횡단(`oresund`)은 표본을 다시 배포하지 않아 뷰어에 없고, 표본을 직접 만들어야 로컬에서 돈다. 공개 자료 조사와 만드는 법은 [docs/real-data.md](docs/real-data.md).
-- **실측 항해 기록 검증**: NOAA 조사선 오스카 다이슨호의 52시간 기록(GNSS, 자이로, 속력계)으로 탐지기를 검증했다. 좁은 수로의 빠른 조류 변화 때문에 기본 보정값으로는 CUSUM과 ML의 오경보가 19~22%였다. 그래서 그 변화를 넣은 좁은 수로 교란 프로필(`channel`)과 보정값을 따로 둔다. 결과와 대가(느린 위조 탐지가 줄어듦)는 [docs/real-data.md §7](docs/real-data.md)과 [docs/detector-design.md §12](docs/detector-design.md).
+- **실측 항해 기록 검증**: NOAA 조사선 오스카 다이슨호의 52시간 기록(GNSS, 자이로, 속력계)으로 탐지기를 검증했다. 좁은 수로의 빠른 조류 변화 때문에 기본 보정값으로는 CUSUM과 ML의 오경보가 19~22%였다. 그래서 그 변화를 넣은 좁은 수로 교란 프로필(`channel`)과 보정값을 따로 둔다. 결과와 대가(느린 위조 탐지가 줄어듦)는 [docs/real-data.md §7](docs/real-data.md)과 [docs/detector-design.md §12](docs/detector-design.md). NOAA 선박 네 척의 항해를 더 보니, 넓은 바다에서는 기본 보정값으로 오경보가 0.2~1.2%였고 항만 접근은 좁은 수로와 비슷했다. 그래서 넓은 바다에는 `random`, 항만 접근과 좁은 수로에는 `channel`을 쓴다([docs/real-data.md §8](docs/real-data.md)).
 - **실험 자동화**: 설정 파일 하나로 시나리오 × 위조 방식 × 속도 × 시드 × 임계값 × 회피 × 탐지기 조합을 돌리고 CSV·JSON·보고서를 쓴다.
 - **로그**: v2 로그(JSON·NDJSON·CSV) 내보내기·검증·변환. 선택 사항으로, 브라우저 밖 프로그램이 쓰는 NDJSON 파일을 WebSocket으로 생중계하는 중계 서버.
 
@@ -133,6 +133,7 @@ SPOOFGUARD_E2E_API=http://127.0.0.1:8791 npx playwright test api.spec   # + 떠 
 | `python/spoofguard/plugins.py`, `python/examples/plugins/` | 탐지기 플러그인 인터페이스(관측, 등록, 보정, `bench` 명령)와 예제 플러그인 |
 | `python/spoofguard/baselines.py`, `python/tools/tune_baseline.py` | 기준 탐지기(칼만 필터 혁신 검정) 플러그인과 그 설계값을 고르는 도구 |
 | `python/tools/sensitivity.py` | 민감도 분석: 센서와 조류 설정을 하나씩 바꿔 고정 임계값과 재보정 임계값으로 탐지기를 비교 |
+| `python/tools/scs_nav.py`, `real_validate.py`, `real_pool.py` | 실측 항해 기록: NOAA SCS 원자료를 1 Hz 트랙으로 바꾸고, 실측 창의 오경보와 합성 위조 탐지율을 재고, 해역 종류별로 모은다 |
 | `python/spoofguard/ml.py`, `ml_model.json` | ML 탐지기: 60 s 창 특징, 데이터셋, numpy 로지스틱 회귀 학습·추론, 가중치 JSON(서버 DB에 버전으로 등록) |
 | `python/spoofguard/sweep.py` | 탐지 한계 곡선(같은 오경보 예산에서 탐지기별 비교) |
 | `python/spoofguard/attacks.py` | 가상 공격자: 공격 방식 설명, 공격 시나리오(의도를 담은 조합), 공격 방식 × 탐지기 평가. 뷰어 카탈로그 `data/attacks.json` |
