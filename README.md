@@ -138,6 +138,7 @@ SPOOFGUARD_E2E_API=http://127.0.0.1:8791 npx playwright test api.spec   # + 떠 
 | `python/tools/threat_bounds.py`, `long_block.py` | 위협 모델의 탐지 한계 식 확인: CUSUM 닫힌 식과 탐지기 코드, 흉내 한계와 잰 탐지 한계, 실측 넓은 바다의 가속 위조 시험. `long_block.py`는 긴 구간 지표를 초마다 셈하고 다른 항해로 임계값을 정해 경보 시각을 잰다 |
 | `python/tools/onboard_cal.py` | 배 위에서 임계값을 맞추는 규칙을 실측 열두 항해로 잰다: 고정 임계값, 같은 항해의 지난 6시간으로 정한 임계값, 경보에 따라 수준을 옮기는 규칙, 적응 임계값과 고정 임계값을 함께 쓰는 조합, 해도의 항만 구역에서 임계값을 미리 올리는 규칙의 오경보와 탐지, 임계값을 미리 올려 두는 공격(길들이기) |
 | `python/tools/post_alarm.py` | 경보 뒤 대응을 실측 열두 항해로 잰다: 추측항법으로 넘어간 뒤의 위치 오차(시작점 여섯 가지), 오경보 뒤와 위조를 잡은 뒤의 차이, 기준점의 나이, GNSS로 돌아가는 검사 |
+| `python/tools/frame_split.py` | 변침과 변속 때의 오경보를 실측 열두 항해로 잰다: 겉보기 조류가 땅의 좌표와 배의 좌표 가운데 어디에서 유지되는지, 배의 좌표로 본 CUSUM, 두 좌표가 함께 넘을 때만 경보하는 규칙, 배에 붙은 오차를 지난 자료로 맞춰 빼는 보정 |
 | `python/tools/scs_nav.py`, `real_validate.py`, `real_pool.py` | 실측 항해 기록: NOAA SCS 원자료를 1 Hz 트랙으로 바꾸고, 실측 창의 오경보와 합성 위조 탐지율을 재고, 해역 종류별로 모은다 |
 | `python/spoofguard/ml.py`, `ml_model.json` | ML 탐지기: 60 s 창 특징, 데이터셋, numpy 로지스틱 회귀 학습·추론, 가중치 JSON(서버 DB에 버전으로 등록) |
 | `python/spoofguard/sweep.py` | 탐지 한계 곡선(같은 오경보 예산에서 탐지기별 비교) |
