@@ -66,6 +66,54 @@ def test_bound_clips_and_reports_which_side():
     np.testing.assert_array_equal(at_hi, [False, False, True])
 
 
+def test_zone_thresholds_use_other_voyages_of_the_same_zone():
+    voy = np.array(["a"] * 4 + ["b"] * 4 + ["c"] * 4)
+    zone = np.array(["open", "open", "harbor", "harbor"] * 3)
+    x = np.array([1.0, 2.0, 30.0, 40.0, 3.0, 4.0, 50.0, 60.0, 5.0, 6.0, 70.0, 80.0])
+    clean = {s: x for s in rs.STATS}
+    fleet = {k: np.full(12, -1.0) for k in oc.KEYS}
+    thr = oc.zone_thresholds(clean, voy, zone, fleet, a=0.5, n_min=4)
+    # a의 넓은 바다 창은 b와 c의 넓은 바다 값 [3, 4, 5, 6]에서 정한다(⌈5 × 0.5⌉ = 3번째)
+    np.testing.assert_array_equal(thr["cusum"][:4], [5.0, 5.0, 70.0, 70.0])
+    np.testing.assert_array_equal(thr["cusum"][8:], [3.0, 3.0, 50.0, 50.0])
+    few = oc.zone_thresholds(clean, voy, zone, fleet, a=0.5, n_min=5)                  # 다른 항해 창이 모자라면 fleet 값
+    assert np.all(few["cusum"] == -1.0)
+
+
+def test_floor_only_lifts_the_named_zones():
+    thr = {k: np.array([1.0, 1.0, 9.0]) for k in oc.KEYS}
+    floor = {k: np.array([5.0, 5.0, 5.0]) for k in oc.KEYS}
+    out, at = oc.floor_thresholds(thr, floor, np.array(["open", "harbor", "harbor"]))
+    np.testing.assert_array_equal(out["cusum"], [1.0, 5.0, 9.0])
+    np.testing.assert_array_equal(at, [False, True, False])
+
+
+def test_trail_same_zone_ignores_other_zone_history():
+    n = 12
+    voy, t0 = np.array(["a"] * n), np.arange(n) * 600.0
+    zone = np.array(["open"] * 8 + ["harbor"] * 4)
+    x = np.arange(n, dtype=float)
+    fleet = np.full(n, -1.0)
+    thr, fb = oc.trail_one(x, voy, t0, fleet, hours=6.0, n_min=2, a=0.5, length=540, same=zone)
+    assert fb[8] and fb[9] and thr[8] == -1.0          # 항만에 막 들어온 창은 같은 해역의 지난 창이 없다
+    assert not fb[10] and thr[10] == 9.0               # 지난 항만 창 [8, 9]의 ⌈3 × 0.5⌉ = 2번째
+    both, fb2 = oc.trail_one(x, voy, t0, fleet, hours=6.0, n_min=2, a=0.5, length=540)
+    assert not fb2[8] and both[8] == 4.0               # 해역을 가리지 않으면 넓은 바다 창 [0..7]을 쓴다
+    share = oc.open_share(voy, t0, zone)
+    assert np.isnan(share[0]) and share[8] == 1.0 and np.isclose(share[11], 8 / 11)
+
+
+def test_matched_fixed_picks_the_lowest_threshold_within_the_count():
+    clean = np.array([1.0, 2.0, 3.0, 4.0, 99.0])
+    st = {"clean": {s: clean for s in rs.STATS}, "pre": {s: np.zeros((5, 1)) for s in rs.STATS},
+          "post": {s: np.full((5, 1), 3.5) for s in rs.STATS}}
+    mask = np.array([True, True, True, True, False])
+    m = oc.matched_fixed(st, mask, 1)
+    assert m["h"] == 3.0 and m["fa"]["k"] == 1 and m["detect"] == [1.0]        # 4만 넘고, 3.5까지 오르는 위조는 잡는다
+    m0 = oc.matched_fixed(st, mask, 0)
+    assert m0["h"] == 4.0 and m0["fa"]["k"] == 0 and m0["detect"] == [0.0] and m0["miss"] == [1.0]
+
+
 def test_combine_takes_the_lower_threshold():
     a = {k: np.array([1.0, 9.0]) for k in oc.KEYS}
     b = {k: np.array([5.0, 5.0]) for k in oc.KEYS}
@@ -147,16 +195,16 @@ def test_run_keeps_counts_and_matches_the_detector(tmp_path):
     gps, vel = _windows(n, oc.LENGTH, 3, 0.003)
     voy = np.array(["a"] * 50 + ["b"] * 50 + ["c"] * 50)
     t0 = np.tile(np.arange(50) * 270.0, 3)
-    zone = np.array((["open"] * 30 + ["channel"] * 20) * 3)
+    zone = np.array((["open"] * 30 + ["channel"] * 12 + ["harbor"] * 8) * 3)
     res = oc.run(str(tmp_path), b=40, perms=40, windows=(gps, vel, voy, t0, zone), rates=(0.5, 1.0), prime_rates=(0.3,),
                  prime_ramps=((0.3, 0.5, 0.5),))
     assert res["matchesDetector"] is True
-    assert res["windows"] == n and res["zones"] == {"open": 90, "harbor": 0, "channel": 60}
+    assert res["windows"] == n and res["zones"] == {"open": 90, "harbor": 24, "channel": 36}
     assert set(res["rules"]) == set(oc.RULES)
     for name in oc.RULES:
         cell = res["rules"][name]["cusum"]["all"]
         assert cell["fa"]["n"] == n and len(cell["detect"]) == 2
-        assert "harbor" not in res["rules"][name]["cusum"]
+        assert res["rules"][name]["cusum"]["harbor"]["fa"]["n"] == 24
     assert res["thresholds"]["trail"]["fallback"] > 0.5                        # 40개가 차기 전에는 다른 항해 값이다
     split = res["historySplit"]["trail"]["all"]
     assert split["own"]["n"] + split["fleet"]["n"] == n
@@ -174,5 +222,15 @@ def test_run_keeps_counts_and_matches_the_detector(tmp_path):
     assert ramp["waitHours"] == 0.5 and set(ramp["view"]) == {"full", "build"}
     assert ramp["view"]["full"]["trail"]["primed"]["n"] == ramp["view"]["full"]["trail"]["base"]["n"]
     assert set(res["priming"][0]["view"]) == {"full"}
+    hsp = res["harbourSplit"]["trail"]
+    assert hsp["fromOpen"]["n"] + hsp["ownOther"]["n"] + hsp["noHistory"]["n"] == hsp["all"]["n"] == res["zones"]["harbor"]
+    assert hsp["fromOpen"]["n"] > 0                                            # 넓은 바다 30개 뒤에 들어온 항만 창
+    for name in oc.HARBOUR_RULES:                                              # 사후 기준선은 오경보를 규칙보다 많이 내지 않는다
+        assert res["harbourMatched"][name]["fa"]["k"] <= res["harbourSplit"][name]["all"]["k"]
+    floor, plain = res["rules"]["trailFloor"]["cusum"], res["rules"]["trail"]["cusum"]
+    assert floor["harbor"]["fa"]["k"] <= plain["harbor"]["fa"]["k"]            # 아래를 막으면 항만 오경보가 늘지 않는다
+    for z in ("open", "channel"):
+        assert floor[z]["fa"]["k"] == plain[z]["fa"]["k"]                      # 다른 해역은 그대로다
+    assert {s["rule"] for s in res["sensitivity"]} == {"trail", "aci", "trailZone", "trailFloor"}
     md = oc.report_md(res)
-    assert "길들이기" in md and "요약: 지난 창이 충분한 창에서" in md
+    assert "길들이기" in md and "요약: 지난 창이 충분한 창에서" in md and "## 항만 접근" in md

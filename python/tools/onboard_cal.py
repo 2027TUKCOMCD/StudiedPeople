@@ -22,6 +22,11 @@
 - trailSim, trailSplit: 적응 임계값과 고정 임계값을 함께 쓴다. 둘 가운데 하나라도 넘으면 경보다. 통계가 같으므로
   두 임계값 가운데 낮은 쪽을 쓰는 것과 같다. trailSim은 trail(예산 5%)과 channel 프로필 고정값이고, 예산을 나누지 않는다.
   trailSplit은 trail(예산 4%)과 다른 항해의 예산 1% 임계값이다(합 5%).
+- zoneFleet, trailFloor, trailZone: 해도에서 아는 해역 종류(넓은 바다, 항만 접근, 좁은 수로)를 쓴다. 지난 6시간 규칙이
+  넓은 바다에서 항만으로 들어갈 때 예산을 넘었기 때문에 더했다. zoneFleet은 다른 항해의 같은 해역 종류 창에서 정한
+  고정값이다. trailFloor는 trail을 쓰되 항만 접근에서는 zoneFleet 아래로 내려가지 않는다. trailZone은 같은 항해의 지난
+  6시간 가운데 지금과 같은 해역 종류의 창만 쓰고, 그런 창이 40개보다 적으면 zoneFleet 값을 쓴다.
+  세 규칙과 값은 결과를 보기 전에 정했다. 해역 종류는 창 첫 점의 위치(GNSS)로 정한다.
 
 임계값은 창이 시작할 때 정해지고, 그 창이 시작하기 전에 끝난 창만 쓴다. 통계는 탐지기를 끄고 모은 최댓값이다
 (real_recal.window_stats). 임계값 h의 첫 경보가 위조 시작 이후라는 것은 "시작 앞 최댓값 ≤ h < 시작 뒤 최댓값"과 같다.
@@ -82,8 +87,13 @@ KINDS = rs.CAL_KINDS         # rule, cusum, fused, ml, plugin
 KEYS = ("rule", "cusum", "fused_thr", "fused_h", "ml", "plugin")   # 임계값 이름
 STAT_OF = {"rule": "rule", "cusum": "cusum", "fused_thr": "rule", "fused_h": "cusum", "ml": "ml", "plugin": "plugin"}
 HALF = ("fused_thr", "fused_h")      # 결합 탐지기의 두 임계값은 저마다 예산의 절반을 쓴다
-RULES = ("sim", "simChannel", "fleet", "trail", "trailBound", "trailSim", "trailSplit", "aci")
-TRAILS = ("trail", "trailBound", "trailSim", "trailSplit")     # 지난 창이 모자라면 다른 항해 값을 쓰는 규칙
+RULES = ("sim", "simChannel", "fleet", "trail", "trailBound", "trailSim", "trailSplit", "aci",
+         "zoneFleet", "trailFloor", "trailZone")
+TRAILS = ("trail", "trailBound", "trailSim", "trailSplit", "trailFloor", "trailZone")   # 지난 창이 모자라면 고정값을 쓰는 규칙
+FLOOR_ZONES = ("harbor",)    # trailFloor가 zoneFleet 아래로 내려가지 않는 해역 종류
+ZONE_REF_MIN = 40            # zoneFleet을 정하는 다른 항해 창의 최소 개수(모자라면 fleet 값)
+OPEN_SHARE = 0.5             # 지난 창의 이 비율 이상이 넓은 바다면 "넓은 바다에서 들어온" 창으로 본다
+SENS_ZONE_NMIN = 20          # trailZone의 최소 창 개수를 바꿔 보는 값(CUSUM의 5% 분위수가 정해지는 가장 작은 수)
 ZONES = ("open", "harbor", "channel")
 B = 2000
 PERMS = 2000
@@ -118,6 +128,20 @@ def fleet_thresholds(clean, voy, a=ALPHA):
     return out
 
 
+def zone_thresholds(clean, voy, zone, fleet, a=ALPHA, n_min=ZONE_REF_MIN):
+    """항해마다, 그 항해를 뺀 나머지 항해의 같은 해역 종류 창에서 정한 임계값. 그런 창이 n_min보다 적으면 fleet 값."""
+    voy, zone = np.asarray(voy), np.asarray(zone)
+    out = {k: np.array(fleet[k], dtype=float) for k in KEYS}
+    for v in np.unique(voy):
+        for z in np.unique(zone[voy == v]):
+            ref, own = (voy != v) & (zone == z), (voy == v) & (zone == z)
+            if ref.sum() < n_min:
+                continue
+            for k in KEYS:
+                out[k][own] = conformal(clean[STAT_OF[k]][ref], level(k, a))
+    return out
+
+
 def history(voy, t0, hours, length):
     """창마다 같은 항해의 지난 hours 시간 안에서, 그 창이 시작하기 전에 끝난 창의 번호 목록."""
     voy, t0 = np.asarray(voy), np.asarray(t0, dtype=float)
@@ -138,26 +162,45 @@ def min_windows(hours, stride=STRIDE):
     return int(round(hours * 3600.0 / stride / 2.0))
 
 
-def trail_one(x, voy, t0, fleet, hours=HOURS, n_min=N_MIN, a=ALPHA, length=LENGTH):
-    """통계 하나(x: (N,))의 trail 임계값. 지난 창이 n_min보다 적으면 fleet 값. 반환: (임계값 (N,), fleet 값을 쓴 창)."""
+def trail_one(x, voy, t0, fleet, hours=HOURS, n_min=N_MIN, a=ALPHA, length=LENGTH, same=None):
+    """통계 하나(x: (N,))의 trail 임계값. 지난 창이 n_min보다 적으면 fleet 값. 반환: (임계값 (N,), fleet 값을 쓴 창).
+
+    same(이름표 (N,))을 주면 지난 창 가운데 지금 창과 이름표가 같은 것만 쓴다.
+    """
     out = np.array(fleet, dtype=float)
     fallback = np.ones(out.size, dtype=bool)
     for i, hist in enumerate(history(voy, t0, hours, length)):
+        if same is not None:
+            hist = hist[same[hist] == same[i]]
         if hist.size >= n_min:
             out[i] = conformal(np.asarray(x)[hist], a)
             fallback[i] = False
     return out, fallback
 
 
-def trail_thresholds(clean, voy, t0, fleet, hours=HOURS, n_min=N_MIN, a=ALPHA, length=LENGTH):
+def trail_thresholds(clean, voy, t0, fleet, hours=HOURS, n_min=N_MIN, a=ALPHA, length=LENGTH, same=None):
     """같은 항해의 지난 hours 시간에 끝난 창에서 정한 임계값. 창이 n_min보다 적으면 fleet 값.
 
     반환: ({임계값 이름: (N,)}, fleet 값을 쓴 창 (N,)).
     """
     out, fallback = {}, None
+    same = None if same is None else np.asarray(same)
     for k in KEYS:
-        out[k], fallback = trail_one(clean[STAT_OF[k]], voy, t0, fleet[k], hours, n_min, level(k, a), length)
+        out[k], fallback = trail_one(clean[STAT_OF[k]], voy, t0, fleet[k], hours, n_min, level(k, a), length, same)
     return out, fallback
+
+
+def floor_thresholds(thr, floor, zone, zones=FLOOR_ZONES):
+    """zones에 든 해역 종류에서는 floor 아래로 내려가지 않는 임계값. 반환: (임계값, floor를 쓴 창)."""
+    m = np.isin(np.asarray(zone), zones)
+    out = {k: np.where(m, np.maximum(thr[k], floor[k]), thr[k]) for k in KEYS}
+    return out, m & (floor["cusum"] > thr["cusum"])
+
+
+def open_share(voy, t0, zone, hours=HOURS, length=LENGTH):
+    """창마다 지난 창 가운데 넓은 바다였던 것의 비율. 지난 창이 없으면 nan."""
+    zone = np.asarray(zone)
+    return np.array([float((zone[h] == "open").mean()) if h.size else np.nan for h in history(voy, t0, hours, length)])
 
 
 def aci_one(own, ref, voy, t0, gamma=GAMMA, a=ALPHA, lo=A_LO, hi=A_HI, length=LENGTH):
@@ -237,7 +280,7 @@ def outcomes(st, thr):
     return out
 
 
-def all_rules(st, ref, voy, t0, fixed, hours=HOURS, gamma=GAMMA):
+def all_rules(st, ref, voy, t0, fixed, zone, hours=HOURS, gamma=GAMMA):
     """규칙마다의 임계값과 곁들인 정보. st는 그 배가 보는 통계, ref는 fleet 분포를 만드는 통계(위조 없는 창)."""
     n = np.asarray(voy).size
     thr, info = {}, {}
@@ -257,6 +300,11 @@ def all_rules(st, ref, voy, t0, fixed, hours=HOURS, gamma=GAMMA):
     back = upper if BACK_A == A_LO else fleet_thresholds(ref, voy, BACK_A)
     thr["trailSplit"] = combine(t_part, back)
     info["trailSplit"] = {"fallback": fb, "atUpper": t_part["cusum"] > back["cusum"]}
+    thr["zoneFleet"] = zone_thresholds(ref, voy, zone, fleet)
+    thr["trailFloor"], at_floor = floor_thresholds(thr["trail"], thr["zoneFleet"], zone)
+    info["trailFloor"] = {"fallback": fb, "atFloor": at_floor}
+    thr["trailZone"], fbz = trail_thresholds(st["clean"], voy, t0, thr["zoneFleet"], hours, same=zone)
+    info["trailZone"] = {"fallback": fbz}
     thr["aci"], lev = aci_thresholds(st["clean"], ref, voy, t0, gamma)
     info["aci"] = {"atLower": lev["cusum"] >= A_HI - 1e-12, "atUpper": lev["cusum"] <= A_LO + 1e-12, "level": lev["cusum"]}
     return thr, info
@@ -389,7 +437,7 @@ def thr_summary(thr, info, zone):
         h = t["cusum"]
         row = {"cusumH": {z: [round(float(np.quantile(h[m], q)), 3) for q in (0.05, 0.5, 0.95)]
                           for z, m in {"all": np.ones(h.size, dtype=bool), **{z: zone == z for z in ZONES}}.items() if m.any()}}
-        for key in ("fallback", "atLower", "atUpper"):
+        for key in ("fallback", "atLower", "atUpper", "atFloor"):
             if key in info.get(name, {}):
                 row[key] = round(float(info[name][key].mean()), 6)
         out[name] = row
@@ -412,6 +460,51 @@ def history_split(outs, info, zone):
         o, fb = outs[name]["cusum"], info[name]["fallback"]
         out[name] = {z: {"own": part(o, m & ~fb), "fleet": part(o, m & fb)} for z, m in masks.items() if m.any()}
     return out
+
+
+HARBOUR_RULES = ("fleet", "trail", "trailBound", "zoneFleet", "trailFloor", "trailZone")
+
+
+def harbour_split(outs, info, voy, t0, zone, rules=HARBOUR_RULES):
+    """항만 접근 창의 CUSUM 결과를 지난 창의 모양으로 나눈다.
+
+    fromOpen은 지난 창이 충분하고 그 절반 이상이 넓은 바다였던 창(넓은 바다에서 들어옴)이다.
+    ownOther는 지난 창이 충분한 나머지, noHistory는 지난 창이 모자란 창(떠날 때나 자료가 끊긴 뒤)이다.
+    """
+    hb = np.asarray(zone) == "harbor"
+    own = ~info["trail"]["fallback"]
+    share = open_share(voy, t0, zone)
+    with np.errstate(invalid="ignore"):
+        from_open = own & (share >= OPEN_SHARE)
+    masks = {"fromOpen": hb & from_open, "ownOther": hb & own & ~from_open, "noHistory": hb & ~own, "all": hb}
+
+    voy = np.asarray(voy)
+
+    def part(o, m):
+        fa, det, miss = o
+        d = _rate(fa[m])
+        if m.any():
+            d["detect"] = [round(float(x), 6) for x in det[m].mean(axis=0)]
+            d["miss"] = [round(float(x), 6) for x in miss[m].mean(axis=0)]
+            d["byVoyage"] = {str(v): [int(fa[m & (voy == v)].sum()), int((m & (voy == v)).sum())] for v in np.unique(voy[m])}
+        return d
+
+    return {name: {key: part(outs[name]["cusum"], m) for key, m in masks.items()} for name in rules}
+
+
+def matched_fixed(st, mask, k):
+    """mask 안의 창 모두에 CUSUM 임계값 하나를 써서 오경보 창이 k개 이하가 되는 가장 낮은 값과 그때의 결과.
+
+    임계값을 재는 창에서 고르므로 배에서는 쓸 수 없다. 규칙이 얻은 것이 운용점을 옮긴 것뿐인지 보는 사후 기준선이다.
+    """
+    c = np.sort(st["clean"]["cusum"][mask])
+    n = c.size
+    if n == 0:
+        return None
+    h = float(c[n - k - 1]) if k < n else float("-inf")
+    fa, det, miss = outcomes(st, {key: np.full(mask.size, h) for key in KEYS})["cusum"]
+    return {"h": round(h, 3), "fa": _rate(fa[mask]), "detect": [round(float(x), 6) for x in det[mask].mean(axis=0)],
+            "miss": [round(float(x), 6) for x in miss[mask].mean(axis=0)]}
 
 
 def subset_view(pouts, outs, mask):
@@ -451,7 +544,7 @@ def run(data_root, b=B, perms=PERMS, windows=None, rates=RATES, prime_rates=PRIM
     print(f"창 {n}개의 통계를 모았습니다 ({time.perf_counter() - t_run:.0f} s)", file=sys.stderr, flush=True)
     match = check_detector(gps, vel, voy, st, fixed, params, rates) if check else None
 
-    thr, info = all_rules(st, st["clean"], voy, t0, fixed)
+    thr, info = all_rules(st, st["clean"], voy, t0, fixed, zone)
     outs = {name: outcomes(st, thr[name]) for name in RULES}
     rules = {name: summarise(outs[name], voy, t0, zone, boot, rates, perms=perms, b=b) for name in RULES}
     print(f"규칙 {len(RULES)}개를 쟀습니다 ({time.perf_counter() - t_run:.0f} s)", file=sys.stderr, flush=True)
@@ -467,6 +560,14 @@ def run(data_root, b=B, perms=PERMS, windows=None, rates=RATES, prime_rates=PRIM
         at, _ = aci_thresholds(st["clean"], st["clean"], voy, t0, gamma)
         s = summarise({"cusum": outcomes(st, at)["cusum"]}, voy, t0, zone, boot, rates, between=False)
         sens.append({"rule": "aci", "gamma": gamma, "cusum": s["cusum"]})
+    # 해역 규칙: 같은 해역의 지난 창을 덜 요구할 때와, 좁은 수로에서도 아래를 막을 때(CUSUM만 본다)
+    one = {"cusum": st["clean"]["cusum"]}
+    tz, fbz = trail_one(one["cusum"], voy, t0, thr["zoneFleet"]["cusum"], HOURS, SENS_ZONE_NMIN, ALPHA, LENGTH, zone)
+    s = summarise({"cusum": outcomes(st, {**thr["trailZone"], "cusum": tz})["cusum"]}, voy, t0, zone, boot, rates, between=False)
+    sens.append({"rule": "trailZone", "nMin": SENS_ZONE_NMIN, "fallback": round(float(fbz.mean()), 6), "cusum": s["cusum"]})
+    tf, _ = floor_thresholds(thr["trail"], thr["zoneFleet"], zone, ("harbor", "channel"))
+    s = summarise({"cusum": outcomes(st, tf)["cusum"]}, voy, t0, zone, boot, rates, between=False)
+    sens.append({"rule": "trailFloor", "zones": ["harbor", "channel"], "cusum": s["cusum"]})
 
     # 길들이기: 항해 내내 흔들림을 더한 자료에서 같은 규칙을 다시 돌린다. fleet 분포는 흔들림 없는 값이다.
     # 천천히 키우는 길들이기는 진폭이 다 자란 뒤의 창(full)과 자라는 동안의 창(build)을 따로 센다.
@@ -477,7 +578,7 @@ def run(data_root, b=B, perms=PERMS, windows=None, rates=RATES, prime_rates=PRIM
     for pr, wait_h, ramp_h in plans:
         gain = None if wait_h is None else prime_gain(voy, t0, gps.shape[1], wait_h, ramp_h)
         sp = stats_by_voyage(gps + prime_offsets(t0, gps.shape[1], pr, gain=gain), vel, voy, plugin, params, rates)
-        pthr, pinfo = all_rules(sp, st["clean"], voy, t0, fixed)
+        pthr, pinfo = all_rules(sp, st["clean"], voy, t0, fixed, zone)
         pouts = {name: outcomes(sp, pthr[name]) for name in RULES}
         full = np.ones(n, dtype=bool) if gain is None else gain[:, 0] >= 1.0
         row = {"rate": pr, "amplitude": round(pr * PRIME_PERIOD / (2 * math.pi), 2), "waitHours": wait_h, "rampHours": ramp_h,
@@ -500,6 +601,12 @@ def run(data_root, b=B, perms=PERMS, windows=None, rates=RATES, prime_rates=PRIM
             "fixedThresholds": {r: {k: (None if not np.isfinite(x) else x) for k, x in t.items()} for r, t in fixed.items()},
             "matchesDetector": match,
             "rules": rules, "thresholds": thr_summary(thr, info, zone), "historySplit": history_split(outs, info, zone),
+            "harbourSplit": harbour_split(outs, info, voy, t0, zone), "openShare": OPEN_SHARE,
+            "harbourMatched": {name: matched_fixed(st, zone == "harbor", int(outs[name]["cusum"][0][zone == "harbor"].sum()))
+                               for name in HARBOUR_RULES},
+            "harbourThresholds": {name: {str(v): round(float(np.median(thr[name]["cusum"][(voy == v) & (zone == "harbor")])), 3)
+                                         for v in names if ((voy == v) & (zone == "harbor")).any()}
+                                  for name in HARBOUR_RULES},
             "sensitivity": sens, "priming": prime,
             "seconds": round(time.perf_counter() - t_run, 1)}
 
@@ -508,7 +615,9 @@ def run(data_root, b=B, perms=PERMS, windows=None, rates=RATES, prime_rates=PRIM
 
 RLAB = {"sim": "시뮬 고정(random)", "simChannel": "시뮬 고정(channel)", "fleet": "다른 항해 고정", "trail": "지난 6시간",
         "trailBound": "지난 6시간, 한계", "trailSim": "지난 6시간 + 시뮬 고정(channel)",
-        "trailSplit": "지난 6시간(4%) + 다른 항해 고정(1%)", "aci": "수준 옮기기"}
+        "trailSplit": "지난 6시간(4%) + 다른 항해 고정(1%)", "aci": "수준 옮기기",
+        "zoneFleet": "다른 항해 고정(해역별)", "trailFloor": "지난 6시간, 항만에서 아래 막음",
+        "trailZone": "같은 해역의 지난 6시간"}
 KLAB = {"rule": "규칙", "cusum": "CUSUM", "fused": "결합", "ml": "ML", "plugin": "칼만"}
 ZLAB = {"all": "전체", **rp.ZONE_NAMES}
 
@@ -596,10 +705,55 @@ def report_md(res):
           "| 규칙 | " + " | ".join(f"{ZLAB[z]} 오경보" for z in zs) + " | " + " | ".join(f"{ZLAB[z]} 탐지" for z in zs) + " |",
           "|---|" + "---|" * (2 * len(zs))]
     for s in res["sensitivity"]:
-        lab = (f"지난 {s['hours']:g}시간(최소 {s['nMin']}개, 다른 항해 값 {_pc(s['fallback'])}%)" if s["rule"] == "trail"
-               else f"수준 옮기기, 걸음 {s['gamma']:g}")
+        if s["rule"] == "trail":
+            lab = f"지난 {s['hours']:g}시간(최소 {s['nMin']}개, 다른 항해 값 {_pc(s['fallback'])}%)"
+        elif s["rule"] == "trailZone":
+            lab = f"같은 해역의 지난 {res['hours']:g}시간(최소 {s['nMin']}개, 다른 항해 값 {_pc(s['fallback'])}%)"
+        elif s["rule"] == "trailFloor":
+            lab = "지난 6시간, " + "과 ".join(rp.ZONE_NAMES[z] for z in s["zones"]) + "에서 아래 막음"
+        else:
+            lab = f"수준 옮기기, 걸음 {s['gamma']:g}"
         L.append(f"| {lab} | " + " | ".join(_fa(s["cusum"][z]) for z in zs) + " | "
                  + " | ".join(_pc(s["cusum"][z]["detect"][j5], 0) for z in zs) + " |")
+    if res.get("harbourSplit") and res["zones"].get("harbor"):
+        hsp, hb = res["harbourSplit"], "harbor"
+        parts = (("all", "항만 접근 전체"), ("fromOpen", "넓은 바다에서 들어옴"), ("ownOther", "지난 창이 충분한 나머지"),
+                 ("noHistory", "지난 창이 모자람"))
+        L += ["", "## 항만 접근", "",
+              f"항만 접근 창 {res['zones'][hb]}개의 CUSUM 값이다. 넓은 바다에서 들어옴은 지난 창이 {res['nMin']}개 이상이고 "
+              f"그 {res['openShare'] * 100:g}% 이상이 넓은 바다였던 창이다. 칸은 오경보 %(오경보 창 / 창)다.", "",
+              "| 규칙 | " + " | ".join(lab for _, lab in parts) + " | 0.3 / 0.5 / 0.8 m/s 탐지(전체) | 놓침 0.5 / 0.8 m/s(전체) "
+              "| 같은 오경보의 임계값 하나: h, 탐지 |", "|---|" + "---|" * (len(parts) + 3)]
+        for name in hsp:
+            c, mt = hsp[name], (res.get("harbourMatched") or {}).get(name)
+            L.append(f"| {RLAB[name]} | " + " | ".join(_kn(c[k]) if c[k]["n"] else "-" for k, _ in parts) + " | "
+                     + " / ".join(_pc(c["all"]["detect"][j], 0) for j in pick) + " | "
+                     + " / ".join(_pc(c["all"]["miss"][j], 0) for j in pick[1:]) + " | "
+                     + ("-" if not mt else f"{mt['h']:.1f}, " + " / ".join(_pc(mt["detect"][j], 0) for j in pick)) + " |")
+        L += ["", "마지막 칸은 항만 접근 창 모두에 임계값 하나를 써서 같은 수의 오경보를 내게 했을 때다(재는 창에서 고른 사후 기준선).", "",
+              "넓은 바다에서 들어온 창의 항해마다 오경보(오경보 창 / 창)다.", ""]
+        fo = {name: hsp[name]["fromOpen"].get("byVoyage", {}) for name in hsp}
+        fvs = sorted(next(iter(fo.values())))
+        L += ["| 규칙 | " + " | ".join(fvs) + " |", "|---|" + "---|" * len(fvs)]
+        for name in hsp:
+            L.append(f"| {RLAB[name]} | " + " | ".join(f"{fo[name][v][0]} / {fo[name][v][1]}" for v in fvs) + " |")
+        vs = sorted(res["harbourThresholds"][next(iter(hsp))])
+        L += ["", "항해마다의 항만 접근 오경보(오경보 창 / 창)와 임계값 h의 중앙값이다.", "",
+              "| 규칙 | " + " | ".join(vs) + " |", "|---|" + "---|" * len(vs)]
+        for name in hsp:
+            bv = res["rules"][name]["cusum"][hb]["byVoyage"]
+            L.append(f"| {RLAB[name]} | " + " | ".join(
+                f"{bv[v][0]} / {bv[v][1]}, h {res['harbourThresholds'][name][v]:.1f}" for v in vs) + " |")
+        L += ["", "같은 규칙의 전체 창 값이다(오경보 %와 블록 구간, 0.5 m/s 탐지율 %).", "",
+              "| 규칙 | " + " | ".join(ZLAB[z] for z in zs) + " | 항해별 범위(전체) | 항해 사이 표준편차(%p), p |",
+              "|---|" + "---|" * (len(zs) + 2)]
+        for name in hsp:
+            c = res["rules"][name]["cusum"]
+            b = c["all"].get("between") or {}
+            v80 = c["all"].get("voyageFa80")
+            L.append(f"| {RLAB[name]} | " + " | ".join(f"{_fa(c[z])}, {_pc(c[z]['detect'][j5], 0)}" for z in zs) + " | "
+                     + (f"{_pc(v80['min'])}~{_pc(v80['max'])}" if v80 else "-") + " | "
+                     + (f"{b['tau'] * 100:.1f}, {b['p']:.3f}" if b.get("tau") is not None else "-") + " |")
     L += ["", "## 길들이기", "",
           f"항해 내내 GNSS 위치에 주기 {res['primePeriod']:g} s의 흔들림을 더했다. 칸은 CUSUM의 값이다. "
           "경보는 위조 없는(흔들림만 있는) 창의 경보 %, 탐지는 0.3 / 0.5 / 0.8 m/s의 탐지율 %, 놓침은 0.5 / 0.8 m/s 위조에 "
