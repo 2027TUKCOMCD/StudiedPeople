@@ -145,7 +145,10 @@ def _tune_tool():
 def test_tuning_skips_designs_that_lock_up(monkeypatch):
     tb = _tune_tool()
 
-    def fake_evaluate(name, scenarios, noise, n, budget):
+    seen = []
+
+    def fake_evaluate(name, scenarios, noise, n, budget, avoidance=False):
+        seen.append(avoidance)
         cls = plugins.get(name)
         cap = cls.window * baselines.GATE_CHI2_2
         if cls.q_cur < 1e-6:          # 조류를 거의 상수로 보는 설계: 탐지율은 높지만 해역에서 잠긴다
@@ -158,3 +161,7 @@ def test_tuning_skips_designs_that_lock_up(monkeypatch):
     assert [r["locked"] for r in rows] == [["nyc", "sf"], []]
     assert best["q_cur"] == 1e-6 and best["window"] == 60
     assert not plugins.is_plugin("tune_1e-07_60")
+    assert seen and not any(seen)                       # 기본은 회피를 끄고 고른다(2026-12-13의 표)
+    seen.clear()
+    tb.tune("random", 2, [1e-6], [60], quiet=True, avoidance=True)
+    assert seen and all(seen)                           # --avoidance는 묶음 셋 모두에 회피를 켠다

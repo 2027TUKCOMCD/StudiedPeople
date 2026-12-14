@@ -9,9 +9,13 @@
     cd python
     ../.venv/bin/python tools/tune_baseline.py --profile random --seeds 150
     ../.venv/bin/python tools/tune_baseline.py --profile channel --seeds 150
+    ../.venv/bin/python tools/tune_baseline.py --profile random --avoidance -o ../results/tune-kf/random-avoid.json
+
+--avoidance는 회피를 켜고 고른다. 보정과 비교(bench)는 회피를 켜고 돌리므로, 고르는 조건을 거기에 맞춘 것이다(§13.7).
 """
 import argparse
 import itertools
+import json
 import os
 import sys
 import time
@@ -29,9 +33,9 @@ BLIND = (0.3, 0.5, 0.8)
 CAP_SHARE = 0.95
 
 
-def evaluate(name, scenarios, noise, n, budget):
+def evaluate(name, scenarios, noise, n, budget, avoidance=False):
     """위조 없는 실행의 (1 − 예산) 분위수를 임계값으로 잡고, BLIND 속도마다 탐지율을 잰다."""
-    clean = np.concatenate([np.asarray(sim.run_batch(sc, "none", 0.0, np.arange(n), False, noise[sc],
+    clean = np.concatenate([np.asarray(sim.run_batch(sc, "none", 0.0, np.arange(n), False, noise[sc], avoidance=avoidance,
                                                      detector=name)["plugin_stat_max"]) for sc in scenarios])
     finite = clean[np.isfinite(clean)]
     if finite.size == 0:
@@ -42,13 +46,13 @@ def evaluate(name, scenarios, noise, n, budget):
     for rate in BLIND:
         hit = []
         for sc in scenarios:
-            res = sim.run_batch(sc, "drift", rate, np.arange(n), True, noise[sc], detector=name)
+            res = sim.run_batch(sc, "drift", rate, np.arange(n), True, noise[sc], avoidance=avoidance, detector=name)
             hit.append(res["alarm_t"] >= res["spoof_start"])
         det.append(float(np.concatenate(hit).mean()))
     return thr, det
 
 
-def tune(profile, n, q_grid, w_grid, budget=0.05, quiet=False):
+def tune(profile, n, q_grid, w_grid, budget=0.05, quiet=False, avoidance=False):
     noise = {sc: sim.make_noise(range(TUNE_SEED0, TUNE_SEED0 + n), sim.run_steps(sc), profile)
              for scs in SETS.values() for sc in scs}
     rows = []
@@ -56,7 +60,7 @@ def tune(profile, n, q_grid, w_grid, budget=0.05, quiet=False):
         cls = type(f"Tune_{q:g}_{w}", (baselines.KalmanNis,), {"name": f"tune_{q:g}_{w}", "q_cur": q, "window": w})
         plugins.register(cls)
         try:
-            per = {k: evaluate(cls.name, scs, noise, n, budget) for k, scs in SETS.items()}
+            per = {k: evaluate(cls.name, scs, noise, n, budget, avoidance) for k, scs in SETS.items()}
         finally:
             plugins.unregister(cls.name)
         cap = w * baselines.GATE_CHI2_2
@@ -80,9 +84,18 @@ def main(argv=None):
     ap.add_argument("--q", type=float, nargs="+", default=[1e-8, 1e-7, 1e-6, 3e-6, 1e-5, 3e-5, 1e-4])
     ap.add_argument("--windows", type=int, nargs="+", default=[30, 60, 120])
     ap.add_argument("--budget", type=float, default=0.05)
+    ap.add_argument("--avoidance", action="store_true", help="회피를 켜고 고른다(보정, 비교와 같은 조건)")
+    ap.add_argument("-o", "--out", help="후보마다의 값을 쓸 JSON")
     a = ap.parse_args(argv)
     t0 = time.time()
-    _, best = tune(a.profile, a.seeds, a.q, a.windows, a.budget)
+    rows, best = tune(a.profile, a.seeds, a.q, a.windows, a.budget, avoidance=a.avoidance)
+    if a.out:
+        os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+        with open(a.out, "w", encoding="utf-8") as fh:
+            json.dump({"schema": "spoofguard.tune-kf/1", "profile": a.profile, "avoidance": a.avoidance, "seeds": a.seeds,
+                       "seed0": TUNE_SEED0, "budget": a.budget, "blind": list(BLIND), "rows": rows, "best": best},
+                      fh, ensure_ascii=False, indent=2)
+            fh.write("\n")
     if best is None:
         print("모든 후보가 잠겼습니다")
         return 1
