@@ -355,6 +355,29 @@ def cmd_bound(out_dir, sens_root, data_root, jobs):
 
 # --- 명령: ramp ---------------------------------------------------------------------------------------------
 
+OUTCOMES = ("preOnset", "beforeCap", "atCap", "afterCap", "noAlarmCap", "noAlarmOpen")
+
+
+def exclusive_outcomes(alarm_t, start, cap_idx):
+    """창마다 결과 하나를 센다. 여섯 범주는 서로 겹치지 않고 합이 창 수다.
+
+    alarm_t는 첫 경보 시각(없으면 nan), start는 위조 시작, cap_idx는 끈 거리가 상한에 닿은 첫 초(창 안에서 못 닿으면 −1)다.
+    preOnset: 첫 경보가 시작보다 앞(위조와 상관없는 경보). beforeCap: 시작 뒤, 상한에 닿기 전(못 닿은 창은 창 끝 전).
+    atCap: 상한에 닿은 그 초. afterCap: 그 뒤. noAlarmCap: 경보 없이 상한에 닿음. noAlarmOpen: 경보 없이 창이 먼저 끝남.
+    capInside는 상한에 닿은 창 수, preOnsetCap은 preOnset 가운데 상한에 닿은 창 수다.
+    """
+    alarm_t, start, cap_idx = np.asarray(alarm_t, dtype=float), np.asarray(start, dtype=float), np.asarray(cap_idx)
+    none, capped = np.isnan(alarm_t), cap_idx >= 0
+    at = np.where(none, np.inf, alarm_t)
+    pre = ~none & (at < start)
+    post = ~none & ~pre
+    out = {"preOnset": pre, "beforeCap": post & (~capped | (at < cap_idx)), "atCap": post & capped & (at == cap_idx),
+           "afterCap": post & capped & (at > cap_idx), "noAlarmCap": none & capped, "noAlarmOpen": none & ~capped}
+    res = {k: int(v.sum()) for k, v in out.items()}
+    res.update(capInside=int(capped.sum()), preOnsetCap=int((pre & capped).sum()), n=int(alarm_t.size))
+    return res
+
+
 def evaluate_shapes(gps, vel, kinds, shapes, params, seed=1, cap=CAP):
     """위조 모양(shapes: [(모양, 값)])마다 탐지율, 지연, 경보 전에 끈 거리를 잰다. 탐지기마다 따로 돌린다."""
     n, length = gps.shape[0], gps.shape[1]
@@ -375,7 +398,9 @@ def evaluate_shapes(gps, vel, kinds, shapes, params, seed=1, cap=CAP):
         for j, (s, v) in enumerate(shapes):
             i_al = np.where(hit[:, j], sp[:, j], length - 1).astype(int)
             moved = mag[np.arange(n), j, i_al]            # 경보 때(없으면 창 끝) 옮겨 놓은 거리
-            reached = mag[np.arange(n), j, -1] >= cap - 1e-9
+            capped = mag[:, j, :] >= cap - 1e-9
+            reached = capped[:, -1]
+            cap_idx = np.where(reached, capped.argmax(axis=1), -1)
             t_cap = (cap / v if s == "step" else math.sqrt(2 * cap / v)) + start[:, j]
             free = reached & (~hit[:, j] | (sp[:, j] >= t_cap))     # 경보 전에 상한(300 m)까지 끌었다
             delay = np.where(hit[:, j], sp[:, j] - start[:, j], np.nan)
@@ -383,7 +408,8 @@ def evaluate_shapes(gps, vel, kinds, shapes, params, seed=1, cap=CAP):
                          "delayMedian": None if not hit[:, j].any() else float(np.nanmedian(delay)),
                          "movedMedian": round(float(np.median(moved)), 1),
                          "movedP90": round(float(np.quantile(moved, 0.9)), 1),
-                         "capFree": compare._prop(free)})
+                         "capFree": compare._prop(free),
+                         "outcome": exclusive_outcomes(sp[:, j], start[:, j], cap_idx)})
         out[kind] = {"falseAlarm": compare._prop(~np.isnan(clean)), "shapes": rows}
     return out, mag, start
 
@@ -531,7 +557,19 @@ def report_md(root):
             cells = [f"{_pct(x['detect']['rate'])}, {x['movedMedian']:g} m, {_pct(x['capFree']['rate'])}" for x in d["shapes"]]
             L.append(f"| {LABELS.get(k, k)} | {_pct(d['falseAlarm']['rate'])} | " + " | ".join(cells) + " |")
         lc = rm["longCheck"]
-        L += ["", "칸마다 \"탐지율, 경보 때(없으면 창 끝) 옮겨 놓은 거리 중앙값, 경보 전에 상한까지 끈 비율\".", "",
+        L += ["", "칸마다 \"탐지율, 경보 때(없으면 창 끝) 옮겨 놓은 거리 중앙값, 경보 전에 상한까지 끈 비율\".", ""]
+        if all("outcome" in x for d in rm["detectors"].values() for x in d["shapes"]):
+            first = next(iter(rm["detectors"].values()))["shapes"]
+            L += ["서로 겹치지 않는 결과(창 수). 칸마다 \"시작 전 경보 / 상한 전 경보 / 상한에 닿은 초의 경보 / 상한 뒤 경보 / "
+                  "경보 없이 상한 / 경보 없이 창 끝\"이고 합은 창 수다.", "",
+                  "| 탐지기 | " + " | ".join((f"{v:g} m/s" if s == "step" else f"{v:.0e} m/s²") for s, v in rm["shapes"]) + " |",
+                  "|---|" + "---|" * len(rm["shapes"]),
+                  "| 상한에 닿은 창 | " + " | ".join(str(x["outcome"]["capInside"]) for x in first) + " |"]
+            for k, d in rm["detectors"].items():
+                L.append(f"| {LABELS.get(k, k)} | " + " | ".join(
+                    " / ".join(str(x["outcome"][o]) for o in OUTCOMES) for x in d["shapes"]) + " |")
+            L.append("")
+        L += [
               f"긴 구간 지표(이웃한 두 {lc['block']} s 구간의 평균 겉보기 조류 차, 위조 없는 창의 95% 지점 "
               f"{lc['threshold']:.3f} m/s를 넘으면 잡음). 칸마다 \"넘은 비율, 지표 중앙값\"이다.", "",
               "| 위조 | " + " | ".join((f"{v:g} m/s" if s == "step" else f"{v:.0e} m/s²") for s, v in rm["shapes"]) + " |",

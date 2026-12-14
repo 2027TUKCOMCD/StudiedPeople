@@ -74,6 +74,37 @@ def test_long_block_rows_separate_the_stop_from_the_drift():
     assert centre["median"] == pytest.approx(0.3, abs=1e-6) and centre["detect"]["rate"] == 1.0
 
 
+def test_exclusive_outcomes_give_each_window_one_result():
+    """창마다 결과는 하나다. 범주의 합은 창 수이고, 옛 두 비율(탐지, 경보 전 상한)은 범주의 합으로 다시 나온다."""
+    alarm = np.array([np.nan, np.nan, 50.0, 150.0, 400.0, 500.0, 600.0, 100.0])
+    start = np.full(8, 100.0)
+    cap_idx = np.array([400, -1, 400, 400, 400, 400, -1, 400])
+    o = tb.exclusive_outcomes(alarm, start, cap_idx)
+    assert [o[k] for k in tb.OUTCOMES] == [1, 3, 1, 1, 1, 1]      # 시작 전, 상한 전(창 끝 전 포함), 그 초, 뒤, 없이 상한, 없이 창 끝
+    assert sum(o[k] for k in tb.OUTCOMES) == o["n"] == 8
+    assert o["capInside"] == 6 and o["preOnsetCap"] == 1
+    hit = alarm >= start                                          # 옛 정의: 시작 뒤 첫 경보
+    free = (cap_idx >= 0) & (~hit | (alarm >= cap_idx))           # 옛 정의: 그 전에 경보 없이 상한
+    assert o["beforeCap"] + o["atCap"] + o["afterCap"] == int(hit.sum())
+    assert o["preOnsetCap"] + o["atCap"] + o["afterCap"] + o["noAlarmCap"] == int(free.sum())
+
+
+def test_evaluate_shapes_outcomes_match_detect_and_cap_free():
+    """깨끗한 직선 항적: 0.5 m/s는 상한 전에 잡고, 2×10⁻⁴ m/s² 가속은 30분 안에 상한에 못 닿고 경보도 없다."""
+    gps, vel = tb.clean_inputs(1800)
+    gps, vel = np.repeat(gps, 4, axis=0), np.repeat(vel, 4, axis=0)
+    params = tb.detectors.params_for(None, profile="random")
+    res, mag, start = tb.evaluate_shapes(gps, vel, ["cusum"], [("step", 0.5), ("ramp", 2e-4)], params)
+    step, ramp = res["cusum"]["shapes"]
+    for row in (step, ramp):
+        o = row["outcome"]
+        assert sum(o[k] for k in tb.OUTCOMES) == o["n"] == 4
+        assert o["beforeCap"] + o["atCap"] + o["afterCap"] == row["detect"]["k"]
+        assert o["preOnsetCap"] + o["atCap"] + o["afterCap"] + o["noAlarmCap"] == row["capFree"]["k"]
+    assert step["outcome"]["beforeCap"] == 4 and step["outcome"]["capInside"] == 4
+    assert ramp["outcome"]["noAlarmOpen"] == 4 and ramp["outcome"]["capInside"] == 0
+
+
 def test_offsets_cap():
     tau = np.array([-10.0, 0.0, 100.0, 1000.0])
     assert tb.offsets("step", 1.0, tau).tolist() == [0.0, 0.0, 100.0, 300.0]
