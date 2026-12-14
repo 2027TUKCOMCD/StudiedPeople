@@ -4,7 +4,7 @@ import os
 import numpy as np
 import pytest
 
-from spoofguard import detectors, experiments, plugins, sim
+from spoofguard import compare, detectors, experiments, plugins, sim
 
 EXAMPLE = os.path.join(os.path.dirname(__file__), "..", "examples", "plugins", "velocity_consistency.py")
 
@@ -131,6 +131,14 @@ def test_bad_score_shape_is_an_error():
             sim.run_batch("headon", "none", 0.0, np.arange(2), True, _noise(seeds=2), detector="t_bad")
     finally:
         plugins.unregister("t_bad")
+
+
+def test_report_writes_plugin_thresholds_without_a_distance_unit():
+    # 플러그인 점수는 거리가 아니다. 표와 시나리오별 줄이 같은 꼴(유효숫자 넷)로 쓴다
+    assert compare._cfg("t_clock", {"threshold": 1044.2133464286526}) == "임계값 1044"
+    assert compare._cfg("t_clock", {"threshold": 204.10070191284026}) == "임계값 204.1"
+    assert compare._cfg("rule", {"threshold": 34.91}) == "34.91 m"
+    assert compare._cfg("fused", {"threshold": 36.54, "h": 27.19}) == "36.54 m · h 27.19"
 
 
 def test_calibrate_picks_quantile_and_regions():

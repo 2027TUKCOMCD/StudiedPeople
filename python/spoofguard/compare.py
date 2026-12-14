@@ -256,6 +256,8 @@ def _cfg(detector, u):
         return f"h {u['h']}"
     if detector == "fused":
         return f"{u['threshold']} m · h {u['h']}"
+    if detectors.plugins_is(detector):          # 플러그인 점수는 거리가 아니다. 유효숫자 넷으로 쓴다
+        return f"임계값 {u['threshold']:.4g}"
     return f"{u['threshold']} m"
 
 
@@ -301,16 +303,8 @@ def report_md(res):
                 v["detector"], ("threshold",))):
             cfg = "시나리오마다 다름(아래)"
             mixed = True
-        elif v["detector"] == "ml":
-            cfg = f"로짓 {v['z']}"
-        elif v["detector"] == "cusum":
-            cfg = f"h {v['h']}"
-        elif v["detector"] == "fused":
-            cfg = f"{v['threshold']} m · h {v['h']}"
-        elif detectors.plugins_is(v["detector"]):
-            cfg = f"임계값 {v['threshold']:.4g}"
         else:
-            cfg = f"{v['threshold']} m"
+            cfg = _cfg(v["detector"], v)
         i0 = rates.index(r0) if r0 in rates else None
         i1 = rates.index(r1) if r1 in rates else None
         dl = f"{_num(v['delayMedian'][i0] if i0 is not None else None, ' s')} / {_num(v['delayMedian'][i1] if i1 is not None else None, ' s')}"
