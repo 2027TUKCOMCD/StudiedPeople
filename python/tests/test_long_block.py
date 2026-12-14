@@ -115,4 +115,12 @@ def test_run_reports_consistent_counts():
             assert row["stop"][key]["preOnset"] == row["noStop"][key]["preOnset"]
     fast = res["shapes"][0]["stop"]
     assert fast["long300"]["beforeCap"] >= n - fast["long300"]["preOnset"] - 1          # 1 m/s는 끄는 동안 잡힌다
-    assert "지표 600 s" in lb.report_md(res)
+    ob = res["calibration"]["onboard"]                 # 배 위 규칙: 지난 창이 모자라 모두 다른 항해 값을 쓴다
+    assert ob["fallback"] == 1.0
+    for key in ("long600", "cusum"):
+        assert ob["rules"]["trail"][key]["k"] == ob["rules"]["lovo"][key]["k"] and ob["rules"]["aci"][key]["n"] == n
+        for row in res["shapes"]:
+            assert row["onboard"]["trail"][key]["beforeCap"] == row["onboard"]["lovo"][key]["beforeCap"]
+    assert res["shapes"][0]["onboard"]["lovo"]["long600"]["beforeCap"] == res["shapes"][0]["stop"]["long600"]["beforeCap"]
+    md = lb.report_md(res)
+    assert "지표 600 s" in md and "배 위 규칙" in md

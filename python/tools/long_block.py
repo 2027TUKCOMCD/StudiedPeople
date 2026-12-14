@@ -18,6 +18,10 @@ CUSUM은 두 가지로 적는다. "CUSUM(시뮬 임계값)"은 지금 쓰는 임
 긴 구간 지표와 똑같이 다른 항해의 위조 없는 창에서 정한 임계값이다. 둘째가 같은 보정 방법끼리의 비교다.
 "합"은 CUSUM(다른 항해)과 600 s 지표를 저마다 목표의 절반(2.5%)으로 보정해, 먼저 울린 쪽을 경보로 삼은 것이다.
 
+배 위 규칙: 임계값을 배 위에서 맞추는 두 규칙(tools/onboard_cal.py의 trail과 aci)도 같은 창에 적용한다.
+trail은 같은 항해의 지난 24시간에 끝난 창의 최댓값에서 임계값을 정하고(창이 24개보다 적으면 다른 항해의 값),
+aci는 다른 항해의 분포에서 고르는 수준을 경보에 따라 옮긴다. 600 s 지표와 CUSUM에만 잰다.
+
 사용:
   python -I tools/long_block.py -o ../results/long-block
 """
@@ -37,6 +41,7 @@ sys.path.insert(0, HERE)
 
 from spoofguard import detectors  # noqa: E402
 from spoofguard.calibrate import wilson  # noqa: E402
+import onboard_cal as oc  # noqa: E402
 import real_pool as rp  # noqa: E402
 import real_validate as rv  # noqa: E402
 import resample as rs  # noqa: E402
@@ -61,6 +66,7 @@ BLOCK_HOURS = 6.0                              # 재표집 블록(시간)
 B = 2000
 SEED = rs.SEED
 CHUNK = 32                                     # 중앙값을 한 번에 셈하는 창 수(메모리)
+ONBOARD_HOURS = 24.0                           # 배 위 규칙 trail이 돌아보는 시간(h)
 HORIZONS = (570, 1200, 1800, 2400)             # s, 임계값이 감시 시간에 따라 얼마나 달라지는지 볼 감시 시간
 
 
@@ -200,13 +206,32 @@ def run(data_root, b=B, length=LENGTH, stride=STRIDE, shapes=SHAPES, windows=Non
         at["union"] = np.fmin(first_alarm(series[MAIN], thr_w[MAIN][HALF], EVAL0), DET0 + first_alarm(g, thr_cw[HALF]))
         return at
 
+    # 배 위 규칙: 같은 항해의 지난 24시간(trail)과, 경보에 따라 수준을 옮기는 규칙(aci)
+    n_min = oc.min_windows(ONBOARD_HOURS, stride)
+    ob = {"long600": {"lovo": thr_w[MAIN][ALPHA]}, "cusum": {"lovo": thr_cw[ALPHA]}}
+    fb = None
+    for key, pk in (("long600", peak[MAIN]), ("cusum", peak_c)):
+        ob[key]["trail"], fb = oc.trail_one(pk, voy, t0, ob[key]["lovo"], ONBOARD_HOURS, n_min, ALPHA, length)
+        ob[key]["aci"], _ = oc.aci_one(pk, pk, voy, t0, length=length)
+
+    def onboard_alarms(series, g, rule):
+        return {"long600": first_alarm(series[MAIN], ob["long600"][rule], EVAL0), "cusum": DET0 + first_alarm(g, ob["cusum"][rule])}
+
     benign = monitors(series0, g0)
     # 탐지기를 끄고 모은 줄로 센 첫 경보가 실제 탐지기의 경보 시각과 같은지 본다
     code = DET0 + rv.run_detectors(gps[:, DET0:], vel[:, DET0:], kinds, params)["alarm_t"]
     same = bool(np.array_equal(np.isnan(code), np.isnan(benign["cusumSim"]))
                 and np.allclose(code[~np.isnan(code)], benign["cusumSim"][~np.isnan(code)]))
     cal = {"monitors": {}, "blocks": {}, "cusumSeriesMatchesDetector": same,
-           "cusum": {"sim": round(h_sim, 3), "peak": tb._quantiles(peak_c), "alphas": {}}}
+           "cusum": {"sim": round(h_sim, 3), "peak": tb._quantiles(peak_c), "alphas": {}},
+           "onboard": {"hours": ONBOARD_HOURS, "nMin": n_min, "fallback": round(float(fb.mean()), 6), "rules": {}}}
+    for rule in ("lovo", "trail", "aci"):
+        cal["onboard"]["rules"][rule] = {}
+        for key, at in onboard_alarms(series0, g0, rule).items():
+            fa = ~np.isnan(at)
+            cal["onboard"]["rules"][rule][key] = {
+                **_rate(fa), "blockCi": boot(fa), "voyages": {v: [int(fa[voy == v].sum()), int((voy == v).sum())] for v in names},
+                "threshold": [round(float(np.quantile(ob[key][rule], q)), 3) for q in (0.05, 0.5, 0.95)]}
     for a in ALPHAS:
         fa = ~np.isnan(DET0 + first_alarm(g0, thr_cw[a]))
         vals = np.array(list(thr_c[a].values()))
@@ -267,6 +292,14 @@ def run(data_root, b=B, length=LENGTH, stride=STRIDE, shapes=SHAPES, windows=Non
                 ins = cal["blocks"][str(MAIN)]["alphas"][f"{ALPHA:g}"]["inSample"]
                 o, _ = outcome(first_alarm(series[MAIN], ins, EVAL0), st, cidx, free)
                 row["inSample"] = {"beforeCap": o["beforeCap"], "preOnset": o["preOnset"]}
+                row["onboard"] = {}
+                for rule in ("lovo", "trail", "aci"):
+                    row["onboard"][rule] = {}
+                    for key, a_t in onboard_alarms(series, g, rule).items():
+                        o, hit = outcome(a_t, st, cidx, free)
+                        row["onboard"][rule][key] = {"beforeCap": o["beforeCap"], "preOnset": o["preOnset"],
+                                                     "beforeCapCi": boot(hit), "delayMedian": o["delayMedian"],
+                                                     "errorMedian": o["errorMedian"]}
             row[variant] = res
         rows.append(row)
         print(f"{shape} {value:g} ({time.perf_counter() - t_run:.0f} s)", file=sys.stderr, flush=True)
@@ -375,6 +408,27 @@ def report_md(res):
     for row in res["shapes"]:
         L.append(f"| {_shape(row['shape'], row['value'])} | {_pc(row['inSample']['beforeCap'] / n)} | "
                  f"{_pc(row['stop'][mk]['beforeCap'] / n)} |")
+    ob = cal["onboard"]
+    olab = {"lovo": "다른 항해 고정", "trail": f"지난 {ob['hours']:g}시간", "aci": "수준 옮기기"}
+    klab = {"long600": f"지표 {res['main']} s", "cusum": "CUSUM"}
+    L += ["", "## 배 위 규칙으로 정한 임계값", "",
+          f"지난 {ob['hours']:g}시간 규칙은 창이 {ob['nMin']}개보다 적으면 다른 항해의 값을 쓴다(그런 창 {_pc(ob['fallback'])}%). "
+          "임계값은 5%, 50%, 95% 지점이다.", "",
+          "| 감시 | 규칙 | 임계값 | 위조 없는 창의 경보 % | 블록 | " + " | ".join(res["voyages"]) + " |",
+          "|---|---|---|---:|---|" + "---|" * len(res["voyages"])]
+    for key in klab:
+        for rule in olab:
+            d = ob["rules"][rule][key]
+            L.append(f"| {klab[key]} | {olab[rule]} | " + " / ".join(f"{x:.3g}" for x in d["threshold"])
+                     + f" | {_pc(d['rate'])} ({d['k']} / {d['n']}) | {_ci(d['blockCi'])} | "
+                     + " | ".join(f"{k} / {m}" for k, m in d["voyages"].values()) + " |")
+    L += ["", "끄는 동안 잡은 창의 %(블록 구간)다.", "",
+          "| 위조 | " + " | ".join(f"{klab[key]}, {olab[rule]}" for key in klab for rule in olab) + " |",
+          "|---|" + "---|" * (len(klab) * len(olab))]
+    for row in res["shapes"]:
+        L.append(f"| {_shape(row['shape'], row['value'])} | " + " | ".join(
+            f"{_pc(row['onboard'][rule][key]['beforeCap'] / n)} ({_ci(row['onboard'][rule][key]['beforeCapCi'])})"
+            for key in klab for rule in olab) + " |")
     return "\n".join(L) + "\n"
 
 
