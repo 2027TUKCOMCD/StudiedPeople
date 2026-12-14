@@ -152,6 +152,36 @@ def code_delay(kind, shape, value, start, length, params=None, cap=CAP):
 
 # --- 지속 조류 변화와 흉내 한계 ---------------------------------------------------------------------------
 
+def smoothed_residual(gps, vel, smooth=SMOOTH, chunk=128):
+    """R(t) = GPS 위치 − 추측항법 위치를 앞뒤 smooth s의 중앙값으로 다듬은 줄. (N, L − 2 × smooth, 2).
+
+    돌려준 줄의 k번째 값은 원래 시각 k + smooth의 값이고, 그 값은 시각 k + 2 × smooth까지의 자료를 쓴다.
+    """
+    gps = np.asarray(gps, dtype=float)
+    vel = np.asarray(vel, dtype=float)
+    w = int(smooth)
+    out = np.empty((gps.shape[0], gps.shape[1] - 2 * w, 2))
+    for lo in range(0, gps.shape[0], chunk):
+        g, v = gps[lo:lo + chunk], vel[lo:lo + chunk]
+        cv = np.concatenate([np.zeros((g.shape[0], 1, 2)), np.cumsum(v, axis=1)[:, :-1]], axis=1)
+        r = g - cv                                                     # (n, L, 2)
+        out[lo:lo + chunk] = np.median(np.lib.stride_tricks.sliding_window_view(r, 2 * w + 1, axis=1), axis=-1) if w else r
+    return out
+
+
+def block_change(r, block):
+    """다듬은 줄 r(smoothed_residual)에서 이웃한 두 block s 구간의 평균 겉보기 조류 차(벡터 크기). (N, K).
+
+    k번째 값은 구간 [k, k + block)과 [k + block, k + 2 × block)을 견준 값이다(다듬은 줄의 인덱스).
+    K = 줄 길이 − 2 × block이다.
+    """
+    k = r.shape[1] - 2 * block
+    if k < 1:
+        raise ValueError(f"다듬은 줄 길이 {r.shape[1]}가 구간 둘({2 * block} s)보다 길어야 합니다")
+    diff = (r[:, 2 * block:2 * block + k] - 2 * r[:, block:block + k] + r[:, :k]) / block
+    return np.hypot(diff[..., 0], diff[..., 1])
+
+
 def persistent_change(gps, vel, block=BLOCK, smooth=SMOOTH, chunk=128):
     """창마다 이웃한 두 block s 구간의 평균 겉보기 조류 차(벡터 크기)의 최댓값(m/s). gps, vel: (N, L, 2).
 
@@ -162,25 +192,14 @@ def persistent_change(gps, vel, block=BLOCK, smooth=SMOOTH, chunk=128):
     일정 속도 v의 위조는 시작 시각이 [smooth + block, L − 1 − smooth − block] 안이면 v로 잡힌다.
     """
     gps = np.asarray(gps, dtype=float)
-    vel = np.asarray(vel, dtype=float)
     n, length, _ = gps.shape
     w = int(smooth)
-    last = length - 1 - w - 2 * block
-    if last < w:
+    if length - 1 - w - 2 * block < w:
         raise ValueError(f"창 길이 {length}가 구간 둘과 다듬는 폭({2 * block + 2 * w} s)보다 짧습니다")
     out = np.empty(n)
-    a = np.arange(w, last + 1)
     for lo in range(0, n, chunk):
-        g, v = gps[lo:lo + chunk], vel[lo:lo + chunk]
-        cv = np.concatenate([np.zeros((g.shape[0], 1, 2)), np.cumsum(v, axis=1)[:, :-1]], axis=1)
-        r = g - cv                                                     # (n, L, 2)
-        if w:
-            r = np.median(np.lib.stride_tricks.sliding_window_view(r, 2 * w + 1, axis=1), axis=-1)
-            idx = a - w                                                # 다듬은 줄의 인덱스는 w만큼 당겨진다
-        else:
-            idx = a
-        diff = (r[:, idx + 2 * block] - 2 * r[:, idx + block] + r[:, idx]) / block
-        out[lo:lo + chunk] = np.hypot(diff[..., 0], diff[..., 1]).max(axis=1)
+        r = smoothed_residual(gps[lo:lo + chunk], np.asarray(vel, dtype=float)[lo:lo + chunk], w, chunk)
+        out[lo:lo + chunk] = block_change(r, block).max(axis=1)
     return out
 
 
