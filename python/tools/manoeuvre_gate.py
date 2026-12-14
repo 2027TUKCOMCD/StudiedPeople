@@ -50,7 +50,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
-from spoofguard import detectors  # noqa: E402
+from spoofguard import detectors, numfmt  # noqa: E402
 
 import frame_split as fs  # noqa: E402
 import post_alarm as pa  # noqa: E402
@@ -178,7 +178,7 @@ def gate_share(flags, zone):
     for f in FLAGS:
         on = flags[f][:, WARMUP:]
         elig = timed_onset(flags[f])[1]
-        out[f] = {z: {"time": None if not m.any() else round(float(on[m].mean()), 4),
+        out[f] = {z: {"time": None if not m.any() else float(on[m].mean()),
                       "any": fs.share(on.any(axis=1), m), "timed": fs.share(elig, m)}
                   for z, m in masks.items() if m.any()}
     return out
@@ -385,7 +385,7 @@ def report_md(res):
         for f in res["flags"]:
             x = res["gate"][f].get(z)
             if x:
-                L.append(f"| {ZN[z]} | {flag_name(f, res)} | {100 * x['time']:.1f}% | {pcn(x['any'])} | {pcn(x['timed'])} |")
+                L.append(f"| {ZN[z]} | {flag_name(f, res)} | {numfmt.pct(x['time'], 1)}% | {pcn(x['any'])} | {pcn(x['timed'])} |")
     L.append("")
     num = 2
     for name in SETS:
@@ -398,7 +398,7 @@ def report_md(res):
             for v in res["variants"]:
                 it = rows[z]["variants"][v]
                 vr = it.get("voyageRange")
-                span = "" if not vr else f"{100 * vr['min']:.1f}~{100 * vr['max']:.1f}%"
+                span = "" if not vr else f"{numfmt.pct(vr['min'], 1)}~{numfmt.pct(vr['max'], 1)}%"
                 L.append(f"| {ZN[z]} | {variant_name(v, res)} | {pcn(it['fa'])} | {ci(it['fa'].get('ci'))} "
                          f"| {ci(it['fa'].get('diffCi'))} | {pcn(it['faManoeuvre'])} | {pcn(it['faOther'])} | {span} |")
         L.append("")
@@ -457,7 +457,7 @@ def report_md(res):
             for v in res["variants"]:
                 it = loo[z][v]
                 vr = it.get("voyageRange")
-                span = "" if not vr else f"{100 * vr['min']:.1f}~{100 * vr['max']:.1f}%"
+                span = "" if not vr else f"{numfmt.pct(vr['min'], 1)}~{numfmt.pct(vr['max'], 1)}%"
                 L.append(f"| {ZN[z]} | {variant_name(v, res)} | {pcn(it['fa'])} | {ci(it['fa'].get('ci'))} "
                          f"| {ci(it['fa'].get('diffCi'))} | {span} | " + " | ".join(pc(s) for s in it["detect"])
                          + f" | {ci(it['detect'][i5].get('diffCi'))} | {ci(it['detect'][-1].get('diffCi'))} |")

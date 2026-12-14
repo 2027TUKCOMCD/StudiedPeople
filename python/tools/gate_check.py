@@ -52,7 +52,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
-from spoofguard import detectors  # noqa: E402
+from spoofguard import detectors, numfmt  # noqa: E402
 
 import frame_split as fs  # noqa: E402
 import manoeuvre_gate as mg  # noqa: E402
@@ -268,7 +268,7 @@ def summarise(earth, held, zone, voy, start, hs, boot, rates, drifts=DRIFTS):
                 item["detect"].append(fs.share(det[v][m], mz, boot, None if v == "earth" else det["earth"][m]))
                 item["byCheck"].append(fs.share(by[v][m], mz & det[v][m]))
                 d = delay[v][m][mz]
-                item["delay"].append(None if not np.isfinite(d).any() else round(float(np.nanmedian(d)), 1))
+                item["delay"].append(None if not np.isfinite(d).any() else float(np.nanmedian(d)))
             out[zname][v] = item
     return out
 
@@ -327,8 +327,8 @@ def timed_attack(gps, vel, flags, ang, earth0, held0, zone, sets, boot, rates=RA
                         item["byCheck"].append(fs.share(chks[m + 1], sub & hits[m + 1]))
                         d = delays[m + 1][sub]
                         ok = np.isfinite(d).any()
-                        item["delay"].append(round(float(np.nanmedian(d)), 1) if ok else None)
-                        item["offset"].append(round(float(np.nanmedian(np.minimum(cap, rate * d))), 1) if ok else None)
+                        item["delay"].append(float(np.nanmedian(d)) if ok else None)
+                        item["offset"].append(float(np.nanmedian(np.minimum(cap, rate * d))) if ok else None)
                     row["variants"][key] = item
                 out[name][z][f] = row
     return out
@@ -450,7 +450,7 @@ def report_md(res):
                 vr = it["voyageRange"]
                 L.append(f"| {ZN[z]} | {variant_name(v, res)} | {pcn(it['fa'])} | {ci(it['fa'].get('ci'))} | "
                          f"{ci(it['fa'].get('diffCi'))} | {it['faCheck']['k']} | "
-                         + ("" if not vr else f"{100 * vr['min']:.1f}~{100 * vr['max']:.1f}%")
+                         + ("" if not vr else f"{numfmt.pct(vr['min'], 1)}~{numfmt.pct(vr['max'], 1)}%")
                          + f" | {pc(it['cusumOff'])} |")
         L += ["", f"## {k + 1}. 아무 때나 시작하는 위조: {SN[name]}\n",
               "괄호는 그 탐지 가운데 첫 경보가 위치 검사에서 난 비율이다.\n",
@@ -481,7 +481,7 @@ def report_md(res):
                     L.append(f"| {ZN[z]} | {f} s | {row['windows']} | {timed_name(key, f, res)} | {pc(it['benign'])} | "
                              + " | ".join(pc(s) for s in it["detect"])
                              + f" | {ci(it['detect'][i5].get('diffCi'))} | {ci(it['detect'][-1].get('diffCi'))} | "
-                             + ("" if dl is None else f"{dl:.0f}") + " | " + ("" if off is None else f"{off:.0f}") + " |")
+                             + ("" if dl is None else f"{numfmt.fixed(dl, 0)}") + " | " + ("" if off is None else f"{numfmt.fixed(off, 0)}") + " |")
         L.append("")
         k += 3
     sp = res["split"]
@@ -492,7 +492,7 @@ def report_md(res):
         for v in sp["variants"]:
             d = sp["drift"][v].get(z)
             if d and d["median"] is not None:
-                L.append(f"| {ZN[z]} | {variant_name(v, res)} | {d['median']:.2f} | {d['p10']:.2f}~{d['p90']:.2f} |")
+                L.append(f"| {ZN[z]} | {variant_name(v, res)} | {numfmt.fixed(d['median'], 2)} | {numfmt.fixed(d['p10'], 2)}~{numfmt.fixed(d['p90'], 2)} |")
     L.append("")
     return "\n".join(L) + "\n"
 

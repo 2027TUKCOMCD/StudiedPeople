@@ -29,6 +29,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from spoofguard import ais, detectors, plugins  # noqa: E402
+from spoofguard import numfmt  # noqa: E402
 from spoofguard.compare import _prop, _ci, _pct, _num  # noqa: E402
 
 KINDS = ("rule", "cusum", "fused", "ml")
@@ -90,9 +91,9 @@ def make_windows(track, length=540, stride=270, min_speed=2.0, scale=None, ahead
             v = k * stw[sl, None] * _unit(hdg[sl])
             gps.append(g)
             vel.append(v)
-            m = {"t0": float(t[i]), "lat": la0, "lon": lo0, "scale": round(float(k), 3)}
+            m = {"t0": float(t[i]), "lat": la0, "lon": lo0, "scale": float(k)}   # 뒤에서 분위수와 기준값 비교에 쓰므로 반올림하지 않는다
             if ahead is not None:
-                m["antenna"] = round(a, 2)
+                m["antenna"] = float(a)
             m.update(window_features(g, v, hdg[sl]))
             meta.append(m)
             i += stride
@@ -126,10 +127,11 @@ def window_features(g, v, hdg_deg):
     app = (g[-1] - g[0]) / (length - 1) - v[:-1].mean(axis=0)
     hu = np.unwrap(np.radians(hdg_deg))
     yaw = np.degrees(np.abs(hu[10:] - hu[:-10])).max() / 10.0
-    return {"stw": round(float(np.hypot(*v.T).mean()), 2), "sog": round(float(sog.mean()), 2),
-            "current": round(float(np.hypot(*app)), 3), "turn": round(float(np.degrees(abs(hu[-1] - hu[0]))), 1),
-            "yawMax": round(float(yaw), 3), "curRange": round(_block_current_range(g, v, 60), 3),
-            "curRange180": round(_block_current_range(g, v, 180), 3)}
+    # 반올림하지 않는다. 이 값들로 창을 나누고(0.3 m/s 이상 같은 기준) 분위수를 구한다.
+    return {"stw": float(np.hypot(*v.T).mean()), "sog": float(sog.mean()),
+            "current": float(np.hypot(*app)), "turn": float(np.degrees(abs(hu[-1] - hu[0]))),
+            "yawMax": float(yaw), "curRange": float(_block_current_range(g, v, 60)),
+            "curRange180": float(_block_current_range(g, v, 180))}
 
 
 SIM_SEED0 = 300001    # 보정(1~, 400001~)과 검증(50001~) 시드와 겹치지 않는 평가 시드
@@ -208,7 +210,7 @@ def fit_log(track, mask, block=60, min_speed=2.0):
     A = np.stack([np.asarray(speed), np.ones(len(speed))], axis=1)
     (a, b), *_ = np.linalg.lstsq(A, np.asarray(along), rcond=None)
     rms = float(np.sqrt(np.mean((A @ [a, b] - np.asarray(along)) ** 2)))
-    return {"a": float(a), "b": float(b), "blocks": len(along), "rms": round(rms, 3)}
+    return {"a": float(a), "b": float(b), "blocks": len(along), "rms": rms}
 
 
 def trailing_scale(track, hours, block=60, min_blocks=30, min_speed=2.0):
@@ -444,7 +446,7 @@ def report_md(res, meta, args):
     L.append("| 탐지기 | " + " | ".join(f"{r} m/s" for r in res["rates"]) + " |")
     L.append("|---|" + "---|" * len(res["rates"]))
     for kind, e in res["kinds"].items():
-        cells = [_pct(d["rate"], 0) + ("" if m is None else f" ({_num(m, ' s')})")
+        cells = [_pct(d, 0) + ("" if m is None else f" ({_num(m, ' s')})")
                  for d, m in zip(e["detect"], e["delayMedian"])]
         L.append(f"| {LABELS.get(kind, kind)} | " + " | ".join(cells) + " |")
     L.append("\n칸마다 탐지율(지연 중앙값). 위조 시작 전에 난 경보는 탐지로 세지 않는다.\n")
@@ -474,7 +476,7 @@ def breakdown_md(res, meta):
         for k in kinds:
             fa = np.zeros(len(meta), dtype=bool)
             fa[res["kinds"][k]["falseAlarmWindows"]] = True
-            cells.append("-" if not m.any() else f"{fa[m].mean():.1%}")
+            cells.append("-" if not m.any() else numfmt.ratio(int(fa[m].sum()), int(m.sum())) + "%")
         L.append(f"| {name} | {int(m.sum())} | " + " | ".join(cells) + " |")
     L.append("")
     return L
@@ -561,7 +563,7 @@ def main(argv=None):
     gps, vel, meta = make_windows(track, args.length, args.stride, args.min_speed, scale=scale, ahead=ahead)
     if ahead is not None and meta:
         q = np.quantile([m["antenna"] for m in meta], [0.1, 0.5, 0.9])
-        ant.update(ahead=round(float(q[1]), 2), p10=round(float(q[0]), 2), p90=round(float(q[2]), 2))
+        ant.update(ahead=float(q[1]), p10=float(q[0]), p90=float(q[2]))
     _finish(args, gps, vel, meta, kinds, params, scenario, cal, ant, scale)
 
 

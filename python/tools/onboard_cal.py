@@ -59,7 +59,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
-from spoofguard import detectors  # noqa: E402
+from spoofguard import detectors, numfmt  # noqa: E402
 from spoofguard.calibrate import wilson  # noqa: E402
 
 import real_pool as rp  # noqa: E402
@@ -377,7 +377,7 @@ def _rate(x):
     if n == 0:
         return {"rate": None, "k": 0, "n": 0}
     lo, hi = wilson(k, n)
-    return {"rate": round(k / n, 6), "k": k, "n": n, "wilson": [round(lo, 4), round(hi, 4)]}
+    return {"rate": k / n, "k": k, "n": n, "wilson": [float(lo), float(hi)]}
 
 
 class Boot:
@@ -411,17 +411,17 @@ def summarise(out, voy, t0, zone, boot, rates=RATES, between=True, perms=PERMS, 
             d = det[m].mean(axis=0)
             c = rs.crossing(d, rates)
             cell = {"fa": _rate(fa[m]), "faBlockCi": boot.ci(fa, m),
-                    "detect": [round(float(x), 6) for x in d],
+                    "detect": [float(x) for x in d],
                     "detectBlockCi": [boot.ci(det[:, j], m) for j in range(len(rates))],
-                    "miss": [round(float(x), 6) for x in miss[m].mean(axis=0)],
-                    "crossing": None if not np.isfinite(c) else float(c), "blind": round(float(miss[m, -1].mean()), 6)}
+                    "miss": [float(x) for x in miss[m].mean(axis=0)],
+                    "crossing": None if not np.isfinite(c) else float(c), "blind": float(miss[m, -1].mean())}
             per = [(float(fa[m & (voy == v)].mean()), int((m & (voy == v)).sum())) for v in np.unique(voy[m])]
-            cell["voyageFa"] = {"min": round(min(p for p, _ in per), 6), "max": round(max(p for p, _ in per), 6),
+            cell["voyageFa"] = {"min": float(min(p for p, _ in per)), "max": float(max(p for p, _ in per)),
                                 "voyages": len(per)}
             cell["byVoyage"] = {str(v): [int(fa[m & (voy == v)].sum()), int((m & (voy == v)).sum())] for v in np.unique(voy[m])}
             big = [p for p, k in per if k >= 80]
             if big:
-                cell["voyageFa80"] = {"min": round(min(big), 6), "max": round(max(big), 6), "voyages": len(big)}
+                cell["voyageFa80"] = {"min": float(min(big)), "max": float(max(big)), "voyages": len(big)}
             if between and kind == "cusum":
                 bt = vv.between(fa[m], voy[m], t0[m], hours=1.0, perms=perms, b=b, rng=np.random.default_rng(SEED))
                 cell["between"] = {k: bt.get(k) for k in ("tau", "p", "clusterCi", "leaveOneOut", "voyages")}
@@ -435,11 +435,11 @@ def thr_summary(thr, info, zone):
     out = {}
     for name, t in thr.items():
         h = t["cusum"]
-        row = {"cusumH": {z: [round(float(np.quantile(h[m], q)), 3) for q in (0.05, 0.5, 0.95)]
+        row = {"cusumH": {z: [float(np.quantile(h[m], q)) for q in (0.05, 0.5, 0.95)]
                           for z, m in {"all": np.ones(h.size, dtype=bool), **{z: zone == z for z in ZONES}}.items() if m.any()}}
         for key in ("fallback", "atLower", "atUpper", "atFloor"):
             if key in info.get(name, {}):
-                row[key] = round(float(info[name][key].mean()), 6)
+                row[key] = float(info[name][key].mean())
         out[name] = row
     return out
 
@@ -452,8 +452,8 @@ def history_split(outs, info, zone):
         fa, det, miss = o
         d = _rate(fa[m])
         if m.any():
-            d["detect"] = [round(float(x), 6) for x in det[m].mean(axis=0)]
-            d["miss"] = [round(float(x), 6) for x in miss[m].mean(axis=0)]
+            d["detect"] = [float(x) for x in det[m].mean(axis=0)]
+            d["miss"] = [float(x) for x in miss[m].mean(axis=0)]
         return d
 
     for name in TRAILS:
@@ -484,8 +484,8 @@ def harbour_split(outs, info, voy, t0, zone, rules=HARBOUR_RULES):
         fa, det, miss = o
         d = _rate(fa[m])
         if m.any():
-            d["detect"] = [round(float(x), 6) for x in det[m].mean(axis=0)]
-            d["miss"] = [round(float(x), 6) for x in miss[m].mean(axis=0)]
+            d["detect"] = [float(x) for x in det[m].mean(axis=0)]
+            d["miss"] = [float(x) for x in miss[m].mean(axis=0)]
             d["byVoyage"] = {str(v): [int(fa[m & (voy == v)].sum()), int((m & (voy == v)).sum())] for v in np.unique(voy[m])}
         return d
 
@@ -503,8 +503,8 @@ def matched_fixed(st, mask, k):
         return None
     h = float(c[n - k - 1]) if k < n else float("-inf")
     fa, det, miss = outcomes(st, {key: np.full(mask.size, h) for key in KEYS})["cusum"]
-    return {"h": round(h, 3), "fa": _rate(fa[mask]), "detect": [round(float(x), 6) for x in det[mask].mean(axis=0)],
-            "miss": [round(float(x), 6) for x in miss[mask].mean(axis=0)]}
+    return {"h": float(h), "fa": _rate(fa[mask]), "detect": [float(x) for x in det[mask].mean(axis=0)],
+            "miss": [float(x) for x in miss[mask].mean(axis=0)]}
 
 
 def subset_view(pouts, outs, mask):
@@ -513,8 +513,8 @@ def subset_view(pouts, outs, mask):
         fa, det, miss = o
         d = _rate(fa[mask])
         if mask.any():
-            d["detect"] = [round(float(x), 6) for x in det[mask].mean(axis=0)]
-            d["miss"] = [round(float(x), 6) for x in miss[mask].mean(axis=0)]
+            d["detect"] = [float(x) for x in det[mask].mean(axis=0)]
+            d["miss"] = [float(x) for x in miss[mask].mean(axis=0)]
         return d
 
     return {name: {"primed": part(pouts[name]["cusum"]), "base": part(outs[name]["cusum"])} for name in RULES}
@@ -554,7 +554,7 @@ def run(data_root, b=B, perms=PERMS, windows=None, rates=RATES, prime_rates=PRIM
     for hours in SENS_HOURS:
         tr, fb = trail_thresholds(st["clean"], voy, t0, thr["fleet"], hours, min_windows(hours))
         s = summarise({"cusum": outcomes(st, tr)["cusum"]}, voy, t0, zone, boot, rates, between=False)
-        sens.append({"rule": "trail", "hours": hours, "nMin": min_windows(hours), "fallback": round(float(fb.mean()), 6),
+        sens.append({"rule": "trail", "hours": hours, "nMin": min_windows(hours), "fallback": float(fb.mean()),
                      "cusum": s["cusum"]})
     for gamma in SENS_GAMMA:
         at, _ = aci_thresholds(st["clean"], st["clean"], voy, t0, gamma)
@@ -564,7 +564,7 @@ def run(data_root, b=B, perms=PERMS, windows=None, rates=RATES, prime_rates=PRIM
     one = {"cusum": st["clean"]["cusum"]}
     tz, fbz = trail_one(one["cusum"], voy, t0, thr["zoneFleet"]["cusum"], HOURS, SENS_ZONE_NMIN, ALPHA, LENGTH, zone)
     s = summarise({"cusum": outcomes(st, {**thr["trailZone"], "cusum": tz})["cusum"]}, voy, t0, zone, boot, rates, between=False)
-    sens.append({"rule": "trailZone", "nMin": SENS_ZONE_NMIN, "fallback": round(float(fbz.mean()), 6), "cusum": s["cusum"]})
+    sens.append({"rule": "trailZone", "nMin": SENS_ZONE_NMIN, "fallback": float(fbz.mean()), "cusum": s["cusum"]})
     tf, _ = floor_thresholds(thr["trail"], thr["zoneFleet"], zone, ("harbor", "channel"))
     s = summarise({"cusum": outcomes(st, tf)["cusum"]}, voy, t0, zone, boot, rates, between=False)
     sens.append({"rule": "trailFloor", "zones": ["harbor", "channel"], "cusum": s["cusum"]})
@@ -604,7 +604,7 @@ def run(data_root, b=B, perms=PERMS, windows=None, rates=RATES, prime_rates=PRIM
             "harbourSplit": harbour_split(outs, info, voy, t0, zone), "openShare": OPEN_SHARE,
             "harbourMatched": {name: matched_fixed(st, zone == "harbor", int(outs[name]["cusum"][0][zone == "harbor"].sum()))
                                for name in HARBOUR_RULES},
-            "harbourThresholds": {name: {str(v): round(float(np.median(thr[name]["cusum"][(voy == v) & (zone == "harbor")])), 3)
+            "harbourThresholds": {name: {str(v): float(np.median(thr[name]["cusum"][(voy == v) & (zone == "harbor")]))
                                          for v in names if ((voy == v) & (zone == "harbor")).any()}
                                   for name in HARBOUR_RULES},
             "sensitivity": sens, "priming": prime,
@@ -623,7 +623,10 @@ ZLAB = {"all": "전체", **rp.ZONE_NAMES}
 
 
 def _pc(x, nd=1):
-    return "-" if x is None else f"{x * 100:.{nd}f}"
+    """비율 하나나 비율 묶음(k, n이 있으면 횟수에서 셈한다)을 백분율 숫자로 쓴다."""
+    if x is None or (isinstance(x, dict) and x.get("rate") is None):
+        return "-"
+    return numfmt.prop(x, nd)
 
 
 def _ci(c):
@@ -635,7 +638,7 @@ def _cr(c):
 
 
 def _fa(cell):
-    return f"{_pc(cell['fa']['rate'])} ({_ci(cell['faBlockCi'])})"
+    return f"{_pc(cell['fa'])} ({_ci(cell['faBlockCi'])})"
 
 
 def report_md(res):
@@ -656,7 +659,7 @@ def report_md(res):
         v80, bt = c["all"].get("voyageFa80"), c["all"].get("between") or {}
         L.append(f"| {RLAB[name]} | " + " | ".join(_fa(c[z]) for z in zs)
                  + f" | {'-' if not v80 else _pc(v80['min']) + '~' + _pc(v80['max'])} | "
-                 + (f"{_pc(bt.get('tau'))}, {bt.get('p'):.3f}" if bt.get("p") is not None else "-") + " |")
+                 + (f"{_pc(bt.get('tau'))}, {numfmt.pvalue(bt.get('p'))}" if bt.get("p") is not None else "-") + " |")
     names = list(res["voyages"])
     L += ["", "## 항해마다의 CUSUM 오경보", "", "칸은 오경보 창 / 창이다.", "",
           "| 규칙 | " + " | ".join(names) + " |", "|---|" + "---|" * len(names)]
@@ -677,16 +680,16 @@ def report_md(res):
         r = res["rules"][name]
         L.append(f"| {RLAB[name]} | " + " | ".join(
             "-" if (name == "simChannel" and k == "plugin") else
-            f"{_pc(r[k]['all']['fa']['rate'])}, {_pc(r[k]['all']['detect'][j5], 0)}, {_cr(r[k]['all']['crossing'])}" for k in KINDS) + " |")
+            f"{_pc(r[k]['all']['fa'])}, {_pc(r[k]['all']['detect'][j5], 0)}, {_cr(r[k]['all']['crossing'])}" for k in KINDS) + " |")
     L += ["", "## CUSUM 임계값 h", "", "칸은 5%, 50%, 95% 지점이다.", "",
           "| 규칙 | " + " | ".join(ZLAB[z] for z in zs) + " | 다른 항해 값을 쓴 창 % | 아래 한계 % | 위 한계 % |",
           "|---|" + "---|" * len(zs) + "---:|---:|---:|"]
     for name in RULES:
         t = res["thresholds"][name]
-        L.append(f"| {RLAB[name]} | " + " | ".join(" / ".join(f"{x:.1f}" for x in t["cusumH"][z]) for z in zs)
+        L.append(f"| {RLAB[name]} | " + " | ".join(" / ".join(f"{numfmt.fixed(x, 1)}" for x in t["cusumH"][z]) for z in zs)
                  + f" | {_pc(t.get('fallback'))} | {_pc(t.get('atLower'))} | {_pc(t.get('atUpper'))} |")
     def _kn(d):
-        return f"{_pc(d['rate'])} ({d['k']} / {d['n']})"
+        return f"{_pc(d)} ({d['k']} / {d['n']})"
 
     hs = res["historySplit"]["trail"]
     L += ["", f"지난 {res['hours']:g}시간 규칙의 CUSUM 오경보 %를 임계값이 어디서 왔는지로 나눈 것이다.", "",
@@ -729,7 +732,7 @@ def report_md(res):
             L.append(f"| {RLAB[name]} | " + " | ".join(_kn(c[k]) if c[k]["n"] else "-" for k, _ in parts) + " | "
                      + " / ".join(_pc(c["all"]["detect"][j], 0) for j in pick) + " | "
                      + " / ".join(_pc(c["all"]["miss"][j], 0) for j in pick[1:]) + " | "
-                     + ("-" if not mt else f"{mt['h']:.1f}, " + " / ".join(_pc(mt["detect"][j], 0) for j in pick)) + " |")
+                     + ("-" if not mt else f"{numfmt.fixed(mt['h'], 1)}, " + " / ".join(_pc(mt["detect"][j], 0) for j in pick)) + " |")
         L += ["", "마지막 칸은 항만 접근 창 모두에 임계값 하나를 써서 같은 수의 오경보를 내게 했을 때다(재는 창에서 고른 사후 기준선).", "",
               "넓은 바다에서 들어온 창의 항해마다 오경보(오경보 창 / 창)다.", ""]
         fo = {name: hsp[name]["fromOpen"].get("byVoyage", {}) for name in hsp}
@@ -743,7 +746,7 @@ def report_md(res):
         for name in hsp:
             bv = res["rules"][name]["cusum"][hb]["byVoyage"]
             L.append(f"| {RLAB[name]} | " + " | ".join(
-                f"{bv[v][0]} / {bv[v][1]}, h {res['harbourThresholds'][name][v]:.1f}" for v in vs) + " |")
+                f"{bv[v][0]} / {bv[v][1]}, h {numfmt.fixed(res['harbourThresholds'][name][v], 1)}" for v in vs) + " |")
         L += ["", "같은 규칙의 전체 창 값이다(오경보 %와 블록 구간, 0.5 m/s 탐지율 %).", "",
               "| 규칙 | " + " | ".join(ZLAB[z] for z in zs) + " | 항해별 범위(전체) | 항해 사이 표준편차(%p), p |",
               "|---|" + "---|" * (len(zs) + 2)]
@@ -753,7 +756,7 @@ def report_md(res):
             v80 = c["all"].get("voyageFa80")
             L.append(f"| {RLAB[name]} | " + " | ".join(f"{_fa(c[z])}, {_pc(c[z]['detect'][j5], 0)}" for z in zs) + " | "
                      + (f"{_pc(v80['min'])}~{_pc(v80['max'])}" if v80 else "-") + " | "
-                     + (f"{b['tau'] * 100:.1f}, {b['p']:.3f}" if b.get("tau") is not None else "-") + " |")
+                     + (f"{numfmt.pct(b['tau'], 1)}, {numfmt.pvalue(b['p'])}" if b.get("tau") is not None else "-") + " |")
     L += ["", "## 길들이기", "",
           f"항해 내내 GNSS 위치에 주기 {res['primePeriod']:g} s의 흔들림을 더했다. 칸은 CUSUM의 값이다. "
           "경보는 위조 없는(흔들림만 있는) 창의 경보 %, 탐지는 0.3 / 0.5 / 0.8 m/s의 탐지율 %, 놓침은 0.5 / 0.8 m/s 위조에 "
@@ -776,12 +779,12 @@ def report_md(res):
             a, b0 = v[name]["primed"], v[name]["base"]
             if not a["n"]:
                 continue
-            L.append(f"| {RLAB[name]} | {_pc(a['rate'])} ({_pc(b0['rate'])}) | "
+            L.append(f"| {RLAB[name]} | {_pc(a)} ({_pc(b0)}) | "
                      + " | ".join(f"{_pc(a['miss'][j], 0)} ({_pc(b0['miss'][j], 0)})" for j in pick[1:]) + " |")
         if "build" in p["view"] and p["view"]["build"][watch[0]]["primed"]["n"]:
             bv = p["view"]["build"]
             L += ["", f"진폭이 자라는 동안의 창 {bv[watch[0]]['primed']['n']}개에서 경보 %(흔들림이 없을 때): "
-                  + ", ".join(f"{RLAB[name]} {_pc(bv[name]['primed']['rate'])} ({_pc(bv[name]['base']['rate'])})" for name in watch)
+                  + ", ".join(f"{RLAB[name]} {_pc(bv[name]['primed'])} ({_pc(bv[name]['base'])})" for name in watch)
                   + "."]
         L.append("")
     for p in res["priming"]:
@@ -793,7 +796,7 @@ def report_md(res):
             L.append(f"| {RLAB[name]} | " + " | ".join(_pc(c[z]["fa"]["rate"]) for z in zs) + " | "
                      + " | ".join(" / ".join(_pc(c[z]["detect"][j], 0) for j in pick) for z in zs)
                      + " | " + " / ".join(_pc(c["all"]["miss"][j], 0) for j in pick[1:])
-                     + f" | {p['thresholds'][name]['cusumH']['all'][1]:.1f} |")
+                     + f" | {numfmt.fixed(p['thresholds'][name]['cusumH']['all'][1], 1)} |")
         ph = p["historySplit"]["trail"]["all"]
         L += ["", f"지난 {res['hours']:g}시간 규칙의 경보는 자기 항해 값을 쓴 창에서 {_kn(ph['own'])}%, "
               f"다른 항해 값을 쓴 창에서 {_kn(ph['fleet'])}%다. 자기 항해 값을 쓴 창의 탐지는 "

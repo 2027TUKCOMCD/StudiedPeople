@@ -22,6 +22,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
+from spoofguard import numfmt  # noqa: E402
 from spoofguard.compare import _prop  # noqa: E402
 
 ZONE_NAMES = {"open": "넓은 바다", "harbor": "항만 접근", "channel": "좁은 수로"}
@@ -132,8 +133,8 @@ def pool(runs, kinds=None):
 def _p(pr, ci=False):
     if not pr["n"]:
         return "-"
-    s = f"{pr['rate'] * 100:.1f}%"
-    return s + (f" ({pr['ci95'][0] * 100:.1f}~{pr['ci95'][1] * 100:.1f}%)" if ci else "")
+    s = numfmt.prop(pr) + "%"   # 횟수에서 바로 셈한다
+    return s + (f" ({numfmt.pct(pr['ci95'][0])}~{numfmt.pct(pr['ci95'][1])}%)" if ci else "")
 
 
 def report_md(kinds, rows, pooled):

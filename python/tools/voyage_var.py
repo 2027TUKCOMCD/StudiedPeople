@@ -39,6 +39,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
+from spoofguard import numfmt  # noqa: E402
 from spoofguard.calibrate import wilson  # noqa: E402
 
 import profile_select as ps  # noqa: E402
@@ -87,7 +88,7 @@ def cluster_interval(k, n):
     p = k.sum() / n.sum()
     se = math.sqrt(v / (v - 1.0) * float(((k - p * n) ** 2).sum())) / n.sum()
     t = T975[min(v - 1, len(T975)) - 1]
-    return [round(max(0.0, p - t * se), 6), round(min(1.0, p + t * se), 6)]
+    return [float(max(0.0, p - t * se)), float(min(1.0, p + t * se))]
 
 
 def _blocks(x, voy, t0, hours):
@@ -130,9 +131,9 @@ def between(x, voy, t0, hours=1.0, perms=PERMS, b=B, rng=None):
     p = float(k.sum() / n.sum())
     lo, hi = wilson(int(k.sum()), int(n.sum()))
     out = {"voyages": {names[j]: [int(k[j]), int(n[j])] for j in range(v)},
-           "rate": round(p, 6), "k": int(k.sum()), "n": int(n.sum()), "wilson": [round(lo, 6), round(hi, 6)],
-           "min": round(float((k / n).min()), 6), "max": round(float((k / n).max()), 6),
-           "voyageMean": round(float((k / n).mean()), 6), "blockHours": hours, "blocks": int(bk.size)}
+           "rate": float(p), "k": int(k.sum()), "n": int(n.sum()), "wilson": [float(lo), float(hi)],
+           "min": float((k / n).min()), "max": float((k / n).max()),
+           "voyageMean": float((k / n).mean()), "blockHours": hours, "blocks": int(bk.size)}
     if v < 2:
         return out
     obs = weighted_var(k, n)
@@ -145,12 +146,12 @@ def between(x, voy, t0, hours=1.0, perms=PERMS, b=B, rng=None):
     bw = rs.block_weights(np.array([names[j] for j in vid]), b, rng)
     loo = [(k.sum() - k[j]) / (n.sum() - n[j]) for j in range(v)]
     out.update({
-        "weightedSd": round(math.sqrt(obs), 6), "nullSd": round(math.sqrt(float(null.mean())), 6),
-        "tau": round(math.sqrt(tau2), 6), "p": round(float((1 + (null >= obs - 1e-15).sum()) / (1 + perms)), 6),
+        "weightedSd": float(math.sqrt(obs)), "nullSd": float(math.sqrt(float(null.mean()))),
+        "tau": float(math.sqrt(tau2)), "p": float((1 + (null >= obs - 1e-15).sum()) / (1 + perms)),
         "clusterCi": cluster_interval(k, n),
         "blockCi": rs.interval((bw @ bk) / (bw @ bn)),
         "voyageBootCi": rs.interval(_voyage_boot(bk, bn, vid, v, b, rng)),
-        "leaveOneOut": [round(float(min(loo)), 6), round(float(max(loo)), 6)]})
+        "leaveOneOut": [float(min(loo)), float(max(loo))]})
     return out
 
 
@@ -192,10 +193,10 @@ def pooled(voyages, rates=RATES):
                 fa, det, voy, _, ch = st
                 lo, hi = wilson(int(fa.sum()), int(fa.size))
                 out.setdefault(z, {}).setdefault(pol, {})[kind] = {
-                    "n": int(fa.size), "voyages": len(set(voy.tolist())), "channelShare": round(float(ch.mean()), 6),
+                    "n": int(fa.size), "voyages": len(set(voy.tolist())), "channelShare": float(ch.mean()),
                     "faK": int(fa.sum()),
-                    "fa": round(float(fa.mean()), 6), "faWilson": [round(lo, 6), round(hi, 6)],
-                    "detect": [round(float(x), 6) for x in det.mean(axis=0)]}
+                    "fa": float(fa.mean()), "faWilson": [float(lo), float(hi)],
+                    "detect": [float(x) for x in det.mean(axis=0)]}
     return out
 
 
@@ -229,8 +230,8 @@ def regions(voyages):
         for name, z in keys:
             sel = np.array([(a, c) == (name, z) for a, c in zip(v["region"], v["zone"])])
             row = {"voyage": v["voyage"], "region": name, "zone": z, "n": int(sel.sum()),
-                   "cr3": round(float((v["cr"][sel] >= 0.3).mean()), 6), "pc3": round(float((v["pc"][sel] >= 0.3).mean()), 6),
-                   "channelShare": round(float(v["masks"]["trail60-0.3"][sel].mean()), 6), "fa": {}}
+                   "cr3": float((v["cr"][sel] >= 0.3).mean()), "pc3": float((v["pc"][sel] >= 0.3).mean()),
+                   "channelShare": float(v["masks"]["trail60-0.3"][sel].mean()), "fa": {}}
             for p in ("random", "channel"):
                 for kind in KINDS:
                     row["fa"][f"{p}:{kind}"] = int(v["res"][(p, kind)][0][sel].sum())
@@ -282,7 +283,7 @@ def route_pair(voyages, pair=PAIR, lat=PAIR_LAT, b=B, seed=SEED):
         for name, v, bd in (("a", va, ba), ("b", vb, bb)):
             sel = bd == j
             row[name] = {"n": int(sel.sum()),
-                         "cr3": None if not sel.any() else round(float((v["cr"][sel] >= 0.3).mean()), 6),
+                         "cr3": None if not sel.any() else float((v["cr"][sel] >= 0.3).mean()),
                          "fa": {f"{p}:{k}": int(v["res"][(p, k)][0][sel].sum()) for p in ("random", "channel") for k in KINDS}}
         rows.append(row)
     std = {}
@@ -294,9 +295,9 @@ def route_pair(voyages, pair=PAIR, lat=PAIR_LAT, b=B, seed=SEED):
             boot = np.array([x for x in boot if x[0] is not None], dtype=float)
             raw_a = float(xa[ba >= 0].mean()) if (ba >= 0).any() else None
             raw_b = float(xb[bb >= 0].mean()) if (bb >= 0).any() else None
-            std[f"{p}:{k}"] = {"a": None if a is None else round(a, 6), "bStandardised": None if s is None else round(s, 6),
-                               "aRaw": None if raw_a is None else round(raw_a, 6),
-                               "bRaw": None if raw_b is None else round(raw_b, 6), "bands": used,
+            std[f"{p}:{k}"] = {"a": None if a is None else float(a), "bStandardised": None if s is None else float(s),
+                               "aRaw": None if raw_a is None else float(raw_a),
+                               "bRaw": None if raw_b is None else float(raw_b), "bands": used,
                                "aCi": rs.interval(boot[:, 0]) if boot.size else None,
                                "bCi": rs.interval(boot[:, 1]) if boot.size else None,
                                "diffCi": rs.interval(boot[:, 0] - boot[:, 1]) if boot.size else None}
@@ -317,12 +318,12 @@ def run(data_root, rates=RATES, perms=PERMS, b=B):
            "rngSeed": SEED, "policies": list(POLICIES),
            "voyages": [{"voyage": v["voyage"], "set": "first" if v["voyage"] in SETS["first"] else "new",
                         "n": int(v["t0"].size), "zones": {z: int((v["zone"] == z).sum()) for z in ZONES},
-                        "scaleMedian": round(float(np.median(v["scale"])), 3),
-                        "scaleP10": round(float(np.quantile(v["scale"], 0.1)), 3),
-                        "scaleP90": round(float(np.quantile(v["scale"], 0.9)), 3),
-                        "antennaMedian": round(float(np.nanmedian(v["antenna"])), 1),
-                        "antennaP10": round(float(np.nanquantile(v["antenna"], 0.1)), 1),
-                        "antennaP90": round(float(np.nanquantile(v["antenna"], 0.9)), 1)} for v in voyages],
+                        "scaleMedian": float(np.median(v["scale"])),
+                        "scaleP10": float(np.quantile(v["scale"], 0.1)),
+                        "scaleP90": float(np.quantile(v["scale"], 0.9)),
+                        "antennaMedian": float(np.nanmedian(v["antenna"])),
+                        "antennaP10": float(np.nanquantile(v["antenna"], 0.1)),
+                        "antennaP90": float(np.nanquantile(v["antenna"], 0.9))} for v in voyages],
            "noWindows": [x for x in SETS["all"] if x not in have],
            "sets": {name: pooled([v for v in voyages if v["voyage"] in ids], rates) for name, ids in SETS.items()},
            "regions": regions(voyages),
@@ -335,7 +336,15 @@ def run(data_root, rates=RATES, perms=PERMS, b=B):
 # --- 보고서 ---------------------------------------------------------------------------------------------------
 
 def _pc(x, nd=1):
-    return "-" if x is None else f"{x * 100:.{nd}f}"
+    """비율 하나나 비율 묶음(k, n이 있으면 횟수에서 셈한다)을 백분율 숫자로 쓴다."""
+    if x is None or (isinstance(x, dict) and x.get("rate") is None):
+        return "-"
+    return numfmt.prop(x, nd)
+
+
+def _signed(t):
+    """부호 없는 숫자 문자열에 +를 붙인다."""
+    return t if t.startswith("-") else "+" + t
 
 
 def _ci(c, nd=1):
@@ -343,7 +352,7 @@ def _ci(c, nd=1):
 
 
 def _p(p):
-    return "-" if p is None else "< 0.001" if p < 0.001 else f"{p:.3f}"
+    return "-" if p is None else numfmt.pvalue(p)
 
 
 def report_md(res):
@@ -356,8 +365,8 @@ def report_md(res):
          "|---|---|---:|---:|---:|---:|---|---|"]
     for v in res["voyages"]:
         L.append(f"| {v['voyage']} | {SLAB[v['set']]} | {v['n']} | {v['zones']['open']} | {v['zones']['harbor']} | "
-                 f"{v['zones']['channel']} | {v['scaleMedian']:.3f} ({v['scaleP10']:.3f}~{v['scaleP90']:.3f}) | "
-                 f"{-v['antennaMedian']:.1f} m ({-v['antennaP90']:.1f}~{-v['antennaP10']:.1f}) |")
+                 f"{v['zones']['channel']} | {numfmt.fixed(v['scaleMedian'], 3)} ({numfmt.fixed(v['scaleP10'], 3)}~{numfmt.fixed(v['scaleP90'], 3)}) | "
+                 f"{numfmt.fixed(-v['antennaMedian'], 1)} m ({numfmt.fixed(-v['antennaP90'], 1)}~{numfmt.fixed(-v['antennaP10'], 1)}) |")
     L += ["", "안테나 위치는 선회 중심보다 뒤쪽인 거리다. 창이 없는 항해: " + (", ".join(res["noWindows"]) or "없음") + ".", "",
           "## 항해와 사각형별", "",
           "칸은 오경보 %(random / channel)다. 조류 변화는 창을 180 s씩 셋으로 나눈 겉보기 조류의 최댓값과 최솟값의 차다.", "",
@@ -366,7 +375,7 @@ def report_md(res):
     for r in res["regions"]:
         L.append(f"| {r['voyage']} | {r['region'] or '(그 밖)'} | {rp.ZONE_NAMES[r['zone']]} | {r['n']} | {_pc(r['cr3'])} | "
                  f"{_pc(r['channelShare'])} | " + " | ".join(
-                     f"{r['fa'][f'random:{k}'] / r['n'] * 100:.1f} / {r['fa'][f'channel:{k}'] / r['n'] * 100:.1f}" for k in KINDS) + " |")
+                     f"{numfmt.ratio(r['fa'][f'random:{k}'], r['n'], 1)} / {numfmt.ratio(r['fa'][f'channel:{k}'], r['n'], 1)}" for k in KINDS) + " |")
     pr = res.get("pair")
     if pr:
         a, c = pr["pair"]
@@ -379,7 +388,7 @@ def report_md(res):
             for name in ("a", "b"):
                 d = r[name]
                 cells.append("-" if not d["n"] else f"{d['n']}, {_pc(d['cr3'], 0)}, "
-                             f"{d['fa']['random:cusum'] / d['n'] * 100:.1f} / {d['fa']['channel:cusum'] / d['n'] * 100:.1f}")
+                             f"{numfmt.ratio(d['fa']['random:cusum'], d['n'], 1)} / {numfmt.ratio(d['fa']['channel:cusum'], d['n'], 1)}")
             L.append(f"| {r['lat'][0]:g}~{r['lat'][1]:g} | {cells[0]} | {cells[1]} |")
         L += ["", f"두 항해 모두 창이 {pr['minBand']}개 이상인 띠만 골라 {a}의 창 수로 가중한 오경보 %다. "
               "괄호는 항해마다 1시간 블록을 재표집한 95% 구간이다.", "",
@@ -389,7 +398,7 @@ def report_md(res):
                 d = pr["standardised"][f"{p}:{k}"]
                 diff = None if d["a"] is None else d["a"] - d["bStandardised"]
                 L.append(f"| {p} | {KLAB[k]} | {_pc(d['a'])} ({_ci(d['aCi'])}) | {_pc(d['bStandardised'])} ({_ci(d['bCi'])}) | "
-                         f"{'-' if diff is None else f'{diff * 100:+.1f}'} ({_ci(d['diffCi'])}) | {_pc(d['aRaw'])} | {_pc(d['bRaw'])} |")
+                         f"{'-' if diff is None else f'{_signed(numfmt.pct(diff, 1))}'} ({_ci(d['diffCi'])}) | {_pc(d['aRaw'])} | {_pc(d['bRaw'])} |")
         used = pr["standardised"]["random:cusum"]["bands"]
         L += ["", "쓴 띠: " + ", ".join(f"{pr['bands'][j]['lat'][0]:g}~{pr['bands'][j]['lat'][1]:g}" for j in used) + "."]
     L += ["", "## 묶음별(모은 비율)", "", "칸은 오경보 %, 0.5 / 0.8 m/s 탐지 %다.", ""]
@@ -404,7 +413,7 @@ def report_md(res):
                     continue
                 any_ = next(iter(row.values()))
                 L.append(f"| {SLAB[name]} | {PLAB[pol]} | {any_['voyages']} | {any_['n']} | {_pc(any_['channelShare'])} | " + " | ".join(
-                    f"{_pc(d['fa'])}, {d['detect'][i5] * 100:.0f} / {d['detect'][i8] * 100:.0f}" for d in row.values()) + " |")
+                    f"{_pc(d['fa'])}, {numfmt.pct(d['detect'][i5], 0)} / {numfmt.pct(d['detect'][i8], 0)}" for d in row.values()) + " |")
         L.append("")
     L += ["## 항해 사이 변동(열두 항해)", "",
           "오경보다. 구간은 차례로 Wilson(창을 독립으로 봄), 1시간 블록 재표집(항해 안), 항해 단위 t 구간이다. "
@@ -419,17 +428,17 @@ def report_md(res):
                   "항해 사이 표준편차 %p | 섞기 p | 하나 뺀 범위 % |", "|---|---:|---:|---|---|---|---|---:|---|---|---|"]
             for kind, r in rows.items():
                 f, f6 = r["fa"], r["fa6h"]
-                L.append(f"| {KLAB[kind]} | {len(f['voyages'])} | {_pc(f['rate'])} | {_ci(f['wilson'])} | {_ci(f.get('blockCi'))} | "
+                L.append(f"| {KLAB[kind]} | {len(f['voyages'])} | {_pc(f)} | {_ci(f['wilson'])} | {_ci(f.get('blockCi'))} | "
                          f"{_ci(f.get('clusterCi'))} | {_pc(f['min'])}~{_pc(f['max'])} | {_pc(f['voyageMean'])} | "
                          f"{_pc(f.get('tau'))} ({_pc(f6.get('tau'))}) | {_p(f.get('p'))} ({_p(f6.get('p'))}) | {_ci(f.get('leaveOneOut'))} |")
             L += ["", "항해별 오경보 %(창 수): " + "; ".join(
-                f"{KLAB[kind]} " + ", ".join(f"{v} {k / n * 100:.1f} ({n})" for v, (k, n) in r["fa"]["voyages"].items())
+                f"{KLAB[kind]} " + ", ".join(f"{v} {numfmt.pct(k / n, 1)} ({n})" for v, (k, n) in r["fa"]["voyages"].items())
                 for kind, r in rows.items() if kind in ("cusum", "kalman")), "",
                   "탐지율(%, 모은 값, 항해별 최소~최대, 항해 사이 표준편차 %p):", "",
                   "| 탐지기 | " + " | ".join(f"{x:g} m/s" for x in rates) + " |", "|---|" + "---|" * len(rates)]
             for kind, r in rows.items():
                 L.append(f"| {KLAB[kind]} | " + " | ".join(
-                    f"{_pc(d['rate'])} ({_pc(d['min'], 0)}~{_pc(d['max'], 0)}, {_pc(d.get('tau'))})" for d in r["detect"]) + " |")
+                    f"{_pc(d)} ({_pc(d['min'], 0)}~{_pc(d['max'], 0)}, {_pc(d.get('tau'))})" for d in r["detect"]) + " |")
             L.append("")
     return "\n".join(L)
 

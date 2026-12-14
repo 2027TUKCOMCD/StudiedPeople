@@ -31,7 +31,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
-from spoofguard import compare, detectors, plugins, sim  # noqa: E402
+from spoofguard import compare, detectors, numfmt, plugins, sim  # noqa: E402
 from spoofguard.scenarios import CORE  # noqa: E402
 
 import real_pool as rp  # noqa: E402
@@ -217,7 +217,7 @@ def mimicry_bound(changes, alpha, beta=BETA):
 
 def _quantiles(x):
     x = np.asarray(x, dtype=float)
-    return {f"q{int(p * 100)}": round(float(np.quantile(x, p)), 4) for p in (0.5, 0.9, 0.95, 0.99)}
+    return {f"q{int(p * 100)}": float(np.quantile(x, p)) for p in (0.5, 0.9, 0.95, 0.99)}
 
 
 # --- 명령: cusum --------------------------------------------------------------------------------------------
@@ -228,21 +228,21 @@ def cmd_cusum(out_dir, sens_root):
     steps = []
     for v in STEP_RATES:
         fd, gmax = formula_delay("step", v, h)
-        steps.append({"rate": v, "formulaDelay": fd, "formulaGmax": round(gmax, 2),
+        steps.append({"rate": v, "formulaDelay": fd, "formulaGmax": float(gmax),
                       "codeDelay": code_delay("cusum", "step", v, 150.0, 540)})
     ramps = []
     for a in ACCELS:
         fd, gmax = formula_delay("ramp", a, h, start=150.0, length=3600, cap=None)
-        ramps.append({"accel": a, "dSteady": round(a * TAU_S, 4), "formulaDelay": fd,
+        ramps.append({"accel": a, "dSteady": a * TAU_S, "formulaDelay": fd,
                       "codeDelay": code_delay("cusum", "ramp", a, 150.0, 3600, cap=None)})
     t = np.arange(0, 1201, dtype=float)
     s = step_response(t)
     res = {
         "schema": SCHEMA, "kind": "cusum", "createdAt": _now(),
         "tauF": TAU_F, "tauS": TAU_S, "delta": DELTA, "h": h,
-        "stepPeak": {"value": round(float(s.max()), 4), "t": float(t[np.argmax(s)])},
-        "stepArea": round(float(np.trapezoid(step_response(np.arange(0, 20001.0)))), 1),
-        "minStep": round(min_step(h), 4), "rampLimit": DELTA / TAU_S,
+        "stepPeak": {"value": float(s.max()), "t": float(t[np.argmax(s)])},
+        "stepArea": float(np.trapezoid(step_response(np.arange(0, 20001.0)))),
+        "minStep": float(min_step(h)), "rampLimit": DELTA / TAU_S,
         "step": steps, "ramp": ramps, "measured": nominal,
     }
     _write(out_dir, "cusum.json", res)
@@ -271,7 +271,7 @@ def _sim_job(job):
         gps, vel, meta = rv.sim_windows(list(CORE), 200, compare.CURVE_SEED0, profile=profile)
     pc = persistent_change(gps, vel)
     return {"profile": profile, "group": group, "value": value, "text": g["fmt"](value), "n": int(pc.size),
-            "changes": [round(float(x), 4) for x in pc],
+            "changes": [float(x) for x in pc],   # 분위수를 이 값에서 구하므로 반올림하지 않는다
             "curRange180": [m["curRange180"] for m in meta]}
 
 
@@ -338,9 +338,9 @@ def cmd_bound(out_dir, sens_root, data_root, jobs):
     summ = _summary_rows(sens_root)
     for row in sim_rows:
         dets = summ.get((row["profile"], row["group"], row["text"]), {})
-        row["detectors"] = {k: {**d, "bound": round(mimicry_bound(row["changes"], d["fa"]), 3) if d["fa"] > 0 else None}
+        row["detectors"] = {k: {**d, "bound": mimicry_bound(row["changes"], d["fa"]) if d["fa"] > 0 else None}
                             for k, d in dets.items()}
-        row["bound5"] = round(mimicry_bound(row["changes"], 0.05), 3)
+        row["bound5"] = mimicry_bound(row["changes"], 0.05)
         row["quantiles"] = _quantiles(row["changes"])
     print(f"시뮬레이터 {len(sim_rows)}개 설정 {time.perf_counter() - t0:.0f} s", file=sys.stderr, flush=True)
 
@@ -355,14 +355,14 @@ def cmd_bound(out_dir, sens_root, data_root, jobs):
             dets = {}
             for k in kinds:   # 탐지기마다 따로 돌려 메모리를 줄인다(위조 계획은 seed로 같다)
                 e = rv.evaluate(gps, vel, [k], REAL_RATES, params, seed=1)["kinds"][k]
-                fa = e["falseAlarm"]["rate"]
+                fa = e["falseAlarm"]["rate"]            # k / n 그대로다. 반올림한 비율을 넣으면 분위수가 달라진다
                 detect = [d["rate"] for d in e["detect"]]
                 dets[k] = {"fa": fa, "faCi": e["falseAlarm"]["ci95"], "detect": detect,
                            "minRate": compare._min_rate(detect, REAL_RATES),
-                           "bound": round(mimicry_bound(pc, fa), 3) if fa > 0 else None}
+                           "bound": mimicry_bound(pc, fa) if fa > 0 else None}
             real.append({"zone": zone, "profile": profile, "n": int(pc.size), "voyages": sorted(set(voyages)),
-                         "quantiles": _quantiles(pc), "bound5": round(mimicry_bound(pc, 0.05), 3),
-                         "share03": round(float((pc >= 0.3).mean()), 4), "share05": round(float((pc >= 0.5).mean()), 4),
+                         "quantiles": _quantiles(pc), "bound5": mimicry_bound(pc, 0.05),
+                         "share03": float((pc >= 0.3).mean()), "share05": float((pc >= 0.5).mean()),
                          "detectors": dets})
         print(f"실측 {zone} 창 {pc.size}개 {time.perf_counter() - t0:.0f} s", file=sys.stderr, flush=True)
     res = {"schema": SCHEMA, "kind": "bound", "createdAt": _now(), "antenna": ANTENNA, "beta": BETA, "block": BLOCK,
@@ -425,8 +425,8 @@ def evaluate_shapes(gps, vel, kinds, shapes, params, seed=1, cap=CAP):
             delay = np.where(hit[:, j], sp[:, j] - start[:, j], np.nan)
             rows.append({"shape": s, "value": v, "detect": compare._prop(hit[:, j]),
                          "delayMedian": None if not hit[:, j].any() else float(np.nanmedian(delay)),
-                         "movedMedian": round(float(np.median(moved)), 1),
-                         "movedP90": round(float(np.quantile(moved, 0.9)), 1),
+                         "movedMedian": float(np.median(moved)),
+                         "movedP90": float(np.quantile(moved, 0.9)),
                          "capFree": compare._prop(free),
                          "outcome": exclusive_outcomes(sp[:, j], start[:, j], cap_idx)})
         out[kind] = {"falseAlarm": compare._prop(~np.isnan(clean)), "shapes": rows}
@@ -447,7 +447,7 @@ def long_block_rows(gps, vel, shapes, start, ang, cap, block, thr):
         pc = persistent_change(gps + mag[..., None] * sdir[:, j, None, :], vel, block)
         stop = np.zeros(gps.shape[0], dtype=bool) if cap is None else mag[:, -1] >= cap - 1e-9
         rows.append({"shape": s, "value": v, "detect": compare._prop(pc > thr),
-                     "median": round(float(np.median(pc)), 3), "stopInside": round(float(stop.mean()), 4)})
+                     "median": float(np.median(pc)), "stopInside": float(stop.mean())})
     return rows
 
 
@@ -485,7 +485,7 @@ def cmd_ramp(out_dir, data_root, length, stride):
     # (3) 창 가운데 1/3에서 시작하고 멈추지 않는 위조를 같은 창과 같은 임계값으로 잰다.
     mid0 = np.round(np.random.default_rng(2).uniform(length / 3, 2 * length / 3, size=start.shape))
     variants = {"rows": (start, CAP), "rowsNoStop": (start, None), "rowsMidNoStop": (mid0, None)}
-    lc = {"block": block, "threshold": round(thr, 4), "natural": _quantiles(natural),
+    lc = {"block": block, "threshold": float(thr), "natural": _quantiles(natural),
           "midStart": [round(length / 3), round(2 * length / 3)]}
     for key, (st, cap) in variants.items():
         lc[key] = long_block_rows(gps, vel, RAMP_SHAPES, st, ang, cap, block, thr)
@@ -510,7 +510,14 @@ LABELS = {**rp.LABELS}
 
 
 def _pct(p):
-    return "" if p is None else f"{100 * p:.1f}%"
+    """비율 하나나 비율 묶음(k, n이 있으면 횟수에서 셈한다)을 백분율로 쓴다."""
+    if p is None or (isinstance(p, dict) and p.get("rate") is None):
+        return ""
+    return numfmt.prop(p) + "%"
+
+
+def _fx(v, nd=2):
+    return "없음" if v is None else numfmt.fixed(v, nd)
 
 
 def _ms(v, unit=" m/s"):
@@ -523,13 +530,13 @@ def report_md(root):
     c = _read(root, "cusum.json")
     if c:
         L += [f"## 1. CUSUM 응답(τf {c['tauF']:g} s, τs {c['tauS']:g} s, δ {c['delta']:g} m/s, h {c['h']:g})", "",
-              f"- 계단 응답의 꼭대기: 변화 크기의 {c['stepPeak']['value']:.3f}배, 시작 뒤 {c['stepPeak']['t']:g} s. "
-              f"넓이: 변화 크기 × {c['stepArea']:g} s.",
-              f"- 잡음 없을 때 끝내 잡는 가장 느린 일정 속도 위조: {c['minStep']:.3f} m/s.",
+              f"- 계단 응답의 꼭대기: 변화 크기의 {_fx(c['stepPeak']['value'], 3)}배, 시작 뒤 {c['stepPeak']['t']:g} s. "
+              f"넓이: 변화 크기 × {numfmt.short(c['stepArea'], 1)} s.",
+              f"- 잡음 없을 때 끝내 잡는 가장 느린 일정 속도 위조: {_fx(c['minStep'], 3)} m/s.",
               f"- 가속 사각지대: 가속이 δ / τs = {c['rampLimit']:.2e} m/s² 아래면 잡음 없을 때 경보가 나지 않는다.", "",
               "| 위조 속도 (m/s) | 식의 지연 | 코드(잡음 없음)의 지연 | 식의 g 최댓값 |", "|---:|---:|---:|---:|"]
         for r in c["step"]:
-            L.append(f"| {r['rate']:g} | {_ms(r['formulaDelay'], ' s')} | {_ms(r['codeDelay'], ' s')} | {r['formulaGmax']:g} |")
+            L.append(f"| {r['rate']:g} | {_ms(r['formulaDelay'], ' s')} | {_ms(r['codeDelay'], ' s')} | {numfmt.short(r['formulaGmax'], 2)} |")
         L += ["", "| 가속 (m/s²) | 정상 상태 d (m/s) | 식의 지연 | 코드(잡음 없음)의 지연 |", "|---:|---:|---:|---:|"]
         for r in c["ramp"]:
             L.append(f"| {r['accel']:.0e} | {r['dSteady']:g} | {_ms(r['formulaDelay'], ' s')} | {_ms(r['codeDelay'], ' s')} |")
@@ -551,20 +558,20 @@ def report_md(root):
             cells = []
             for k in ("cusum", "fused", "ml", "kfnis" if r["profile"] == "random" else "kfnis_ch"):
                 d = r["detectors"].get(k)
-                cells.append("" if not d else f"{_ms(d['minRate'], '')} / {_ms(d['bound'], '')}")
+                cells.append("" if not d else f"{_ms(d['minRate'], '')} / {_fx(d['bound'])}")
             label = "기준" if r["group"] == "nominal" else f"{sens.GROUPS[r['group']]['label']} {r['text']}"
-            L.append(f"| {r['profile']} | {label} | {q['q50']:.2f}, {q['q95']:.2f}, {q['q99']:.2f} "
-                     f"| {r['bound5']:.2f} | " + " | ".join(cells) + " |")
+            L.append(f"| {r['profile']} | {label} | {_fx(q['q50'])}, {_fx(q['q95'])}, {_fx(q['q99'])} "
+                     f"| {_fx(r['bound5'])} | " + " | ".join(cells) + " |")
         L += ["", "칸은 \"잰 90% 탐지 한계 / 그 탐지기의 오경보로 구한 흉내 한계\"(m/s). 잰 값이 없으면 1.5 m/s까지 90%에 닿지 않았다.", "",
               "### 실측 항해(해역 종류별)", "",
               "| 해역 | 프로필 | 창 | 지속 변화 0.3 이상, 0.5 이상 | 50%, 95%, 99% | 탐지기: 오경보, 잰 한계 / 흉내 한계 |",
               "|---|---|---:|---|---|---|"]
         for r in b["real"]:
             q = r["quantiles"]
-            dets = "; ".join(f"{LABELS.get(k, k)} {_pct(d['fa'])}, {_ms(d['minRate'], '')} / {_ms(d['bound'], '')}"
+            dets = "; ".join(f"{LABELS.get(k, k)} {_pct(d['fa'])}, {_ms(d['minRate'], '')} / {_fx(d['bound'])}"
                              for k, d in r["detectors"].items())
             L.append(f"| {rp.ZONE_NAMES[r['zone']]} | {r['profile']} | {r['n']} | {_pct(r['share03'])}, {_pct(r['share05'])} "
-                     f"| {q['q50']:.2f}, {q['q95']:.2f}, {q['q99']:.2f} | {dets} |")
+                     f"| {_fx(q['q50'])}, {_fx(q['q95'])}, {_fx(q['q99'])} | {dets} |")
         L.append("")
     rm = _read(root, "ramp.json")
     if rm:
@@ -573,8 +580,8 @@ def report_md(root):
                   (f"{v:g} m/s" if s == "step" else f"{v:.0e} m/s²") for s, v in rm["shapes"]) + " |",
               "|---|---:|" + "---:|" * len(rm["shapes"])]
         for k, d in rm["detectors"].items():
-            cells = [f"{_pct(x['detect']['rate'])}, {x['movedMedian']:g} m, {_pct(x['capFree']['rate'])}" for x in d["shapes"]]
-            L.append(f"| {LABELS.get(k, k)} | {_pct(d['falseAlarm']['rate'])} | " + " | ".join(cells) + " |")
+            cells = [f"{_pct(x['detect'])}, {numfmt.short(x['movedMedian'], 1)} m, {_pct(x['capFree'])}" for x in d["shapes"]]
+            L.append(f"| {LABELS.get(k, k)} | {_pct(d['falseAlarm'])} | " + " | ".join(cells) + " |")
         lc = rm["longCheck"]
         L += ["", "칸마다 \"탐지율, 경보 때(없으면 창 끝) 옮겨 놓은 거리 중앙값, 경보 전에 상한까지 끈 비율\".", ""]
         if all("outcome" in x for d in rm["detectors"].values() for x in d["shapes"]):
@@ -590,7 +597,7 @@ def report_md(root):
             L.append("")
         L += [
               f"긴 구간 지표(이웃한 두 {lc['block']} s 구간의 평균 겉보기 조류 차, 위조 없는 창의 95% 지점 "
-              f"{lc['threshold']:.3f} m/s를 넘으면 잡음). 칸마다 \"넘은 비율, 지표 중앙값\"이다.", "",
+              f"{_fx(lc['threshold'], 3)} m/s를 넘으면 잡음). 칸마다 \"넘은 비율, 지표 중앙값\"이다.", "",
               "| 위조 | " + " | ".join((f"{v:g} m/s" if s == "step" else f"{v:.0e} m/s²") for s, v in rm["shapes"]) + " |",
               "|---|" + "---:|" * len(rm["shapes"])]
         names = {"rows": "탐지기 시험과 같음(시작 60~240 s, 상한에서 멈춤)", "rowsNoStop": "같은 시작, 멈추지 않음"}
@@ -598,7 +605,7 @@ def report_md(root):
             names["rowsMidNoStop"] = f"시작 {lc['midStart'][0]}~{lc['midStart'][1]} s, 멈추지 않음"
         for key, label in names.items():
             if key in lc:
-                L.append(f"| {label} | " + " | ".join(f"{_pct(x['detect']['rate'])}, {x['median']:.3f}" for x in lc[key]) + " |")
+                L.append(f"| {label} | " + " | ".join(f"{_pct(x['detect'])}, {_fx(x['median'], 3)}" for x in lc[key]) + " |")
         if "rows" in lc and "stopInside" in lc["rows"][0]:
             L += ["", "창 안에서 상한에 닿아 위조가 멈춘 비율(첫 줄): " +
                   ", ".join(f"{(str(v) + ' m/s') if s == 'step' else f'{v:.0e} m/s²'} {_pct(x['stopInside'])}"

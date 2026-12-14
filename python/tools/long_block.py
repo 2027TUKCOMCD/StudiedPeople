@@ -40,7 +40,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, HERE)
 
-from spoofguard import detectors  # noqa: E402
+from spoofguard import detectors, numfmt  # noqa: E402
 from spoofguard.calibrate import wilson  # noqa: E402
 import onboard_cal as oc  # noqa: E402
 import real_pool as rp  # noqa: E402
@@ -132,7 +132,7 @@ def outcome(alarm, start, cap_idx, mag):
     hit = ~np.isnan(alarm)
     hit[hit] = (alarm[hit] >= start[hit]) & ((cap_idx[hit] < 0) | (alarm[hit] < cap_idx[hit]))
     out["delayMedian"] = None if not hit.any() else float(np.median(alarm[hit] - start[hit]))
-    out["errorMedian"] = None if not hit.any() else round(float(np.median(mag[hit, alarm[hit].astype(int)])), 1)
+    out["errorMedian"] = None if not hit.any() else float(np.median(mag[hit, alarm[hit].astype(int)]))
     return out, hit
 
 
@@ -168,7 +168,7 @@ def collect(data_root, length=LENGTH, stride=STRIDE, voyages=None):
 def _rate(x):
     k, n = int(np.sum(x)), int(np.size(x))
     lo, hi = wilson(k, n)
-    return {"rate": round(k / n, 6), "k": k, "n": n, "wilson": [round(lo, 4), round(hi, 4)]}
+    return {"rate": k / n, "k": k, "n": n, "wilson": [float(lo), float(hi)]}
 
 
 def run(data_root, b=B, length=LENGTH, stride=STRIDE, shapes=SHAPES, windows=None):
@@ -229,36 +229,36 @@ def run(data_root, b=B, length=LENGTH, stride=STRIDE, shapes=SHAPES, windows=Non
                 and np.allclose(code[~np.isnan(code)], benign["cusumSim"][~np.isnan(code)]))
     cal = {"monitors": {}, "blocks": {}, "cusumSeriesMatchesDetector": same,
            "cusum": {"sim": round(h_sim, 3), "peak": tb._quantiles(peak_c), "alphas": {}},
-           "onboard": {"hours": ONBOARD_HOURS, "nMin": n_min, "fallback": round(float(fb.mean()), 6), "rules": {}}}
+           "onboard": {"hours": ONBOARD_HOURS, "nMin": n_min, "fallback": float(fb.mean()), "rules": {}}}
     for rule in ONBOARD_RULES:
         cal["onboard"]["rules"][rule] = {}
         for key, at in onboard_alarms(series0, g0, rule).items():
             fa = ~np.isnan(at)
             cal["onboard"]["rules"][rule][key] = {
                 **_rate(fa), "blockCi": boot(fa), "voyages": {v: [int(fa[voy == v].sum()), int((voy == v).sum())] for v in names},
-                "threshold": [round(float(np.quantile(ob[key][rule], q)), 3) for q in (0.05, 0.5, 0.95)]}
+                "threshold": [float(np.quantile(ob[key][rule], q)) for q in (0.05, 0.5, 0.95)]}
     for a in ALPHAS:
         fa = ~np.isnan(DET0 + first_alarm(g0, thr_cw[a]))
         vals = np.array(list(thr_c[a].values()))
-        cal["cusum"]["alphas"][f"{a:g}"] = {"inSample": round(float(np.quantile(peak_c, 1.0 - a)), 3),
-                                            "lovo": {v: round(x, 3) for v, x in thr_c[a].items()},
-                                            "lovoRange": [round(float(vals.min()), 3), round(float(vals.max()), 3)],
+        cal["cusum"]["alphas"][f"{a:g}"] = {"inSample": float(np.quantile(peak_c, 1.0 - a)),
+                                            "lovo": {v: float(x) for v, x in thr_c[a].items()},
+                                            "lovoRange": [float(vals.min()), float(vals.max())],
                                             "fa": _rate(fa), "faBlockCi": boot(fa)}
     for key, at in benign.items():
         fa = ~np.isnan(at)
         cal["monitors"][key] = {**_rate(fa), "blockCi": boot(fa),
                                 "voyages": {v: [int(fa[voy == v].sum()), int((voy == v).sum())] for v in names}}
     # 감시 시간이 길수록 위조 없는 창의 최댓값이 커진다. 같은 창에서 감시 시간만 줄여 본다(기준 구간)
-    cal["horizon"] = [{"seconds": int(h), "q95": round(float(np.quantile(
-        np.nanmax(series0[MAIN][:, EVAL0:EVAL0 + h], axis=1), 1.0 - ALPHA)), 4)} for h in HORIZONS + (length - EVAL0,)]
+    cal["horizon"] = [{"seconds": int(h), "q95": float(np.quantile(
+        np.nanmax(series0[MAIN][:, EVAL0:EVAL0 + h], axis=1), 1.0 - ALPHA))} for h in HORIZONS + (length - EVAL0,)]
     for blk in BLOCKS:
         row = {"peak": tb._quantiles(peak[blk]), "alphas": {}}
         for a in ALPHAS:
             fa = ~np.isnan(first_alarm(series0[blk], thr_w[blk][a], EVAL0))
             vals = np.array(list(thr[blk][a].values()))
-            row["alphas"][f"{a:g}"] = {"inSample": round(float(np.quantile(peak[blk], 1.0 - a)), 4),
-                                       "lovo": {v: round(x, 4) for v, x in thr[blk][a].items()},
-                                       "lovoRange": [round(float(vals.min()), 4), round(float(vals.max()), 4)],
+            row["alphas"][f"{a:g}"] = {"inSample": float(np.quantile(peak[blk], 1.0 - a)),
+                                       "lovo": {v: float(x) for v, x in thr[blk][a].items()},
+                                       "lovoRange": [float(vals.min()), float(vals.max())],
                                        "fa": _rate(fa), "faBlockCi": boot(fa)}
         cal["blocks"][str(blk)] = row
     print(f"창 {n}개, 위조 없는 창을 쟀습니다 ({time.perf_counter() - t_run:.0f} s)", file=sys.stderr, flush=True)
@@ -271,8 +271,8 @@ def run(data_root, b=B, length=LENGTH, stride=STRIDE, shapes=SHAPES, windows=Non
         cidx = cap_index(shape, value, st, length)
         free = tb.offsets(shape, value, tau, None)
         sdir = np.stack([np.sin(ang[:, j]), np.cos(ang[:, j])], axis=-1)
-        row = {"shape": shape, "value": value, "capInside": round(float((cidx >= 0).mean()), 4),
-               "capTime": round(CAP / value if shape == "step" else math.sqrt(2 * CAP / value), 1),
+        row = {"shape": shape, "value": value, "capInside": float((cidx >= 0).mean()),
+               "capTime": float(CAP / value if shape == "step" else math.sqrt(2 * CAP / value)),
                "model": {str(blk): model_delay(shape, value, cal["blocks"][str(blk)]["alphas"][f"{ALPHA:g}"]["inSample"], blk,
                                                length) for blk in BLOCKS}}
         for variant, cap in (("stop", CAP), ("noStop", None)):
@@ -325,7 +325,10 @@ MLAB = {"long300": "지표 300 s", "long600": "지표 600 s", "long900": "지표
 
 
 def _pc(x, nd=1):
-    return "-" if x is None else f"{x * 100:.{nd}f}"
+    """비율 하나나 비율 묶음(k, n이 있으면 횟수에서 셈한다)을 백분율 숫자로 쓴다."""
+    if x is None or (isinstance(x, dict) and x.get("rate") is None):
+        return "-"
+    return numfmt.prop(x, nd)
 
 
 def _ci(c):
@@ -337,7 +340,7 @@ def _shape(s, v):
 
 
 def _num(x, nd=0):
-    return "-" if x is None else f"{x:.{nd}f}"
+    return "-" if x is None else numfmt.fixed(x, nd)
 
 
 def report_md(res):
@@ -358,21 +361,21 @@ def report_md(res):
           "|---|---:|---:|---|---:|---|---|"]
     for blk in res["blocks"]:
         for a, d in cal["blocks"][str(blk)]["alphas"].items():
-            L.append(f"| {blk} s | {float(a) * 100:g} | {d['inSample']:.3f} | {d['lovoRange'][0]:.3f}~{d['lovoRange'][1]:.3f} | "
-                     f"{_pc(d['fa']['rate'])} ({d['fa']['k']} / {d['fa']['n']}) | {_ci(d['fa']['wilson'])} | {_ci(d['faBlockCi'])} |")
+            L.append(f"| {blk} s | {float(a) * 100:g} | {numfmt.fixed(d['inSample'], 3)} | {numfmt.fixed(d['lovoRange'][0], 3)}~{numfmt.fixed(d['lovoRange'][1], 3)} | "
+                     f"{_pc(d['fa'])} ({d['fa']['k']} / {d['fa']['n']}) | {_ci(d['fa']['wilson'])} | {_ci(d['faBlockCi'])} |")
     L += ["", f"감시 시간과 임계값(구간 {res['main']} s, 같은 창의 {100 - res['alpha'] * 100:g}% 지점, m/s): "
-          + ", ".join(f"{h['seconds']} s {h['q95']:.3f}" for h in cal["horizon"]) + "."]
+          + ", ".join(f"{h['seconds']} s {numfmt.fixed(h['q95'], 3)}" for h in cal["horizon"]) + "."]
     cc = cal["cusum"]
     L += ["", f"CUSUM의 h. 시뮬레이터 보정값은 {cc['sim']:g}다. 줄에서 센 첫 경보가 탐지기와 같은지: "
               f"{cal['cusumSeriesMatchesDetector']}.", "",
           "| 목표 % | 같은 창으로 정한 h | 다른 항해로 정한 h(범위) | 경보 % | Wilson | 블록 |", "|---:|---:|---|---:|---|---|"]
     for a, d in cc["alphas"].items():
-        L.append(f"| {float(a) * 100:g} | {d['inSample']:.2f} | {d['lovoRange'][0]:.2f}~{d['lovoRange'][1]:.2f} | "
-                 f"{_pc(d['fa']['rate'])} ({d['fa']['k']} / {d['fa']['n']}) | {_ci(d['fa']['wilson'])} | {_ci(d['faBlockCi'])} |")
+        L.append(f"| {float(a) * 100:g} | {numfmt.fixed(d['inSample'], 2)} | {numfmt.fixed(d['lovoRange'][0], 2)}~{numfmt.fixed(d['lovoRange'][1], 2)} | "
+                 f"{_pc(d['fa'])} ({d['fa']['k']} / {d['fa']['n']}) | {_ci(d['fa']['wilson'])} | {_ci(d['faBlockCi'])} |")
     L += ["", f"감시 방법마다의 경보(목표 {res['alpha'] * 100:g}%)와 항해별 경보 수:", "",
           "| 감시 | 경보 % | Wilson | 블록 | " + " | ".join(res["voyages"]) + " |", "|---|---:|---|---|" + "---|" * len(res["voyages"])]
     for key, d in cal["monitors"].items():
-        L.append(f"| {MLAB[key]} | {_pc(d['rate'])} ({d['k']} / {d['n']}) | {_ci(d['wilson'])} | {_ci(d['blockCi'])} | "
+        L.append(f"| {MLAB[key]} | {_pc(d)} ({d['k']} / {d['n']}) | {_ci(d['wilson'])} | {_ci(d['blockCi'])} | "
                  + " | ".join(f"{k} / {m}" for k, m in d["voyages"].values()) + " |")
     L += ["", "## 위조를 넣은 창", "",
           "칸은 창의 %다. 시작 전은 위조와 상관없는 경보다. 끄는 동안은 끈 거리가 300 m에 닿기 전의 경보다. "
@@ -387,7 +390,7 @@ def report_md(res):
             s, f = row["stop"][key], row["noStop"][key]
             late = lambda o: (o["atCap"] + o["afterCap"]) / o["n"]
             none = lambda o: (o["noAlarmCap"] + o["noAlarmOpen"]) / o["n"]
-            L.append(f"| {_shape(row['shape'], row['value'])} | {row['capTime']:.0f} | {_pc(s['preOnset'] / n)} | {_pc(s['beforeCap'] / n)} | "
+            L.append(f"| {_shape(row['shape'], row['value'])} | {numfmt.fixed(row['capTime'], 0)} | {_pc(s['preOnset'] / n)} | {_pc(s['beforeCap'] / n)} | "
                      f"{_ci(s['beforeCapCi'])} | {_pc(late(s))} / {_pc(late(f))} | {_pc(none(s))} / {_pc(none(f))} | "
                      f"{_num(s['delayMedian'])} | {_num(s['errorMedian'])} |"
                      + (f" {_num(row['model'][str(res['main'])])} |" if key == "long600" else ""))
@@ -426,7 +429,7 @@ def report_md(res):
         for rule in olab:
             d = ob["rules"][rule][key]
             L.append(f"| {klab[key]} | {olab[rule]} | " + " / ".join(f"{x:.3g}" for x in d["threshold"])
-                     + f" | {_pc(d['rate'])} ({d['k']} / {d['n']}) | {_ci(d['blockCi'])} | "
+                     + f" | {_pc(d)} ({d['k']} / {d['n']}) | {_ci(d['blockCi'])} | "
                      + " | ".join(f"{k} / {m}" for k, m in d["voyages"].values()) + " |")
     L += ["", "끄는 동안 잡은 창의 %(블록 구간)다.", "",
           "| 위조 | " + " | ".join(f"{klab[key]}, {olab[rule]}" for key in klab for rule in olab) + " |",

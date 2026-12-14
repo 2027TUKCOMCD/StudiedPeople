@@ -115,8 +115,10 @@ def test_profile_diff_uses_the_same_blocks():
     w = {"1h": rs.block_weights(bv, 300, rng)}
     same = rs.profile_diff(a, a, w, {"1h": inv})
     assert same["diff"] == 0.0 and same["blocks"]["1h"] == [0.0, 0.0]
+    assert (same["k"], same["n"]) == (0, 40)
     more = rs.profile_diff(a | (rng.random(40) < 0.5), a, w, {"1h": inv})
     assert more["diff"] > 0 and more["blocks"]["1h"][0] >= 0.0
+    assert more["k"] / more["n"] == more["diff"] and more["k"] > 0
 
 
 def test_evaluate_per_window_matches_counts():
@@ -209,4 +211,22 @@ def test_cal_analysis_separates_calibration_and_evaluation_uncertainty():
     assert pr["blind"]["joint"][0] <= pr["blind"]["diff"] <= pr["blind"]["joint"][1]
     md = "\n".join(rs._cal_md({**noisy, "name": "t"}))
     assert "## 보정 시드까지 재표집" in md and "짝 비교" in md
+    for d in noisy["detectors"]:                                   # 점추정은 횟수도 함께 둔다
+        assert d["fa"]["k"] / d["fa"]["n"] == d["fa"]["rate"]
+        assert abs(d["blind"]["k"] / d["blind"]["n"] - d["blind"]["rate"]) < 1e-12
+        assert all(x["k"] / x["n"] == x["detect"] for x in d["detect"])
+    rule, cusum = noisy["detectors"][0], noisy["detectors"][1]
+    assert pr["blind"]["k"] == rule["blind"]["k"] - cusum["blind"]["k"] and pr["blind"]["n"] == rule["blind"]["n"]
+    assert pr["fa"]["k"] == rule["fa"]["k"] - cusum["fa"]["k"]
+
+
+def test_report_rounds_rates_and_differences_from_counts():
+    # 1574 / 4000은 39.35%다. 속도별 비율의 평균은 0.39349999...가 되어 39.3으로 내려갈 수 있다.
+    assert rs._pc({"rate": 0.39349999999999996, "k": 1574, "n": 4000}) == "39.4"
+    assert rs._sg({"diff": 0.39349999999999996, "k": 1574, "n": 4000}) == "+39.4"
+    assert rs._sg({"diff": -0.032499999999999994, "k": -13, "n": 400}) == "-3.3"
+    assert rs._sg({"diff": 0.0, "k": 0, "n": 400}) == "+0.0"
+    assert rs._sg({"diff": -0.0325}) == "-3.3" and rs._sg(0.021) == "+2.1"       # 횟수가 없는 옛 결과 파일
+    assert rs._pd({"rate": 0.5, "detect": 0.39349999999999996, "k": 1574, "n": 4000}) == "39.4"
+    assert rs._pd({"rate": 0.5, "detect": 0.3935}) == "39.4"
 

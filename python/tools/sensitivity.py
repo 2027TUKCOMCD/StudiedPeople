@@ -30,7 +30,7 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 from spoofguard import calibrate as cal  # noqa: E402
-from spoofguard import compare, detectors, ml, plugins, sim  # noqa: E402
+from spoofguard import compare, detectors, ml, numfmt, plugins, sim  # noqa: E402
 from spoofguard.scenarios import CORE  # noqa: E402
 from spoofguard.sweep import VARIANTS  # noqa: E402
 
@@ -195,11 +195,14 @@ def table_rows(groups):
 
 
 def _num(v):
-    return "없음" if v is None else f"{v:.2f}"
+    return "없음" if v is None else numfmt.fixed(v, 2)
 
 
 def _pct(p):
-    return "" if p is None else f"{p * 100:.1f}%"
+    """비율 하나나 비율 묶음(k, n이 있으면 횟수에서 셈한다)을 백분율로 쓴다."""
+    if p is None or (isinstance(p, dict) and p.get("rate") is None):
+        return ""
+    return numfmt.prop(p) + "%"
 
 
 def _rate(v):
@@ -211,9 +214,9 @@ def _cell(s, mode, vid, metric):
     if m is None:
         return ""
     if metric == "fa":
-        return _pct(m["falseAlarm"]["rate"])
+        return _pct(m["falseAlarm"])
     if metric == "blind":
-        return _pct(m["blind"]["rate"])
+        return _pct(m["blind"])
     if metric == "limit":
         return _rate(m["minRate"])
     if metric == "delay05":

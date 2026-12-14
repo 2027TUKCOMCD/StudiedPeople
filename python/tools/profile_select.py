@@ -27,7 +27,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
-from spoofguard import detectors  # noqa: E402
+from spoofguard import detectors, numfmt  # noqa: E402
 
 import real_pool as rp  # noqa: E402
 import real_validate as rv  # noqa: E402
@@ -116,12 +116,12 @@ def summarise(voyages, rates=RATES):
             sel = np.ones(zone.size, dtype=bool) if z == "all" else zone == z
             if not sel.any():
                 continue
-            row = {"n": int(sel.sum()), "channelShare": round(float(m[sel].mean()), 6), "detectors": {}}
+            row = {"n": int(sel.sum()), "channelShare": float(m[sel].mean()), "detectors": {}}
             for k in KINDS:
                 fa = np.where(m, *(np.concatenate([v["res"][(p, k)][0] for v in voyages]) for p in ("channel", "random")))
                 det = np.where(m[:, None], *(np.concatenate([v["res"][(p, k)][1] for v in voyages]) for p in ("channel", "random")))
-                row["detectors"][k] = {"fa": round(float(fa[sel].mean()), 6), "faK": int(fa[sel].sum()),
-                                       "detect": [round(float(x), 6) for x in det[sel].mean(axis=0)]}
+                row["detectors"][k] = {"fa": float(fa[sel].mean()), "faK": int(fa[sel].sum()),
+                                       "detect": [float(x) for x in det[sel].mean(axis=0)]}
             rows[z] = row
         out[name] = rows
     return out
@@ -158,8 +158,8 @@ def report_md(res):
               "| 고르는 법 | channel을 쓴 창 % | " + " | ".join(KLAB[k] for k in KINDS) + " |", "|---|---:|" + "---|" * len(KINDS)]
         for key, rows in pol.items():
             r = rows[z]
-            L.append(f"| {_name(key)} | {r['channelShare'] * 100:.1f} | " + " | ".join(
-                f"{d['fa'] * 100:.1f}, {d['detect'][i5] * 100:.0f} / {d['detect'][i8] * 100:.0f}" for d in r["detectors"].values()) + " |")
+            L.append(f"| {_name(key)} | {numfmt.pct(r['channelShare'], 1)} | " + " | ".join(
+                f"{numfmt.pct(d['fa'], 1)}, {numfmt.pct(d['detect'][i5], 0)} / {numfmt.pct(d['detect'][i8], 0)}" for d in r["detectors"].values()) + " |")
         L.append("")
     return "\n".join(L)
 

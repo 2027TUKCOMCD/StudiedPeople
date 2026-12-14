@@ -20,7 +20,7 @@ import time
 
 import numpy as np
 
-from . import detectors
+from . import detectors, numfmt
 from .calibrate import wilson
 from .scenarios import CORE, SCENARIOS
 from .sim import (ATTACK, DANGER_M, GPS_SPOOFS, RATE_SPOOFS, SPOOF_TYPES, make_noise, run_batch, run_steps,
@@ -179,13 +179,15 @@ def preset_outcome(p):
 def _median(v):
     v = np.asarray(v, dtype=float)
     v = v[~np.isnan(v)]
-    return None if v.size == 0 else round(float(np.median(v)), 1)
+    return None if v.size == 0 else float(np.median(v))
 
 
 def _rate(hits):
     hits = np.asarray(hits, dtype=bool)
-    lo, hi = wilson(int(hits.sum()), int(hits.size))
-    return {"rate": round(float(hits.mean()), 4), "n": int(hits.size), "ci95": [round(lo, 4), round(hi, 4)]}
+    k, n = int(hits.sum()), int(hits.size)
+    lo, hi = wilson(k, n)
+    # 반올림하지 않는다. 보고서가 한 번만 반올림한다(numfmt).
+    return {"rate": k / n, "k": k, "n": n, "ci95": [float(lo), float(hi)]}
 
 
 def attack_matrix(seeds=100, scenarios=None, rates=(0.5, 1.0), types=None, variants=VARIANTS, quiet=False,
@@ -246,13 +248,13 @@ def attack_matrix(seeds=100, scenarios=None, rates=(0.5, 1.0), types=None, varia
         rows.append({
             "type": typ, "label": SPOOF_TYPES[typ], "rate": rate,
             "off": {"collision": _rate(cat("off_coll", 0))["rate"], "grounding": _rate(cat("off_ground", 0))["rate"],
-                    "near": _rate(cat("off_near", 0))["rate"], "offsetMean": round(float(cat("off_offset", 0).mean()), 1)},
+                    "near": _rate(cat("off_near", 0))["rate"], "offsetMean": float(cat("off_offset", 0).mean())},
             "variants": [{
                 "id": v["id"], "label": v["label"],
                 "alarm": _rate(alarm[j]), "delayMedian": _median(delay[j]),
-                "reacqShare": round(float(reacq[j].sum() / max(1, alarm[j].sum())), 3),
-                "collision": round(float(coll[j].mean()), 4), "grounding": round(float(ground[j].mean()), 4),
-                "near": round(float(near[j].mean()), 4), "offsetMean": round(float(offset[j].mean()), 1),
+                "reacqShare": float(reacq[j].sum() / max(1, alarm[j].sum())),
+                "collision": float(coll[j].mean()), "grounding": float(ground[j].mean()),
+                "near": float(near[j].mean()), "offsetMean": float(offset[j].mean()),
             } for j, v in enumerate(variants)],
         })
     return {
@@ -268,7 +270,12 @@ def attack_matrix(seeds=100, scenarios=None, rates=(0.5, 1.0), types=None, varia
 
 
 def _pct(v):
-    return "–" if v is None else f"{v * 100:.0f}%"
+    """비율 하나나 비율 묶음(k, n이 있으면 횟수에서 셈한다)을 정수 백분율로 쓴다."""
+    return "–" if v is None else numfmt.prop(v, 0) + "%"
+
+
+def _m0(v):
+    return numfmt.fixed(v, 0)
 
 
 def report_md(matrix, cat):
@@ -287,7 +294,7 @@ def report_md(matrix, cat):
     for r in rows:
         rate = "–" if r["rate"] is None else f"{r['rate']:g} m/s"
         L.append(f"| {r['label']} | {rate} | "
-                 + " | ".join(f"{_pct(v['alarm']['rate'])}" + (f" · {v['delayMedian']:.0f} s" if v["delayMedian"] is not None else "")
+                 + " | ".join(f"{_pct(v['alarm'])}" + (f" · {_m0(v['delayMedian'])} s" if v["delayMedian"] is not None else "")
                               for v in r["variants"]) + " |")
     L.append("\n칸마다 \"탐지율 · 지연 중앙값\". 재밍(위치를 옮기지 않음)의 경보는 오경보다.\n")
     L.append("## 2. 피해: 충돌·좌초 비율 (탐지기 OFF → 결합 → ML)\n")
@@ -299,7 +306,7 @@ def report_md(matrix, cat):
         rate = "–" if r["rate"] is None else f"{r['rate']:g} m/s"
         L.append(f"| {r['label']} | {rate} | {_pct(r['off']['collision'])} · {_pct(r['off']['grounding'])} | "
                  f"{_pct(f['collision'])} · {_pct(f['grounding'])} | {_pct(ml['collision'])} · {_pct(ml['grounding'])} | "
-                 f"{r['off']['offsetMean']:.0f} / {f['offsetMean']:.0f} / {ml['offsetMean']:.0f} m |")
+                 f"{_m0(r['off']['offsetMean'])} / {_m0(f['offsetMean'])} / {_m0(ml['offsetMean'])} m |")
     L.append("\n공격 방향이 시드마다 무작위라(의도 없음) 충돌·좌초 비율은 낮다. 의도를 담은 경우는 3절의 공격 시나리오를 본다.\n")
     stealth = [r for r in rows if r["type"] == "stealth"]
     if stealth:
@@ -308,7 +315,7 @@ def report_md(matrix, cat):
         L.append("| 위조 속도 | " + " | ".join(vlabels) + " |")
         L.append("|---|" + "---|" * len(vids))
         for r in stealth:
-            L.append(f"| {r['rate']:g} m/s | " + " | ".join(f"{v['offsetMean']:.0f} m · 탐지 {_pct(v['alarm']['rate'])}"
+            L.append(f"| {r['rate']:g} m/s | " + " | ".join(f"{_m0(v['offsetMean'])} m · 탐지 {_pct(v['alarm'])}"
                                                         for v in r["variants"]) + " |")
         L.append("")
     L.append("## 3. 공격 시나리오(시연용 고정 교란, seed 3, 결합 탐지기, 회피 켬)\n")

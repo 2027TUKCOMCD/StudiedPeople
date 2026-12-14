@@ -21,7 +21,7 @@ import time
 
 import numpy as np
 
-from . import detectors, ml
+from . import detectors, ml, numfmt
 from .calibrate import CAL_SEED0, REGION_SEED0, wilson
 from .scenarios import CORE, scenario_targets
 from .sim import DANGER_M, DT, SCENARIOS, run_batch, run_steps
@@ -61,7 +61,8 @@ def _prop(hits):
     hits = np.asarray(hits, dtype=bool).ravel()
     k, n = int(hits.sum()), int(hits.size)
     lo, hi = wilson(k, n)
-    return {"rate": None if n == 0 else round(k / n, 4), "k": k, "n": n, "ci95": [round(lo, 4), round(hi, 4)]}
+    # 반올림하지 않는다. 보고서가 한 번만 반올림한다(numfmt).
+    return {"rate": None if n == 0 else k / n, "k": k, "n": n, "ci95": [float(lo), float(hi)]}
 
 
 def _median(v):
@@ -194,13 +195,6 @@ def run_compare(seeds=200, scenarios=None, rates=RATES, variants=VARIANTS, avoid
     for key in ("blind", "falseAlarm"):
         for pr, ph in zip(pairs, holm([pr[key]["p"] for pr in pairs])):
             pr[key]["pHolm"] = ph
-    for pr in pairs:
-        pr["blind"]["p"] = float(f"{pr['blind']['p']:.3g}")
-        pr["blind"]["pHolm"] = float(f"{pr['blind']['pHolm']:.3g}")
-        pr["falseAlarm"]["p"] = float(f"{pr['falseAlarm']['p']:.3g}")
-        pr["falseAlarm"]["pHolm"] = float(f"{pr['falseAlarm']['pHolm']:.3g}")
-        for m in pr["byRate"]:
-            m["p"] = float(f"{m['p']:.3g}")
 
     model = ml.load_model()
     out = {
@@ -237,11 +231,14 @@ def run_compare(seeds=200, scenarios=None, rates=RATES, variants=VARIANTS, avoid
 # --- 출력 -----------------------------------------------------------------------------------------------
 
 def _pct(p, nd=1):
-    return "–" if p is None else f"{p * 100:.{nd}f}%"
+    """비율 하나나 비율 묶음(k, n이 있으면 횟수에서 셈한다)을 백분율로 쓴다."""
+    if p is None or (isinstance(p, dict) and p.get("rate") is None):
+        return "–"
+    return numfmt.prop(p, nd) + "%"
 
 
 def _ci(pr):
-    return f"{_pct(pr['rate'])} ({_pct(pr['ci95'][0])}~{_pct(pr['ci95'][1])})"
+    return f"{_pct(pr)} ({_pct(pr['ci95'][0])}~{_pct(pr['ci95'][1])})"
 
 
 def _num(v, unit=""):
@@ -249,7 +246,7 @@ def _num(v, unit=""):
 
 
 def _pval(p):
-    return "<0.001" if p < 0.001 else f"{p:.3f}"
+    return numfmt.pvalue(p, 3, below="<")
 
 
 def _cfg(detector, u):
@@ -320,7 +317,7 @@ def report_md(res):
         er = f"{_num(v['errorMedian'][i0] if i0 is not None else None, ' m')} / {_num(v['errorMedian'][i1] if i1 is not None else None, ' m')}"
         L.append(f"| {v['label']}{' ※' if v.get('overBudget') else ''} | {cfg} | {_ci(v['falseAlarm'])} | {_num(v['falseAlarmPerHour'])} "
                  f"| {_num(v['minRate'], ' m/s')} | {_ci(v['blindDetect'])} | {dl} | {er} "
-                 f"| {_pct(v['jumpDetect']['rate'])} · {_num(v['jumpDelayMedian'], ' s')} |")
+                 f"| {_pct(v['jumpDetect'])} · {_num(v['jumpDelayMedian'], ' s')} |")
     L.append("")
     if mixed:
         L.append("- 설정이 시나리오마다 다른 탐지기는 해역별로 다시 보정한 임계값을 썼다(detector_params.json의 regions). "
@@ -337,7 +334,7 @@ def report_md(res):
     L.append("| 속도 (m/s) | " + " | ".join(v["label"] for v in vs) + " |")
     L.append("|---|" + "---|" * len(vs))
     for i, r in enumerate(rates):
-        L.append(f"| {r:g} | " + " | ".join(_pct(v["detect"][i]["rate"], 0) for v in vs) + " |")
+        L.append(f"| {r:g} | " + " | ".join(_pct(v["detect"][i], 0) for v in vs) + " |")
     L.append("")
 
     L.append("## 3. 시나리오별 90% 탐지 하한과 오경보\n")
@@ -369,11 +366,11 @@ def report_md(res):
     L.append("| 탐지기 | 충돌 | 근접 위험(200 m 이내 또는 좌초) | 좌초 | 사각지대에서 근접 위험 |")
     L.append("|---|---|---|---|---|")
     off = res["off"]
-    L.append(f"| 탐지기 OFF | {_pct(off['collision']['rate'])} | {_pct(off['near']['rate'])} | {_pct(off['grounding']['rate'])} "
-             f"| {_pct(off['blindNear']['rate'])} |")
+    L.append(f"| 탐지기 OFF | {_pct(off['collision'])} | {_pct(off['near'])} | {_pct(off['grounding'])} "
+             f"| {_pct(off['blindNear'])} |")
     for v in vs:
-        L.append(f"| {v['label']} | {_pct(v['collision']['rate'])} | {_pct(v['near']['rate'])} | {_pct(v['grounding']['rate'])} "
-                 f"| {_pct(v['blindNear']['rate'])} |")
+        L.append(f"| {v['label']} | {_pct(v['collision'])} | {_pct(v['near'])} | {_pct(v['grounding'])} "
+                 f"| {_pct(v['blindNear'])} |")
     L.append("")
 
     if res.get("mlCv"):
@@ -449,8 +446,8 @@ def main(argv=None):
     write_outputs(res, a.out)
     if not a.quiet:
         for v in res["variants"]:
-            print(f"  {v['label']:<16} 오경보 {_pct(v['falseAlarm']['rate'])} · 90% 하한 {_num(v['minRate'], ' m/s')} · "
-                  f"사각지대 탐지 {_pct(v['blindDetect']['rate'])}", file=sys.stderr)
+            print(f"  {v['label']:<16} 오경보 {_pct(v['falseAlarm'])} · 90% 하한 {_num(v['minRate'], ' m/s')} · "
+                  f"사각지대 탐지 {_pct(v['blindDetect'])}", file=sys.stderr)
         print(f"{a.out}에 compare.json · summary.csv · mcnemar.csv · report.md를 썼습니다 ({res['meta']['seconds']}초)",
               file=sys.stderr)
     return 0

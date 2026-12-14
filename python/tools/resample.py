@@ -35,7 +35,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
-from spoofguard import compare, detectors  # noqa: E402
+from spoofguard import compare, detectors, numfmt  # noqa: E402
 from spoofguard.calibrate import wilson  # noqa: E402
 
 SCHEMA = "spoofguard.resample/1"
@@ -57,7 +57,7 @@ def interval(samples, level=0.95):
     """백분위 구간(보간하지 않고 재표집 값 가운데서 고른다). 무한대(90%에 닿지 못함)는 None으로 적는다."""
     s = np.asarray(samples, dtype=float)
     lo, hi = np.quantile(s, [(1 - level) / 2, (1 + level) / 2], method="inverted_cdf")
-    return [None if not np.isfinite(x) else round(float(x), 4) for x in (lo, hi)]
+    return [None if not np.isfinite(x) else float(x) for x in (lo, hi)]   # 반올림은 보고서가 한 번만 한다
 
 
 def crossing(detect, rates, target=TARGET):
@@ -76,7 +76,7 @@ def crossing_summary(samples):
     """재표집한 90% 하한의 분포: 값마다 비율과 95% 구간."""
     s = np.asarray(samples, dtype=float)
     vals, cnt = np.unique(s, return_counts=True)
-    share = {("none" if not np.isfinite(v) else f"{v:g}"): round(float(c) / s.size, 4) for v, c in zip(vals, cnt)}
+    share = {("none" if not np.isfinite(v) else f"{v:g}"): float(c) / s.size for v, c in zip(vals, cnt)}
     return {"share": share, "ci95": interval(s)}
 
 
@@ -134,19 +134,21 @@ def sim_analysis(runs, res, b=B, perms=PERMS, seed=SEED):
         src = jv[vid]
         row = {"id": vid, "label": src["label"]}
         for k, (x, c) in per.items():
-            row[k] = {"rate": round(float(x[j].sum() / (n * c)), 4), "ci95": interval(boot[k][:, j])}
+            row[k] = {"rate": float(x[j].sum() / (n * c)), "k": int(x[j].sum()), "n": int(n * c), "ci95": interval(boot[k][:, j])}
         row["fa"]["wilson"] = src["falseAlarm"]["ci95"]
         row["blind"]["wilson"] = src["blindDetect"]["ci95"]
-        row["detect"] = [{"rate": round(float(by_rate[j, i].sum() / (n * ns)), 4), "ci95": interval(boot_rate[:, j, i])}
-                         for i in range(nr)]
+        row["detect"] = [{"rate": float(by_rate[j, i].sum() / (n * ns)), "k": int(by_rate[j, i].sum()), "n": int(n * ns),
+                          "ci95": interval(boot_rate[:, j, i])} for i in range(nr)]
         pc = point_cross[j]
         row["crossing"] = {"point": None if not np.isfinite(pc) else float(pc), **crossing_summary(cross[:, j])}
         variants.append(row)
-        checks.append(row["fa"]["rate"] == src["falseAlarm"]["rate"] and row["blind"]["rate"] == src["blindDetect"]["rate"]
+        same = lambda a, o: (a["k"], a["n"]) == (o["k"], o["n"])      # 횟수로 맞춰 본다(저장된 비율의 자릿수와 무관하다)
+        checks.append(same(row["fa"], src["falseAlarm"]) and same(row["blind"], src["blindDetect"])
                       and row["crossing"]["point"] == src["minRate"])
     off = runs["nearOff"]                                             # [S, R, N]
     off_s = off.sum((0, 1)).astype(float)
-    off_row = {"rate": round(float(off_s.sum() / (n * ns * nr)), 4), "ci95": interval((w @ off_s) / (n * ns * nr))}
+    off_row = {"rate": float(off_s.sum() / (n * ns * nr)), "k": int(off_s.sum()), "n": int(n * ns * nr),
+               "ci95": interval((w @ off_s) / (n * ns * nr))}
 
     pairs = []
     old = {(p["a"], p["b"]): p for p in res["pairs"]}
@@ -157,8 +159,8 @@ def sim_analysis(runs, res, b=B, perms=PERMS, seed=SEED):
                 if k == "jump":
                     continue
                 d = (x[i] - x[j]) / c                                 # 시드마다 비율 차
-                pr[k] = {"diff": round(float(d.mean()), 4), "ci95": interval((w @ d) / n),
-                         "p": sign_flip_p(d, perms, rng)}
+                pr[k] = {"diff": float(d.mean()), "k": int(x[i].sum() - x[j].sum()), "n": int(n * c),
+                         "ci95": interval((w @ d) / n), "p": sign_flip_p(d, perms, rng)}
             o = old.get((ids[i], ids[j]))
             if o:
                 pr["blind"]["mcnemar"] = {"onlyA": o["blind"]["onlyA"], "onlyB": o["blind"]["onlyB"], "pHolm": o["blind"]["pHolm"]}
@@ -167,7 +169,7 @@ def sim_analysis(runs, res, b=B, perms=PERMS, seed=SEED):
             pairs.append(pr)
     for k in ("fa", "blind", "near"):
         for pr, ph in zip(pairs, compare.holm([pr[k]["p"] for pr in pairs])):
-            pr[k]["pHolm"] = round(ph, 5)
+            pr[k]["pHolm"] = float(ph)
     meta = res["meta"]
     return {"scenarios": meta["scenarios"], "profile": meta["profile"], "seeds": int(n), "seed0": meta["seed0"],
             "rates": rates.tolist(), "blind": [lo, hi], "bootstrap": b, "perms": perms, "rngSeed": seed,
@@ -322,19 +324,22 @@ def cal_analysis(data, budget=0.05, b=B, seed=SEED, runs=None, res=None, blind=c
     boot["eval"] = {"fa": w @ fa0.T / (n * ns), "rate": np.einsum("bn,krn->bkr", w, det0) / (n * ns)}
     point = {"fa": fa0.sum(1) / (n * ns), "rate": det0.sum(2) / (n * ns)}
     pc = crossing(point["rate"], rates)
+    # 점추정은 횟수도 함께 둔다. 속도별 비율의 평균은 실수 오차 때문에 가운데 값(39.35%)이 어느 쪽으로도 갈 수 있다.
+    k_fa, k_det, nb = fa0.sum(1), det0.sum(2), int(bl.sum())
+    k_blind = k_det[:, bl].sum(1)
 
     ids = {"rule": "rule", "cusum": "cusum", "fused": "fused", "ml": "ml", "plugin": data["plugin"]}
     dets = []
     for j, k in enumerate(CAL_KINDS):
-        row = {"id": ids[k], "fa": {"rate": round(float(point["fa"][j]), 4)},
-               "blind": {"rate": round(float(point["rate"][j, bl].mean()), 4)},
+        row = {"id": ids[k], "fa": {"rate": float(point["fa"][j]), "k": int(k_fa[j]), "n": int(n * ns)},
+               "blind": {"rate": float(point["rate"][j, bl].mean()), "k": int(k_blind[j]), "n": int(n * ns * nb)},
                "crossing": {"point": None if not np.isfinite(pc[j]) else float(pc[j])}, "detect": []}
         for m in ("eval", "cal", "joint"):
             row["fa"][m] = interval(boot[m]["fa"][:, j])
             row["blind"][m] = interval(boot[m]["rate"][:, j][:, bl].mean(1))
             row["crossing"][m] = crossing_summary(crossing(boot[m]["rate"][:, j], rates))
         for i, r in enumerate(rates):
-            row["detect"].append({"rate": float(r), "detect": round(float(point["rate"][j, i]), 4),
+            row["detect"].append({"rate": float(r), "detect": float(point["rate"][j, i]), "k": int(k_det[j, i]), "n": int(n * ns),
                                   **{m: interval(boot[m]["rate"][:, j, i]) for m in ("eval", "cal", "joint")}})
         dets.append(row)
 
@@ -343,8 +348,9 @@ def cal_analysis(data, budget=0.05, b=B, seed=SEED, runs=None, res=None, blind=c
     for a in range(len(CAL_KINDS)):
         for c in range(a + 1, len(CAL_KINDS)):
             row = {"a": ids[CAL_KINDS[a]], "b": ids[CAL_KINDS[c]],
-                   "blind": {"diff": round(float((point["rate"][a, bl] - point["rate"][c, bl]).mean()), 4)},
-                   "fa": {"diff": round(float(point["fa"][a] - point["fa"][c]), 4)}}
+                   "blind": {"diff": float((point["rate"][a, bl] - point["rate"][c, bl]).mean()),
+                             "k": int(k_blind[a] - k_blind[c]), "n": int(n * ns * nb)},
+                   "fa": {"diff": float(point["fa"][a] - point["fa"][c]), "k": int(k_fa[a] - k_fa[c]), "n": int(n * ns)}}
             for m in ("eval", "cal", "joint"):
                 row["blind"][m] = interval((boot[m]["rate"][:, a][:, bl] - boot[m]["rate"][:, c][:, bl]).mean(1))
                 row["fa"][m] = interval(boot[m]["fa"][:, a] - boot[m]["fa"][:, c])
@@ -443,7 +449,7 @@ def non_overlapping(voyages, t0, length):
 def _wilson(hits):
     k, n = int(np.sum(hits)), int(np.size(hits))
     lo, hi = wilson(k, n)
-    return {"rate": None if n == 0 else round(k / n, 4), "k": k, "n": n, "ci95": [round(lo, 4), round(hi, 4)]}
+    return {"rate": None if n == 0 else k / n, "k": k, "n": n, "ci95": [float(lo), float(hi)]}
 
 
 def window_stats(fa, det, rates, weights, inv, keep):
@@ -468,7 +474,7 @@ def window_stats(fa, det, rates, weights, inv, keep):
 def profile_diff(fa_a, fa_b, weights, inv):
     """같은 창의 두 오경보(예: random과 channel 보정)의 차 a − b와, 같은 블록 재표집으로 구한 구간."""
     d = fa_a.astype(float) - fa_b.astype(float)
-    out = {"diff": round(float(d.mean()), 4), "blocks": {}}
+    out = {"diff": float(d.mean()), "k": int(d.sum()), "n": int(d.size), "blocks": {}}
     for h, w in weights.items():
         nb = w.shape[1]
         sums = np.bincount(inv[h], weights=d, minlength=nb)
@@ -548,7 +554,23 @@ KLAB = {"rule": "규칙", "cusum": "CUSUM", "fused": "결합", "ml": "ML", "kfni
 
 
 def _pc(x, nd=1):
-    return "–" if x is None else f"{x * 100:.{nd}f}"
+    """비율 하나나 비율 묶음(k, n이 있으면 횟수에서 셈한다)을 백분율 숫자로 쓴다."""
+    if x is None or (isinstance(x, dict) and x.get("rate") is None):
+        return "–"
+    return numfmt.prop(x, nd)
+
+
+def _sg(x, nd=1):
+    """비율 차를 부호를 붙인 %p 숫자로 쓴다. 횟수 차(k, n)가 있으면 횟수에서 셈한다."""
+    c = numfmt.counts(x)
+    t = numfmt.ratio(c[0], c[1], nd) if c is not None else numfmt.pct(x["diff"] if isinstance(x, dict) else x, nd)
+    return t if t.startswith("-") else "+" + t
+
+
+def _pd(x, nd=1):
+    """속도 하나의 탐지율. 횟수가 있으면 횟수에서 셈한다."""
+    c = numfmt.counts(x)
+    return numfmt.ratio(c[0], c[1], nd) if c is not None else numfmt.pct(x["detect"], nd)
 
 
 def _ci(c, nd=1):
@@ -558,12 +580,12 @@ def _ci(c, nd=1):
 def _cross(c):
     if c is None:
         return "–"
-    parts = [f"{k} {v * 100:.0f}%" for k, v in sorted(c["share"].items(), key=lambda kv: (kv[0] == "none", kv[0]))]
+    parts = [f"{k} {numfmt.pct(v, 0)}%" for k, v in sorted(c["share"].items(), key=lambda kv: (kv[0] == "none", kv[0]))]
     return ", ".join(parts)
 
 
 def _p(p):
-    return "< 0.001" if p < 0.001 else f"{p:.3f}"
+    return numfmt.pvalue(p)
 
 
 def report_md(root):
@@ -579,21 +601,21 @@ def report_md(root):
                   "| 탐지기 | 오경보 %(Wilson, 시드 재표집) | 사각지대 탐지 %(Wilson, 시드 재표집) | 근접 위험 % (시드 재표집) | 90% 하한(재표집에서 나온 비율) |",
                   "|---|---|---|---|---|"]
             for v in r["variants"]:
-                L.append(f"| {v['label']} | {_pc(v['fa']['rate'])} ({_ci(v['fa']['wilson'])}, {_ci(v['fa']['ci95'])}) | "
-                         f"{_pc(v['blind']['rate'])} ({_ci(v['blind']['wilson'])}, {_ci(v['blind']['ci95'])}) | "
-                         f"{_pc(v['near']['rate'])} ({_ci(v['near']['ci95'])}) | "
+                L.append(f"| {v['label']} | {_pc(v['fa'])} ({_ci(v['fa']['wilson'])}, {_ci(v['fa']['ci95'])}) | "
+                         f"{_pc(v['blind'])} ({_ci(v['blind']['wilson'])}, {_ci(v['blind']['ci95'])}) | "
+                         f"{_pc(v['near'])} ({_ci(v['near']['ci95'])}) | "
                          f"{'–' if v['crossing']['point'] is None else v['crossing']['point']} ({_cross(v['crossing'])}) |")
-            L += ["", f"탐지기 없음의 근접 위험: {_pc(r['offNear']['rate'])}% ({_ci(r['offNear']['ci95'])}).", "",
+            L += ["", f"탐지기 없음의 근접 위험: {_pc(r['offNear'])}% ({_ci(r['offNear']['ci95'])}).", "",
                   "짝 비교: 시드마다 비율 차를 구하고, 차의 평균과 시드 재표집 구간, 부호 바꾸기 검정의 Holm p를 적는다. "
                   "옛 McNemar Holm p는 실행을 독립으로 본 값이다.", "",
                   "| A − B | 사각지대 탐지 차 %p (구간), Holm p | 옛 McNemar Holm p | 오경보 차 %p (구간), Holm p | 근접 위험 차 %p (구간), Holm p |",
                   "|---|---|---|---|---|"]
             for pr in r["pairs"]:
                 mc = pr["blind"].get("mcnemar")
-                L.append(f"| {pr['a']} − {pr['b']} | {pr['blind']['diff'] * 100:+.1f} ({_ci(pr['blind']['ci95'])}), {_p(pr['blind']['pHolm'])} | "
+                L.append(f"| {pr['a']} − {pr['b']} | {_sg(pr['blind'])} ({_ci(pr['blind']['ci95'])}), {_p(pr['blind']['pHolm'])} | "
                          f"{'–' if not mc else _p(mc['pHolm'])} | "
-                         f"{pr['fa']['diff'] * 100:+.1f} ({_ci(pr['fa']['ci95'])}), {_p(pr['fa']['pHolm'])} | "
-                         f"{pr['near']['diff'] * 100:+.1f} ({_ci(pr['near']['ci95'])}), {_p(pr['near']['pHolm'])} |")
+                         f"{_sg(pr['fa'])} ({_ci(pr['fa']['ci95'])}), {_p(pr['fa']['pHolm'])} | "
+                         f"{_sg(pr['near'])} ({_ci(pr['near']['ci95'])}), {_p(pr['near']['pHolm'])} |")
             L.append("")
     for name in sorted(f for f in os.listdir(root) if f.startswith("cal-") and f.endswith(".json")):
         with open(os.path.join(root, name), encoding="utf-8") as f:
@@ -615,21 +637,21 @@ def report_md(root):
                   "|---|---:|---|" + "---|" * len(hs) + "---|---:|" + "---|" * len(hs)]
             for k, d in z["detectors"].items():
                 no = d["nonOverlap"]["fa"]
-                L.append(f"| {KLAB.get(k, k)} | {_pc(d['fa']['rate'])} | {_ci(d['fa']['ci95'])} | "
+                L.append(f"| {KLAB.get(k, k)} | {_pc(d['fa'])} | {_ci(d['fa']['ci95'])} | "
                          + " | ".join(f"{_ci(d['blocks'][h]['fa'])} ({d['blocks'][h]['n']}개)" for h in hs)
-                         + f" | {_pc(no['rate'])} ({_ci(no['ci95'])}) | {'–' if d['crossing'] is None else d['crossing']} | "
+                         + f" | {_pc(no)} ({_ci(no['ci95'])}) | {'–' if d['crossing'] is None else d['crossing']} | "
                          + " | ".join(_cross(d["blocks"][h]["crossing"]) for h in hs) + " |")
             L += ["", "탐지율(%, 점추정과 블록 구간 " + ", ".join(hs) + "):", "",
                   "| 탐지기 | " + " | ".join(f"{r:g} m/s" for r in rates) + " |", "|---|" + "---|" * len(rates)]
             for k, d in z["detectors"].items():
                 L.append(f"| {KLAB.get(k, k)} | " + " | ".join(
-                    f"{_pc(d['detect'][m]['rate'])} (" + " / ".join(_ci(d['blocks'][h]['detect'][m]) for h in hs) + ")"
+                    f"{_pc(d['detect'][m])} (" + " / ".join(_ci(d['blocks'][h]['detect'][m]) for h in hs) + ")"
                     for m in range(len(rates))) + " |")
             miss = [k for k, d in z["detectors"].items() if d.get("matchesBound") is False]
             L += ["", f"bound.json과 점추정이 다른 탐지기: {', '.join(miss) if miss else '없음'}.", ""]
             if "profileDiff" in z:
                 L += ["오경보 차(random − channel, %p, 같은 블록 재표집 구간 " + ", ".join(hs) + "): " + ", ".join(
-                    f"{KLAB.get(k, k)} {v['diff'] * 100:+.1f} (" + " / ".join(_ci(v['blocks'][h]) for h in hs) + ")"
+                    f"{KLAB.get(k, k)} {_sg(v)} (" + " / ".join(_ci(v['blocks'][h]) for h in hs) + ")"
                     for k, v in z["profileDiff"].items()), ""]
     return "\n".join(L)
 
@@ -657,22 +679,22 @@ def _cal_md(c):
     L += ["", "| 탐지기 | 오경보 %(비교 시드만 / 보정 시드만 / 둘 다) | 사각지대 탐지 %(같은 순서) | 90% 하한 | 하한 분포(둘 다) |",
           "|---|---|---|---:|---|"]
     for d in c["detectors"]:
-        L.append(f"| {KLAB.get(d['id'], d['id'])} | {_pc(d['fa']['rate'])} ({_ci(d['fa']['eval'])} / {_ci(d['fa']['cal'])} / {_ci(d['fa']['joint'])}) | "
-                 f"{_pc(d['blind']['rate'])} ({_ci(d['blind']['eval'])} / {_ci(d['blind']['cal'])} / {_ci(d['blind']['joint'])}) | "
+        L.append(f"| {KLAB.get(d['id'], d['id'])} | {_pc(d['fa'])} ({_ci(d['fa']['eval'])} / {_ci(d['fa']['cal'])} / {_ci(d['fa']['joint'])}) | "
+                 f"{_pc(d['blind'])} ({_ci(d['blind']['eval'])} / {_ci(d['blind']['cal'])} / {_ci(d['blind']['joint'])}) | "
                  f"{'–' if d['crossing']['point'] is None else d['crossing']['point']} | {_cross(d['crossing']['joint'])} |")
     rates = c["rates"]
     L += ["", "속도별 탐지율(%, 점추정과 둘 다 재표집한 구간):", "",
           "| 탐지기 | " + " | ".join(f"{r:g}" for r in rates) + " |", "|---|" + "---|" * len(rates)]
     for d in c["detectors"]:
         L.append(f"| {KLAB.get(d['id'], d['id'])} | " + " | ".join(
-            f"{_pc(x['detect'])} ({_ci(x['joint'])})" for x in d["detect"]) + " |")
+            f"{_pd(x)} ({_ci(x['joint'])})" for x in d["detect"]) + " |")
     if c.get("pairs"):
         L += ["", "짝 비교(A − B, %p, 구간은 비교 시드만 / 보정 시드만 / 둘 다):", "",
               "| A − B | 사각지대 탐지 차 | 오경보 차 |", "|---|---|---|"]
         for pr in c["pairs"]:
             L.append(f"| {KLAB.get(pr['a'], pr['a'])} − {KLAB.get(pr['b'], pr['b'])} | "
-                     f"{pr['blind']['diff'] * 100:+.1f} ({_ci(pr['blind']['eval'])} / {_ci(pr['blind']['cal'])} / {_ci(pr['blind']['joint'])}) | "
-                     f"{pr['fa']['diff'] * 100:+.1f} ({_ci(pr['fa']['eval'])} / {_ci(pr['fa']['cal'])} / {_ci(pr['fa']['joint'])}) |")
+                     f"{_sg(pr['blind'])} ({_ci(pr['blind']['eval'])} / {_ci(pr['blind']['cal'])} / {_ci(pr['blind']['joint'])}) | "
+                     f"{_sg(pr['fa'])} ({_ci(pr['fa']['eval'])} / {_ci(pr['fa']['cal'])} / {_ci(pr['fa']['joint'])}) |")
     L.append("")
     return L
 

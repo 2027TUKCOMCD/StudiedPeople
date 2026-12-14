@@ -29,7 +29,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
-from spoofguard import detectors, plugins  # noqa: E402
+from spoofguard import detectors, numfmt, plugins  # noqa: E402
 from spoofguard.scenarios import CORE  # noqa: E402
 
 import real_validate as rv  # noqa: E402
@@ -95,8 +95,8 @@ def _rates_of(o, rates):
     for k, (fa, det) in o.items():
         d = det.mean(axis=0)
         c = rs.crossing(d, rates)
-        out[k] = {"fa": round(float(fa.mean()), 4), "faK": int(fa.sum()), "n": int(fa.size),
-                  "detect": [round(float(x), 4) for x in d], "crossing": None if not np.isfinite(c) else float(c)}
+        out[k] = {"fa": float(fa.mean()), "faK": int(fa.sum()), "n": int(fa.size),
+                  "detect": [float(x) for x in d], "crossing": None if not np.isfinite(c) else float(c)}
     return out
 
 
@@ -117,7 +117,7 @@ def leave_one_out(st, groups, budget=0.05, rates=RATES):
 
 
 def _quant(x):
-    return {f"p{int(p * 100):02d}": round(float(np.quantile(x, p)), 3) for p in (0.05, 0.5, 0.95, 0.99)}
+    return {f"p{int(p * 100):02d}": float(np.quantile(x, p)) for p in (0.05, 0.5, 0.95, 0.99)}
 
 
 def step_mismatch(gps, vel):
@@ -177,7 +177,7 @@ def run(data_root, sim_seeds=200, noise_windows=600, budget=0.05, rates=RATES):
 
 
 def _pct(x):
-    return f"{x * 100:.1f}"
+    return f"{numfmt.pct(x, 1)}"
 
 
 def report_md(res):
@@ -193,7 +193,7 @@ def report_md(res):
     for k in rs.STATS:
         q = lambda d: " / ".join(f"{d['clean'][k][p]:.4g}" for p in ("p05", "p50", "p95", "p99"))
         L.append(f"| {SLAB[k]} | {res['fixedThresholds'][tk[k]]:.4g} | {q(real)} | {q(simw)} |")
-    sm = lambda d: f"{d['stepMismatch']['p50']:.2f} m(5~95% {d['stepMismatch']['p05']:.2f}~{d['stepMismatch']['p95']:.2f})"
+    sm = lambda d: f"{numfmt.fixed(d['stepMismatch']['p50'], 2)} m(5~95% {numfmt.fixed(d['stepMismatch']['p05'], 2)}~{numfmt.fixed(d['stepMismatch']['p95'], 2)})"
     L += ["", f"한 스텝 GNSS 이동과 속력계와 자이로 속도의 차(축마다 표준편차, 창의 중앙값): 실측 {sm(real)}, 시뮬레이터 {sm(simw)}.", "",
           "## 2. 위조가 혼자 만드는 통계(잡음 없는 직선 항적, 중앙값)", "",
           "| 통계 | " + " | ".join(f"{r:g}" for r in rates) + " |", "|---|" + "---:|" * len(rates)]
@@ -222,13 +222,13 @@ def report_md(res):
         d = g["detectors"]
         L.append(f"| {v} | {d['cusum']['n']} | " + " | ".join(
             f"{_pct(d[k]['fa'])}, {_pct(d[k]['detect'][i3])} / {_pct(d[k]['detect'][i5])}" for k in rs.CAL_KINDS)
-            + f" | {g['thresholds']['plugin']:.1f} | {g['thresholds']['cusum']:.2f} |")
+            + f" | {numfmt.fixed(g['thresholds']['plugin'], 1)} | {numfmt.fixed(g['thresholds']['cusum'], 2)} |")
     L += ["", "## 4. 실측 GNSS에 흰 잡음을 더하면(시뮬레이터 임계값)", "",
           f"창 {res['addedNoise'][0]['n']}개를 뽑아 GNSS 위치에 축마다 흰 잡음을 더했다. 칸은 오경보 %, 0.3 / 0.5 m/s 탐지 %다.", "",
           "| 더한 잡음(m) | 칼만 점수 중앙값 | " + " | ".join(KLAB[k] for k in rs.CAL_KINDS) + " |",
           "|---:|---:|" + "---|" * len(rs.CAL_KINDS)]
     for d in res["addedNoise"]:
-        L.append(f"| {d['sigma']:g} | {d['clean']['plugin']['p50']:.0f} | " + " | ".join(
+        L.append(f"| {d['sigma']:g} | {numfmt.fixed(d['clean']['plugin']['p50'], 0)} | " + " | ".join(
             f"{_pct(d['fixed'][k]['fa'])}, {_pct(d['fixed'][k]['detect'][i3])} / {_pct(d['fixed'][k]['detect'][i5])}"
             for k in rs.CAL_KINDS) + " |")
     L.append("")

@@ -53,7 +53,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
-from spoofguard import detectors  # noqa: E402
+from spoofguard import detectors, numfmt  # noqa: E402
 
 import real_pool as rp  # noqa: E402
 import real_validate as rv  # noqa: E402
@@ -213,7 +213,7 @@ def dist(x, win=None, boot=None):
     x = np.asarray(x, dtype=float)
     if x.size == 0:
         return {"n": 0, "median": None, "p90": None}
-    out = {"n": int(x.size), "median": round(float(np.median(x)), 2), "p90": round(float(np.quantile(x, 0.9)), 2)}
+    out = {"n": int(x.size), "median": float(np.median(x)), "p90": float(np.quantile(x, 0.9))}
     if boot is not None:
         out["medianCi"] = boot.median_ci(x, win)
     return out
@@ -221,7 +221,7 @@ def dist(x, win=None, boot=None):
 
 def share(x):
     x = np.asarray(x)
-    return {"n": int(x.size), "k": int(x.sum()), "rate": None if x.size == 0 else round(float(x.mean()), 4)}
+    return {"n": int(x.size), "k": int(x.sum()), "rate": None if x.size == 0 else float(x.mean())}
 
 
 def by_zone(zone, mask=None):
@@ -247,7 +247,7 @@ def voyage_range(x, voy, mask, min_n=30):
     meds = [float(np.median(x[mask & (voy == v)])) for v in np.unique(voy[mask]) if (mask & (voy == v)).sum() >= min_n]
     if not meds:
         return None
-    return {"min": round(min(meds), 2), "max": round(max(meds), 2), "voyages": len(meds)}
+    return {"min": float(min(meds)), "max": float(max(meds)), "voyages": len(meds)}
 
 
 # --- 실행 ----------------------------------------------------------------------------------------------------
@@ -441,7 +441,7 @@ def run(data_root, b=B, windows=None, rates=RATES, chunk=CHUNK, check=True, h_zo
         ca = clean_alarm[zm]
         sh = [share((ca >= 0) & (ca <= t)) for t in AGE_T]
         # 워밍업 뒤의 시간으로 나눈 경보 사이의 평균 시간(h). 경보가 고르게 난다고 볼 때의 어림값이다
-        gap = None if not sh[-1]["k"] or sh[-1]["rate"] >= 1 else round((AGE_T[-1] - WARMUP) / (-np.log1p(-sh[-1]["rate"])) / 3600.0, 1)
+        gap = None if not sh[-1]["k"] or sh[-1]["rate"] >= 1 else float((AGE_T[-1] - WARMUP) / (-np.log1p(-sh[-1]["rate"])) / 3600.0)
         res["alarmByTime"][zname] = {"by": [int(t) + 1 for t in AGE_T], "share": sh, "hoursBetween": gap}
         sel = zm & fa
         res["retrustFalse"][zname] = {name: [share(retrust[name][sel, 0, k]) for k in range(len(RETRUST_T))]
@@ -458,20 +458,20 @@ ZLAB = {"all": "전체", **rp.ZONE_NAMES}
 
 
 def _m(d):
-    return "" if not d or d.get("median") is None else f"{d['median']:.0f} ({d['p90']:.0f})"
+    return "" if not d or d.get("median") is None else f"{numfmt.fixed(d['median'], 0)} ({numfmt.fixed(d['p90'], 0)})"
 
 
 def _ci(d):
     c = (d or {}).get("medianCi")
-    return "" if not c or c[0] is None else f"{c[0]:.0f}~{c[1]:.0f}"
+    return "" if not c or c[0] is None else f"{numfmt.fixed(c[0], 0)}~{numfmt.fixed(c[1], 0)}"
 
 
 def _pc(s):
-    return "" if not s or s.get("rate") is None else f"{100 * s['rate']:.1f}%"
+    return "" if not s or s.get("rate") is None else numfmt.prop(s) + "%"   # 횟수(k, n)에서 셈한다
 
 
 def _pcn(s):
-    return "" if not s or s.get("rate") is None else f"{100 * s['rate']:.1f}% ({s['k']} / {s['n']})"
+    return "" if not s or s.get("rate") is None else f"{numfmt.prop(s)}% ({s['k']} / {s['n']})"
 
 
 def _hl(h):
@@ -485,7 +485,7 @@ def report_md(res):
     out = ["# 경보 뒤 대응(실측 항해)", "",
            f"창 {res['windows']['all']:,}개(탐지 구간 {res['length']} s, 그 뒤 {res['tail']} s, {res['stride']} s마다). "
            + ", ".join(f"{ZLAB[z]} {res['windows'][z]:,}" for z in ZONES) + "개다.",
-           "CUSUM 임계값은 " + ", ".join(f"{ZLAB[z]} {res['thresholds'][z]:.2f}" for z in ZONES) + "이다.",
+           "CUSUM 임계값은 " + ", ".join(f"{ZLAB[z]} {numfmt.fixed(res['thresholds'][z], 2)}" for z in ZONES) + "이다.",
            f"계산한 기준점 위치가 실제 탐지기의 값과 {'같다' if res['matchesDetector'] else '다르다'}.",
            "칸은 위치 오차의 중앙값(90% 지점)이고 단위는 m다.", ""]
 
@@ -499,7 +499,7 @@ def report_md(res):
             vr = (cell.get("voyageRange600") or {}).get(name)
             out.append(f"| {ZLAB[z]} | {PLAB[name]} | {cell['windows']:,} | "
                        + " | ".join(_m(row[hz.index(h)]) for h in nz)
-                       + f" | {_ci(row[k600])} | " + ("" if not vr else f"{vr['min']:.0f}~{vr['max']:.0f} ({vr['voyages']})") + " |")
+                       + f" | {_ci(row[k600])} | " + ("" if not vr else f"{numfmt.fixed(vr['min'], 0)}~{numfmt.fixed(vr['max'], 0)} ({vr['voyages']})") + " |")
     out.append("")
 
     out += ["## 2. 오경보 뒤", "",
@@ -527,7 +527,7 @@ def report_md(res):
     out.append("")
 
     out += ["## 3. 위조를 잡은 뒤", "",
-            f"위조는 {res['cap']:.0f} m에서 멈춘다. \"GNSS를 계속 씀\"은 위조가 옮긴 거리다. "
+            f"위조는 {numfmt.fixed(res['cap'], 0)} m에서 멈춘다. \"GNSS를 계속 씀\"은 위조가 옮긴 거리다. "
             "\"GNSS보다 나음\"은 추측항법의 오차가 그보다 작은 경보의 비율이다.", ""]
     for entry in res["spoof"]:
         for z, cell in entry["zones"].items():
@@ -535,8 +535,8 @@ def report_md(res):
                 continue
             out += [f"### {entry['rate']:g} m/s, {ZLAB[z]}", "",
                     f"창 {cell['windows']:,}개 가운데 {_pcn(cell['detect'])}에서 위조 시작 뒤에 경보가 났다. "
-                    f"시작 전에 난 경보는 {cell['preOnset']['k']}개다. 지연의 중앙값은 {cell['delay']['median']:.0f} s"
-                    f"(90% 지점 {cell['delay']['p90']:.0f} s)다.", "",
+                    f"시작 전에 난 경보는 {cell['preOnset']['k']}개다. 지연의 중앙값은 {numfmt.fixed(cell['delay']['median'], 0)} s"
+                    f"(90% 지점 {numfmt.fixed(cell['delay']['p90'], 0)} s)다.", "",
                     "| 시작점 | 위조 전의 시작점 | 나이(s) | " + " | ".join(_hl(h) + (" 뒤" if h else "") for h in hz)
                     + " | 10분 중앙값의 블록 구간 | GNSS보다 나음(" + ", ".join(_hl(h) for h in hz) + ") |",
                     "|---|---:|---:|" + "---:|" * (len(hz) + 2),
@@ -555,7 +555,7 @@ def report_md(res):
     for z, cell in res["anchor"].items():
         out.append(f"| {ZLAB[z]} | {res['windows'][z]:,} | "
                    + " | ".join(f"{_m(a)} | {_pc(o)}" for a, o in zip(cell["age"], cell["old"]))
-                   + f" | {cell['freshShare']['median']:.1f}% |")
+                   + f" | {numfmt.fixed(cell['freshShare']['median'], 1)}% |")
     out.append("")
 
     out += ["## 5. 오경보가 쌓이는 모양", "",
@@ -564,7 +564,7 @@ def report_md(res):
             "|---|" + "---:|" * (len(res["alarmByTime"]["all"]["by"]) + 1)]
     for z, cell in res["alarmByTime"].items():
         out.append(f"| {ZLAB[z]} | " + " | ".join(_pcn(s) for s in cell["share"])
-                   + f" | {'' if cell['hoursBetween'] is None else format(cell['hoursBetween'], '.1f')} |")
+                   + f" | {'' if cell['hoursBetween'] is None else numfmt.fixed(cell['hoursBetween'], 1)} |")
     out.append("")
 
     out += ["## 6. GNSS로 돌아가기", "",

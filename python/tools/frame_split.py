@@ -54,7 +54,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
-from spoofguard import detectors  # noqa: E402
+from spoofguard import detectors, numfmt  # noqa: E402
 
 import post_alarm as pa  # noqa: E402
 import real_pool as rp  # noqa: E402
@@ -310,7 +310,7 @@ def share(x, mask, boot=None, base=None):
     """mask 안에서 x가 참인 비율. boot가 있으면 구간을, base가 있으면 base와의 차의 구간도 낸다."""
     x = np.asarray(x, dtype=bool)
     n = int(mask.sum())
-    out = {"n": n, "k": int(x[mask].sum()), "rate": None if n == 0 else round(float(x[mask].mean()), 4)}
+    out = {"n": n, "k": int(x[mask].sum()), "rate": None if n == 0 else float(x[mask].mean())}
     if boot is not None and n:
         out["ci"] = boot.mean_ci(x, mask)
         if base is not None:
@@ -323,8 +323,8 @@ def dist(x):
     x = x[np.isfinite(x)]
     if x.size == 0:
         return {"n": 0, "median": None, "p10": None, "p90": None}
-    return {"n": int(x.size), "median": round(float(np.median(x)), 4), "p10": round(float(np.quantile(x, 0.1)), 4),
-            "p90": round(float(np.quantile(x, 0.9)), 4)}
+    return {"n": int(x.size), "median": float(np.median(x)), "p10": float(np.quantile(x, 0.1)),
+            "p90": float(np.quantile(x, 0.9))}
 
 
 def voyage_range(x, voy, mask, min_n=MIN_VOYAGE):
@@ -332,7 +332,7 @@ def voyage_range(x, voy, mask, min_n=MIN_VOYAGE):
     rates = [float(x[mask & (voy == v)].mean()) for v in np.unique(voy[mask]) if (mask & (voy == v)).sum() >= min_n]
     if not rates:
         return None
-    return {"min": round(min(rates), 4), "max": round(max(rates), 4), "voyages": len(rates)}
+    return {"min": float(min(rates)), "max": float(max(rates)), "voyages": len(rates)}
 
 
 # --- 블록 쌍으로 본 겉보기 조류 ------------------------------------------------------------------------
@@ -366,16 +366,16 @@ def mechanism(pe, zone, voy):
         for key, mm in (("manoeuvre", m & pe["manoeuvre"]), ("steady", m & pe["manoeuvre"] & pe["steady"]),
                         ("other", m & ~pe["manoeuvre"]), ("otherSteady", m & ~pe["manoeuvre"] & pe["steady"])):
             row[key] = {"n": int(mm.sum()), **{k: dist(pe[k][mm]) for k in ("earth", "body", "cal", "best", "gap", "size")},
-                        "bodyBetter": None if not mm.any() else round(float((pe["body"][mm] < pe["earth"][mm]).mean()), 4),
-                        "calBetter": None if not mm.any() else round(float((pe["cal"][mm] < pe["earth"][mm]).mean()), 4)}
+                        "bodyBetter": None if not mm.any() else float((pe["body"][mm] < pe["earth"][mm]).mean()),
+                        "calBetter": None if not mm.any() else float((pe["cal"][mm] < pe["earth"][mm]).mean())}
         out[zname] = row
     by_voy = {}
     for v in np.unique(voy):
         mm = (voy == v) & pe["manoeuvre"]
         if mm.sum() >= 30:
-            by_voy[str(v)] = {"n": int(mm.sum()), "earth": round(float(np.median(pe["earth"][mm])), 4),
-                              "body": round(float(np.median(pe["body"][mm])), 4),
-                              "cal": round(float(np.median(pe["cal"][mm])), 4)}
+            by_voy[str(v)] = {"n": int(mm.sum()), "earth": float(np.median(pe["earth"][mm])),
+                              "body": float(np.median(pe["body"][mm])),
+                              "cal": float(np.median(pe["cal"][mm]))}
     out["byVoyage"] = by_voy
     return out
 
@@ -522,19 +522,20 @@ VN = {"earth": "지금의 탐지기(땅의 좌표)", "body": "배의 좌표", "b
 
 
 def _pc(s, digits=1):
-    return "" if s is None or s.get("rate") is None else f"{100 * s['rate']:.{digits}f}%"
+    return "" if s is None or s.get("rate") is None else numfmt.prop(s, digits) + "%"   # 횟수(k, n)에서 셈한다
 
 
 def _pcn(s):
-    return "" if s is None or s.get("rate") is None else f"{100 * s['rate']:.1f}% ({s['k']}/{s['n']})"
+    return "" if s is None or s.get("rate") is None else f"{numfmt.prop(s)}% ({s['k']}/{s['n']})"
 
 
 def _ci(c, scale=100.0, digits=1):
-    return "" if not c or c[0] is None else f"{scale * c[0]:.{digits}f}~{scale * c[1]:.{digits}f}"
+    f = numfmt.pct if scale == 100.0 else numfmt.fixed
+    return "" if not c or c[0] is None else f"{f(c[0], digits)}~{f(c[1], digits)}"
 
 
 def _mp(d, digits=2):
-    return "" if d is None or d.get("median") is None else f"{d['median']:.{digits}f} ({d['p90']:.{digits}f})"
+    return "" if d is None or d.get("median") is None else f"{numfmt.fixed(d['median'], digits)} ({numfmt.fixed(d['p90'], digits)})"
 
 
 def report_md(res):
@@ -560,8 +561,8 @@ def report_md(res):
             for key, name in (("manoeuvre", "변침이나 변속"), ("steady", "변침이나 변속, 두 블록이 곧음"),
                               ("other", "나머지"), ("otherSteady", "나머지, 두 블록이 곧음")):
                 r = mech[z][key]
-                bb = "" if r["bodyBetter"] is None else f"{100 * r['bodyBetter']:.1f}%"
-                cb = "" if r["calBetter"] is None else f"{100 * r['calBetter']:.1f}%"
+                bb = "" if r["bodyBetter"] is None else f"{numfmt.pct(r['bodyBetter'], 1)}%"
+                cb = "" if r["calBetter"] is None else f"{numfmt.pct(r['calBetter'], 1)}%"
                 L.append(f"| {ZN[z]} | {name} | {r['n']} | {_mp(r['earth'])} | {_mp(r['body'])} | {_mp(r['cal'])} "
                          f"| {_mp(r['best'])} | {bb} | {cb} | {_mp(r['gap'])} | {_mp(r['size'])} |")
         L.append("")
@@ -570,7 +571,7 @@ def report_md(res):
             L.append("| 항해 | 쌍 | 땅의 좌표 | 배의 좌표 | 6시간 보정 |")
             L.append("|---|---:|---:|---:|---:|")
             for v, r in mech["byVoyage"].items():
-                L.append(f"| {v} | {r['n']} | {r['earth']:.2f} | {r['body']:.2f} | {r['cal']:.2f} |")
+                L.append(f"| {v} | {r['n']} | {numfmt.fixed(r['earth'], 2)} | {numfmt.fixed(r['body'], 2)} | {numfmt.fixed(r['cal'], 2)} |")
             L.append("")
 
     L.append("## 2. 맞춘 값\n")
@@ -580,8 +581,8 @@ def report_md(res):
     for hours, rows in res["theta"].items():
         for z, r in rows.items():
             a, bd, p = r["a"], r["bDeg"], r["pairs"]
-            L.append(f"| {hours}시간 | {ZN[z]} | {100 * a['median']:.2f} ({100 * a['p10']:.2f}~{100 * a['p90']:.2f}) "
-                     f"| {bd['median']:.2f} ({bd['p10']:.2f}~{bd['p90']:.2f}) | {p['median']:.0f} | {_pc(r['none'])} |")
+            L.append(f"| {hours}시간 | {ZN[z]} | {numfmt.pct(a['median'], 2)} ({numfmt.pct(a['p10'], 2)}~{numfmt.pct(a['p90'], 2)}) "
+                     f"| {numfmt.fixed(bd['median'], 2)} ({numfmt.fixed(bd['p10'], 2)}~{numfmt.fixed(bd['p90'], 2)}) | {numfmt.fixed(p['median'], 0)} | {_pc(r['none'])} |")
     L.append("")
 
     k = 3
@@ -594,7 +595,7 @@ def report_md(res):
             for v in VARIANTS:
                 it = row["variants"][v]
                 vr = it.get("voyageRange")
-                span = "" if not vr else f"{100 * vr['min']:.1f}~{100 * vr['max']:.1f}%"
+                span = "" if not vr else f"{numfmt.pct(vr['min'], 1)}~{numfmt.pct(vr['max'], 1)}%"
                 L.append(f"| {ZN[z]} | {VN[v]} | {_pcn(it['fa'])} | {_ci(it['fa'].get('ci'))} "
                          f"| {_ci(it['fa'].get('diffCi'))} | {_pcn(it['faManoeuvre'])} | {_pcn(it['faOther'])} "
                          f"| {span} |")
