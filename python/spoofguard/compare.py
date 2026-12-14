@@ -291,7 +291,7 @@ def report_md(res):
     L.append(f"- 교란: {PROFILE_TEXT.get(m['profile'], m['profile'])} · 회피 {'켬' if m['avoidance'] else '끔'}"
              f" · 오경보 예산 {_pct(m['budget'], 0)}(보정 시드 {m.get('calibrationSeeds') or '1~400'})"
              f" · 탐지 기준 {_pct(m['targetDetect'], 0)}")
-    L.append(f"- 같은 시나리오·시드·속도는 모든 탐지기에서 같은 교란을 쓴다. 짝 비교는 정확 McNemar 검정(Holm 보정).\n")
+    L.append(f"- 같은 시나리오·시드·속도는 모든 탐지기에서 같은 교란을 쓴다. 짝 비교는 정확 McNemar 검정(Holm 보정)이다. 이 검정과 Wilson 구간은 실행을 서로 독립으로 본다. 같은 시드의 의존을 반영한 구간과 검정은 `tools/resample.py`로 잰다(docs/resampling.md).\n")
 
     L.append("## 1. 요약표\n")
     r0, r1 = (m["reportRates"] + [None, None])[:2]
