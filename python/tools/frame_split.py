@@ -417,38 +417,38 @@ def collect(data_root, voyages=None):
             {h: np.concatenate(v) for h, v in theta.items()}, {h: np.concatenate(v) for h, v in used.items()}, pairs)
 
 
-def summarise(g, zone, voy, start, h, man, man_after, boot, rates):
-    """임계값 묶음 하나의 요약. g: 이름 → (1 + M, N, L). h: 창마다의 임계값 (N,)."""
+def summarise(g, zone, voy, start, h, man, man_after, boot, rates, variants=VARIANTS):
+    """임계값 묶음 하나의 요약. g: 이름 → (1 + M, N, L). h: 창마다의 임계값 (N,). variants의 첫 이름이 기준(earth)이다."""
     masks = pa.by_zone(zone)
-    fa = {v: g[v][0].max(axis=1) > h for v in VARIANTS}
+    fa = {v: g[v][0].max(axis=1) > h for v in variants}
     det, delay = {}, {}
-    for v in VARIANTS:
+    for v in variants:
         pairs = [detected(g[v][m + 1], h, start[:, m]) for m in range(len(rates))]
         det[v] = [p[0] for p in pairs]
         delay[v] = [p[1] for p in pairs]
     # 오경보 수를 earth에 맞춘 임계값(해역마다)
-    h_match = {v: np.array(h, dtype=float) for v in VARIANTS}
-    match_h = {v: {} for v in VARIANTS}
+    h_match = {v: np.array(h, dtype=float) for v in variants}
+    match_h = {v: {} for v in variants}
     for z in ZONES:
         mz = masks[z]
         if not mz.any():
             continue
         k0 = int(fa["earth"][mz].sum())
-        for v in VARIANTS:
+        for v in variants:
             hv = matched_threshold(g[v][0][mz].max(axis=1), k0)
             h_match[v][mz] = hv
             match_h[v][z] = None if not np.isfinite(hv) else round(hv, 2)
-    mdet = {v: [detected(g[v][m + 1], h_match[v], start[:, m])[0] for m in range(len(rates))] for v in VARIANTS}
-    stat = {v: g[v][0].max(axis=1) for v in VARIANTS}
-    parts = {v: [split_max(g[v][m + 1], start[:, m]) for m in range(len(rates))] for v in VARIANTS}
-    mboot = matched_boot(stat, {v: np.stack([p[0] for p in parts[v]]) for v in VARIANTS},
-                         {v: np.stack([p[1] for p in parts[v]]) for v in VARIANTS}, fa["earth"], zone, boot.w)
+    mdet = {v: [detected(g[v][m + 1], h_match[v], start[:, m])[0] for m in range(len(rates))] for v in variants}
+    stat = {v: g[v][0].max(axis=1) for v in variants}
+    parts = {v: [split_max(g[v][m + 1], start[:, m]) for m in range(len(rates))] for v in variants}
+    mboot = matched_boot(stat, {v: np.stack([p[0] for p in parts[v]]) for v in variants},
+                         {v: np.stack([p[1] for p in parts[v]]) for v in variants}, fa["earth"], zone, boot.w)
     out = {}
     for zname, mz in masks.items():
         if not mz.any():
             continue
         row = {"windows": int(mz.sum()), "manoeuvreWindows": int((mz & man).sum()), "variants": {}}
-        for v in VARIANTS:
+        for v in variants:
             base = None if v == "earth" else fa["earth"]
             item = {"fa": share(fa[v], mz, boot, base), "faManoeuvre": share(fa[v], mz & man),
                     "faOther": share(fa[v], mz & ~man), "detect": [], "detectManoeuvre": [], "detectOther": [],
