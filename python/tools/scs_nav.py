@@ -8,7 +8,11 @@ SCS 원자료는 센서 문장마다 파일이 따로 있고, 한 줄이 "수신
   옆 방향 대수 속도는 stw_tr 열(m/s, 우현 +)에 따로 적는다. real_validate는 쓰지 않는다.
 
 NMEA 검사합이 틀린 줄, 위치 품질이 0인 GGA, 주변 2 s 안에 값이 없는 초는 빈칸으로 둔다.
-검사합이 아예 없는 문장(예: 고든 건터호 자이로의 `$HEHDT,273.5,T`)은 쓰되 따로 센다.
+검사합이 아예 없는 문장은 모양이 온전한 HDT(예: 고든 건터호 자이로의 `$HEHDT,273.5,T`)만 쓰고 따로 센다.
+GGA와 VBW는 검사합이 있어야 쓴다. 기록 장치로 오는 선에서 깨진 문장은 `*`가 사라져 검사합 없는 문장처럼 보인다
+(페어웨더호 0314981).
+깨진 문장이 우연히 검사합을 통과하는 경우도 있다(256분의 1). 그래서 앞뒤 10 s 안의 위치들의 중앙값에서 500 m 넘게
+떨어진 위치는 버린다(drop_position_jumps). 배는 10 s에 500 m를 가지 못한다.
 HDT는 끝 필드가 T(진방위)일 때만 쓴다.
 출력 열: t(첫 초부터 s), utc, lat, lon, hdg(도), stw(m/s), stw_tr(m/s).
 
@@ -20,6 +24,7 @@ import argparse
 import calendar
 import csv
 import math
+import re
 import sys
 import time
 
@@ -27,6 +32,9 @@ import numpy as np
 
 KNOT = 1852.0 / 3600.0
 MAX_GAP = 2.0     # 보간할 때 앞뒤 값 사이의 최대 간격(s)
+JUMP_SPAN = 10.0  # 위치 튐을 볼 때 이웃으로 치는 시간(s)
+JUMP_LIMIT = 500.0   # 이웃 위치의 중앙값에서 이보다 멀면 버린다(m)
+_HDT_PLAIN = re.compile(r"\$[A-Z]{2}HDT,\d{1,3}(?:\.\d+)?,[A-Z]")   # 검사합 없이도 받는 문장의 모양
 
 
 def _checksum_ok(sentence):
@@ -84,7 +92,7 @@ def read_scs(paths):
                     continue
                 sentence = parts[2].strip()
                 cs = _checksum_ok(sentence)
-                if cs is False:
+                if cs is False or (cs is None and not _HDT_PLAIN.fullmatch(sentence)):
                     bad += 1
                     continue
                 try:
@@ -136,11 +144,37 @@ def _interp(grid, t, v, period=None):
     return out
 
 
+def drop_position_jumps(g, span=JUMP_SPAN, limit=JUMP_LIMIT, k=5):
+    """앞뒤 span초 안의 이웃 위치(앞뒤 k개까지)의 중앙값에서 limit(m) 넘게 떨어진 위치를 뺀다.
+
+    g: (N, 3) 시각, 위도, 경도. 이웃이 셋보다 적으면 판단하지 않고 둔다. 반환: (남긴 배열(시각 순), 뺀 개수).
+    """
+    g = np.asarray(g, dtype=float).reshape(-1, 3)
+    g = g[np.argsort(g[:, 0], kind="stable")]
+    n = g.shape[0]
+    if n < 4:
+        return g, 0
+    idx = np.arange(n)[:, None] + np.concatenate([np.arange(-k, 0), np.arange(1, k + 1)])[None, :]
+    inside = (idx >= 0) & (idx < n)
+    idx = np.clip(idx, 0, n - 1)
+    near = inside & (np.abs(g[idx, 0] - g[:, None, 0]) <= span)
+    lat = np.where(near, g[idx, 1], np.nan)
+    lon = np.where(near, g[idx, 2], np.nan)
+    enough = near.sum(axis=1) >= 3
+    with np.errstate(all="ignore"):
+        mlat = np.nanmedian(np.where(enough[:, None], lat, 0.0), axis=1)
+        mlon = np.nanmedian(np.where(enough[:, None], lon, 0.0), axis=1)
+    dn = (g[:, 1] - mlat) * 111194.9
+    de = (g[:, 2] - mlon) * 111194.9 * np.cos(np.radians(np.clip(mlat, -89.0, 89.0)))
+    jump = enough & ~(np.hypot(dn, de) <= limit)
+    return g[~jump], int(jump.sum())
+
+
 def to_track(rec):
-    """읽은 문장 → 1 Hz 열 배열. 격자는 위치가 있는 첫 초부터 마지막 초까지다."""
+    """읽은 문장 → 1 Hz 열 배열. 격자는 위치가 있는 첫 초부터 마지막 초까지다. 튄 위치는 뺀다(drop_position_jumps)."""
     if len(rec["gga"]) < 2:
         raise ValueError("GGA 위치가 두 개보다 적습니다")
-    g = np.asarray(rec["gga"], dtype=float)
+    g, _ = drop_position_jumps(rec["gga"])
     grid = np.arange(math.ceil(g[:, 0].min()), math.floor(g[:, 0].max()) + 1, 1.0)
     h = np.asarray(rec["hdt"], dtype=float).reshape(-1, 2)
     b = np.asarray(rec["vbw"], dtype=float).reshape(-1, 3)
@@ -173,12 +207,13 @@ def main(argv=None):
     ap.add_argument("-o", "--out", required=True, help="출력 CSV")
     args = ap.parse_args(argv)
     rec, bad, unchecked = read_scs(args.files)
+    jumps = drop_position_jumps(rec["gga"])[1]
     track = to_track(rec)
     write_csv(track, args.out)
     n = track["epoch"].size
     cov = {k: float(np.isfinite(track[k]).mean()) for k in ("lat", "hdg", "stw")}
     print(f"{args.out}: {n} s ({n / 3600:.1f} h), GGA {len(rec['gga'])}, HDT {len(rec['hdt'])}, "
-          f"VBW {len(rec['vbw'])}, 버린 줄 {bad}, 검사합 없는 줄 {unchecked}, 채운 비율 위치 {cov['lat']:.1%}, 침로 {cov['hdg']:.1%}, "
+          f"VBW {len(rec['vbw'])}, 버린 줄 {bad}, 검사합 없는 줄 {unchecked}, 튄 위치 {jumps}, 채운 비율 위치 {cov['lat']:.1%}, 침로 {cov['hdg']:.1%}, "
           f"속력 {cov['stw']:.1%}", file=sys.stderr)
 
 

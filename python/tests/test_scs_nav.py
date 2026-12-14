@@ -109,3 +109,39 @@ def test_sentences_without_checksum(tmp_path):
     assert [h for _, h in rec["hdt"]] == [273.5, 274.0, 277.0]
     assert bad == 2                                   # 검사합이 틀린 줄, 필드가 모자란 줄
     assert unchecked == 3                             # 검사합이 없는 줄(쓰지 않은 M 줄 포함)
+
+
+def test_position_and_speed_need_a_checksum(tmp_path):
+    """깨진 문장은 `*`가 사라져 검사합 없는 문장처럼 보인다. GGA와 VBW는 검사합이 있어야 쓴다."""
+    sn = _tool()
+    g = tmp_path / "GPGGA.RAW.log"
+    _write(g, "GPGGA", [("2026-05-08T18:05:14.0Z", "$GPGGA,180513.00,5812.6167,N,14858.6943,W,2,12,0.8,14.2,M"),
+                        ("2026-05-08T18:05:15.0Z", _nmea("GPGGA,180514.00,5812.6167,N,14858.6943,W,2,12,0.8,14.2,M,9.6,M,,"))])
+    v = tmp_path / "VDVBW.RAW.log"
+    _write(v, "VDVBW", [("2026-05-08T18:05:14.0Z", "$VDVBW,12.00,0.10,A,,,V,,V,,V"),
+                        ("2026-05-08T18:05:15.0Z", _nmea("VDVBW,12.00,0.10,A,,,V,,V,,V"))])
+    h = tmp_path / "HEHDT.RAW.log"
+    _write(h, "HEHDT", [("2026-05-08T18:05:14.0Z", "$HEHDT,27?.5,T"),          # 모양이 깨진 HDT
+                        ("2026-05-08T18:05:15.0Z", "$HEHDT,273.5,T")])
+    rec, bad, unchecked = sn.read_scs([str(g), str(v), str(h)])
+    assert len(rec["gga"]) == 1 and len(rec["vbw"]) == 1
+    assert [x for _, x in rec["hdt"]] == [273.5]
+    assert bad == 3 and unchecked == 1
+
+
+def test_position_jumps_are_dropped():
+    """앞뒤 10 s 안의 이웃에서 500 m 넘게 튄 위치는 버린다. 이웃이 모자란 위치는 둔다."""
+    sn = _tool()
+    t = np.arange(30.0)
+    g = np.stack([t, 48.0 + t * 5e-5, np.full(t.size, -123.0)], axis=1)      # 1 s에 약 5.6 m
+    g[12, 1] += 0.01                                                          # 약 1.1 km
+    g[20, 2] = 123.0                                                          # 경도의 부호가 뒤집힘
+    far = np.array([[5000.0, 49.0, -124.0]])                                  # 이웃이 없는 외딴 위치
+    kept, dropped = sn.drop_position_jumps(np.concatenate([g, far]))
+    assert dropped == 2 and kept.shape[0] == 29
+    assert 12.0 not in kept[:, 0] and 20.0 not in kept[:, 0] and 5000.0 in kept[:, 0]
+    same, none = sn.drop_position_jumps(np.delete(g, [12, 20], axis=0))
+    assert none == 0 and same.shape[0] == 28
+    track = sn.to_track({"gga": [tuple(r) for r in g], "hdt": [(0.0, 0.0), (29.0, 0.0)], "vbw": [(0.0, 5.0, 0.0), (29.0, 5.0, 0.0)]})
+    assert np.isnan(track["lat"][12]) or abs(track["lat"][12] - (48.0 + 12 * 5e-5)) < 1e-6   # 튄 값이 들어가지 않는다
+    assert np.nanmax(np.abs(np.diff(track["lon"]))) < 1e-9
