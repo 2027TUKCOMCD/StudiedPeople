@@ -59,12 +59,14 @@ def _unit(hdg_deg):
     return np.stack([np.sin(h), np.cos(h)], axis=-1)
 
 
-def make_windows(track, length=540, stride=270, min_speed=2.0, scale=None):
+def make_windows(track, length=540, stride=270, min_speed=2.0, scale=None, ahead=None):
     """항해 중이고 값이 빠짐없는 창을 고른다. 위치는 창 첫 점을 원점으로 한 동쪽, 북쪽 거리(m)다.
 
     고르는 조건: 창 안의 모든 초에 위치, 침로, 속력이 있고, 대수 속력의 최솟값이 min_speed 이상이다.
     시뮬레이터의 배는 계속 항해하므로, 부두와 정박 구간은 뺀다.
     scale(초마다 한 값)이 있으면 창 첫 초의 값을 창 전체의 속력계 눈금 배율로 쓴다. 값이 없는 창은 뺀다.
+    ahead(m, 한 값 또는 초마다 한 값)가 있으면 창 첫 초의 값으로 창 안의 위치를 선회 중심으로 옮긴다(move_antenna와 같은 식).
+    초마다 한 값일 때 값이 없는 창은 뺀다.
     """
     t, lat, lon, hdg, stw = (track[k] for k in ("t", "lat", "lon", "hdg", "stw"))
     ok = np.isfinite(lat) & np.isfinite(lon) & np.isfinite(hdg) & np.isfinite(stw)
@@ -75,14 +77,22 @@ def make_windows(track, length=540, stride=270, min_speed=2.0, scale=None):
     while i + length <= n:
         sl = slice(i, i + length)
         k = 1.0 if scale is None else scale[i]
-        if (np.isfinite(k) and ok[sl].all() and one_hz[i + 1:i + length].all()
+        a = 0.0 if ahead is None else float(ahead if np.ndim(ahead) == 0 else ahead[i])
+        if (np.isfinite(k) and np.isfinite(a) and ok[sl].all() and one_hz[i + 1:i + length].all()
                 and k * stw[sl].min() >= min_speed):
             x, y = ais.latlon_to_enu(lat[sl], lon[sl], lat[i], lon[i])
             g = np.stack([x, y], axis=1)
+            la0, lo0 = float(lat[i]), float(lon[i])
+            if ahead is not None:
+                g = g - a * _unit(hdg[sl])
+                la0, lo0 = (float(c) for c in ais.enu_to_latlon(g[0, 0], g[0, 1], lat[i], lon[i]))
+                g = g - g[0]
             v = k * stw[sl, None] * _unit(hdg[sl])
             gps.append(g)
             vel.append(v)
-            m = {"t0": float(t[i]), "lat": float(lat[i]), "lon": float(lon[i]), "scale": round(float(k), 3)}
+            m = {"t0": float(t[i]), "lat": la0, "lon": lo0, "scale": round(float(k), 3)}
+            if ahead is not None:
+                m["antenna"] = round(a, 2)
             m.update(window_features(g, v, hdg[sl]))
             meta.append(m)
             i += stride
@@ -235,27 +245,77 @@ def _hp(v, w=61):
     return v - np.convolve(v, np.ones(w) / w, "same")
 
 
+HP_HALF = 30     # _hp(w=61)의 반폭(표본 수)
+
+
+def _local_step(lat, lon, i, j):
+    """i에서 j로 간 동쪽, 북쪽 거리(m). i 지점의 WGS84 곡률 반경을 쓰므로 투영 원점이 필요 없다(수십 m에서 mm 수준)."""
+    a, e2 = 6378137.0, 6.69437999014e-3
+    phi = np.radians(lat[i])
+    s2 = np.sin(phi) ** 2
+    n_rad = a / np.sqrt(1.0 - e2 * s2)
+    m_rad = a * (1.0 - e2) / (1.0 - e2 * s2) ** 1.5
+    dlon = (lon[j] - lon[i] + 180.0) % 360.0 - 180.0
+    return n_rad * np.cos(phi) * np.radians(dlon), m_rad * np.radians(lat[j] - lat[i])
+
+
+def _antenna_terms(track, mask, step=10, min_speed=2.0, local=False):
+    """step s 표본마다 (표본 시작 인덱스, 고역 통과한 옆 방향 대지 속도, 고역 통과한 선회율, 쓸 표본)을 낸다.
+
+    local이 거짓이면 항해 평균 위치를 원점으로 한 접평면에서 거리를 잰다(fit_antenna_offset의 예전 방식).
+    참이면 표본마다 그 자리의 거리를 써서 다른 시각의 위치에 기대지 않는다.
+    """
+    t, lat, lon, hdg, stw = (track[k] for k in ("t", "lat", "lon", "hdg", "stw"))
+    ok = mask & np.isfinite(lat) & np.isfinite(lon) & np.isfinite(hdg) & np.isfinite(stw)
+    h = np.unwrap(np.radians(np.where(np.isfinite(hdg), hdg, 0.0)))
+    idx = np.arange(0, t.size - step, step)
+    good = ok[idx] & ok[idx + step] & (np.nan_to_num(stw[idx]) >= min_speed)
+    hm = (h[idx] + h[idx + step]) / 2.0
+    if local:
+        la, lo = np.where(ok, lat, 0.0), np.where(ok, lon, 0.0)
+        dx, dy = _local_step(la, lo, idx, idx + step)
+    else:
+        x, y = ais.latlon_to_enu(lat, lon, np.nanmean(lat[ok]), np.nanmean(lon[ok]))
+        x, y = np.asarray(x), np.asarray(y)
+        dx, dy = x[idx + step] - x[idx], y[idx + step] - y[idx]
+    cross = (dx * np.cos(hm) - dy * np.sin(hm)) / step
+    yaw = (h[idx + step] - h[idx]) / step
+    return idx, _hp(np.where(good, cross, 0.0)), _hp(np.where(good, yaw, 0.0)), good
+
+
 def fit_antenna_offset(track, mask, step=10, min_speed=2.0):
     """GNSS 안테나가 선회 중심보다 선수 쪽으로 몇 m 앞에 있는지(뒤면 음수) 잰다.
 
     배가 각속도 ω로 돌면 중심에서 선수 쪽으로 a m 떨어진 안테나는 우현 쪽으로 a × ω만큼 더 움직인다.
     step s마다 옆 방향 대지 속도와 ω를 구하고, 10분 이동 평균을 빼서 조류를 지운 뒤 최소제곱으로 a를 푼다.
     시뮬레이터에는 이 효과가 없다. 실제 배에서는 안테나 설치 위치와 선회 중 옆 미끄러짐이 합쳐진 값이다.
+    mask 안의 자료를 모두 쓰므로, 자료 전체로 재면 평가 창과 그 뒤의 자료도 들어간다(past_antenna_offset 참고).
     """
-    t, lat, lon, hdg, stw = (track[k] for k in ("t", "lat", "lon", "hdg", "stw"))
-    ok = mask & np.isfinite(lat) & np.isfinite(lon) & np.isfinite(hdg) & np.isfinite(stw)
-    x, y = ais.latlon_to_enu(lat, lon, np.nanmean(lat[ok]), np.nanmean(lon[ok]))
-    x, y = np.asarray(x), np.asarray(y)
-    h = np.unwrap(np.radians(np.where(np.isfinite(hdg), hdg, 0.0)))
-    idx = np.arange(0, t.size - step, step)
-    good = ok[idx] & ok[idx + step] & (np.nan_to_num(stw[idx]) >= min_speed)
-    hm = (h[idx] + h[idx + step]) / 2.0
-    cross = ((x[idx + step] - x[idx]) * np.cos(hm) - (y[idx + step] - y[idx]) * np.sin(hm)) / step
-    yaw = (h[idx + step] - h[idx]) / step
-    c, w = _hp(np.where(good, cross, 0.0)), _hp(np.where(good, yaw, 0.0))
+    _, c, w, good = _antenna_terms(track, mask, step, min_speed)
     if good.sum() < 100:
         raise SystemExit("안테나 위치를 잴 자료가 부족합니다")
     return float((c[good] @ w[good]) / (w[good] @ w[good]))
+
+
+def past_antenna_offset(track, hours=None, step=10, min_samples=100, min_speed=2.0):
+    """초마다, 그 초보다 앞선 자료만으로 잰 안테나 위치(m, fit_antenna_offset과 같은 식). 표본이 모자라면 nan이다.
+
+    표본 하나는 고역 통과 때문에 앞뒤로 HP_HALF개 표본(약 5분)의 자료를 쓴다. 그래서 그 자료가 모두 끝난 뒤에만 넣는다.
+    hours가 없으면 항해 시작부터, 있으면 그 시간 안의 표본만 쓴다. 창은 첫 초의 값을 쓰므로 창 안의 자료는 들어가지 않는다.
+    min_samples는 fit_antenna_offset의 최소 표본 수와 같다.
+    """
+    t = track["t"]
+    n = t.size
+    idx, c, w, good = _antenna_terms(track, np.ones(n, dtype=bool), step, min_speed, local=True)
+    end_t = t[np.minimum(idx + (HP_HALF + 1) * step, n - 1)][good]
+    start_t = t[np.maximum(idx - HP_HALF * step, 0)][good]
+    cw = np.concatenate([[0.0], np.cumsum((c * w)[good])])
+    ww = np.concatenate([[0.0], np.cumsum((w * w)[good])])
+    hi = np.searchsorted(end_t, t, side="left")              # 쓰는 자료가 모두 t보다 앞선 표본
+    lo = np.zeros_like(hi) if hours is None else np.minimum(np.searchsorted(start_t, t - hours * 3600.0, side="left"), hi)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        a = (cw[hi] - cw[lo]) / (ww[hi] - ww[lo])
+    return np.where(hi - lo >= min_samples, a, np.nan)
 
 
 def move_antenna(track, ahead):
@@ -365,7 +425,8 @@ def report_md(res, meta, args):
                  f"60 s 블록 {cal['blocks']}개로 맞췄고(잔차 RMS {cal['rms']:.2f} m/s), 창은 반대쪽에서만 잘랐다")
     ant = res.get("antenna")
     if ant:
-        L.append(f"- 안테나 위치: 선회 중심보다 선수 쪽으로 {ant['ahead']:+.1f} m({ant['source']}). 위치를 선회 중심으로 옮겼다")
+        spread = f", 창 10~90% {ant['p10']:+.1f}~{ant['p90']:+.1f} m의 중앙값" if "p10" in ant else ""
+        L.append(f"- 안테나 위치: 선회 중심보다 선수 쪽으로 {ant['ahead']:+.1f} m({ant['source']}{spread}). 위치를 선회 중심으로 옮겼다")
     tr = res.get("logTrailing")
     if tr:
         L.append(f"- 속력계 보정: 창마다 그 앞 {tr['hours']:g}시간의 GNSS로 맞춘 눈금 배율(창과 겹치지 않음). "
@@ -439,7 +500,10 @@ def main(argv=None):
     ap.add_argument("--cal-split", type=float, help="속력계를 맞출 구간과 검증 구간을 나누는 시각 t(s)")
     ap.add_argument("--cal-train", choices=("before", "after"), default="before",
                     help="속력계를 맞출 쪽(before: t < split). 창은 반대쪽에서만 자른다")
-    ap.add_argument("--antenna-offset", help="안테나가 선회 중심보다 선수 쪽으로 앞선 거리(m) 또는 auto(자료에서 잰다)")
+    ap.add_argument("--antenna-offset", help="안테나가 선회 중심보다 선수 쪽으로 앞선 거리(m), auto(자료 전체에서 잰다) "
+                                             "또는 past(창마다 그 앞 자료로만 잰다)")
+    ap.add_argument("--antenna-hours", type=float,
+                    help="past: 창 앞 이 시간(h) 안의 자료만 쓴다(없으면 항해 시작부터)")
     ap.add_argument("--cal-trailing", type=float,
                     help="창마다 그 앞 이 시간(h) 동안의 GNSS로 속력계 눈금 배율을 맞춘다(--cal-split과 같이 쓰지 않는다)")
     args = ap.parse_args(argv)
@@ -469,7 +533,14 @@ def main(argv=None):
         return _finish(args, gps, vel, meta, kinds, params, scenario, None, None, None)
     track = load_track(args.track)
     ant = None
-    if args.antenna_offset:
+    ahead = None
+    if args.antenna_hours is not None and args.antenna_offset != "past":
+        raise SystemExit("--antenna-hours는 --antenna-offset past와 같이 씁니다")
+    if args.antenna_offset == "past":
+        ahead = past_antenna_offset(track, args.antenna_hours)
+        ant = {"mode": "past", "hours": args.antenna_hours,
+               "source": "창마다 그 앞 자료로 잼" + (f"(직전 {args.antenna_hours:g}시간)" if args.antenna_hours else "(항해 시작부터)")}
+    elif args.antenna_offset:
         if args.antenna_offset == "auto":
             whole = np.ones(track["t"].size, dtype=bool)
             ant = {"ahead": fit_antenna_offset(track, whole), "source": "자료 전체에서 잼"}
@@ -487,7 +558,10 @@ def main(argv=None):
         if cal:
             raise SystemExit("--cal-split과 --cal-trailing은 같이 쓰지 않습니다")
         scale = trailing_scale(track, args.cal_trailing, min_speed=args.min_speed)
-    gps, vel, meta = make_windows(track, args.length, args.stride, args.min_speed, scale=scale)
+    gps, vel, meta = make_windows(track, args.length, args.stride, args.min_speed, scale=scale, ahead=ahead)
+    if ahead is not None and meta:
+        q = np.quantile([m["antenna"] for m in meta], [0.1, 0.5, 0.9])
+        ant.update(ahead=round(float(q[1]), 2), p10=round(float(q[0]), 2), p90=round(float(q[2]), 2))
     _finish(args, gps, vel, meta, kinds, params, scenario, cal, ant, scale)
 
 

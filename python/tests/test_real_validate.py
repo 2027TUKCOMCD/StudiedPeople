@@ -131,6 +131,51 @@ def test_antenna_offset_fit_and_move():
     assert np.max(np.hypot(np.asarray(x) - ref[:, 0], np.asarray(y) - ref[:, 1])) < 0.5
 
 
+def _zigzag_track(ahead, n=7200, speed=5.0):
+    """10분 주기로 ±40° 지그재그하는 배. 안테나는 선회 중심보다 선수 쪽으로 ahead m(초마다 한 값도 된다)."""
+    t = np.arange(n, dtype=float)
+    hdg = 40.0 * np.sin(2 * np.pi * t / 600.0) + 90.0
+    h = np.radians(hdg)
+    hmid = np.radians(40.0 * np.sin(2 * np.pi * (t - 0.5) / 600.0) + 90.0)
+    ref = np.cumsum(speed * np.stack([np.sin(hmid), np.cos(hmid)], axis=1), axis=0)
+    ant = ref + np.asarray(ahead, dtype=float).reshape(-1, 1) * np.stack([np.sin(h), np.cos(h)], axis=1)
+    lat, lon = ais.enu_to_latlon(ant[:, 0], ant[:, 1], 50.0, -125.0)
+    return {"t": t, "lat": np.asarray(lat), "lon": np.asarray(lon), "hdg": hdg, "stw": np.full(n, speed)}, ref
+
+
+def test_past_antenna_offset_uses_only_earlier_data():
+    """창 앞 자료만 쓰는 안테나 위치: 자료가 쌓이면 -25 m에 닿고, 뒤의 자료를 바꿔도 앞의 값은 그대로다."""
+    rv = _tool()
+    tr, _ = _zigzag_track(-25.0)
+    a = rv.past_antenna_offset(tr)
+    first = int(np.argmax(np.isfinite(a)))
+    assert first >= 100 * 10                                # 10 s 표본 100개가 모이기 전에는 값이 없다
+    assert abs(a[-1] + 25.0) < 1.0
+    cut = 4000
+    later = np.where(np.arange(tr["t"].size) < cut, -25.0, 15.0)   # cut부터 안테나가 다른 곳에 있는 자료
+    tr2, _ = _zigzag_track(later)
+    a2 = rv.past_antenna_offset(tr2)
+    assert np.array_equal(a[:cut + 1], a2[:cut + 1], equal_nan=True)
+    assert a2[-1] > a[-1] + 5.0                             # 뒤의 자료는 그 뒤의 값에만 들어간다
+    a6 = rv.past_antenna_offset(tr2, hours=0.5)            # 직전 30분만 쓰면 바뀐 위치를 따라간다
+    assert abs(a6[-1] - 15.0) < 1.5
+
+
+def test_make_windows_moves_the_antenna_inside_each_window():
+    """창 안에서 옮긴 위치는 궤적 전체를 옮긴 뒤 자른 창과 같고, 값이 없는 초에서 시작하는 창은 뺀다."""
+    rv = _tool()
+    tr, _ = _zigzag_track(-25.0)
+    g_old, v_old, m_old = rv.make_windows(rv.move_antenna(tr, -25.0))
+    g_new, v_new, m_new = rv.make_windows(tr, ahead=-25.0)
+    assert [m["t0"] for m in m_new] == [m["t0"] for m in m_old]
+    # move_antenna는 항해 평균 위치의 접평면에서 옮기므로, 창 첫 점의 접평면과 몇 cm 다르다
+    assert np.max(np.abs(g_new - g_old)) < 0.1 and np.array_equal(v_new, v_old)
+    assert max(abs(a["lat"] - b["lat"]) + abs(a["lon"] - b["lon"]) for a, b in zip(m_new, m_old)) < 1e-6
+    ahead = np.where(tr["t"] < 1000, np.nan, -25.0)
+    _, _, m_part = rv.make_windows(tr, ahead=ahead)
+    assert m_part and min(m["t0"] for m in m_part) >= 1000 and all(m["antenna"] == -25.0 for m in m_part)
+
+
 def test_sim_windows_capture_detector_inputs():
     """시뮬레이터 실행에서 탐지기 입력을 기록해 창으로 자른다. 가상 시나리오는 실행 하나가 창 하나다."""
     rv = _tool()

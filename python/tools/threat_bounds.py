@@ -271,13 +271,18 @@ def _summary_rows(sens_root):
     return rows
 
 
+ANTENNA = "past"     # 실측 창의 안테나 위치: past(창마다 그 앞 자료로 잼) 또는 whole(항해 자료 전체로 잰 한 값, 12-14 이전 결과)
+
+
 def _real_windows(data_root, voyage, length, stride):
-    """real-data.md §8과 같은 방식(안테나 위치 auto, 직전 6시간 속력계 눈금)으로 창을 자른다."""
+    """real-data.md §8과 같은 방식(직전 6시간 속력계 눈금, 안테나 위치는 ANTENNA)으로 창을 자른다."""
     track = rv.load_track(os.path.join(data_root, f"ncei-{voyage}", "track.csv"))
-    whole = np.ones(track["t"].size, dtype=bool)
-    track = rv.move_antenna(track, rv.fit_antenna_offset(track, whole))
-    scale = rv.trailing_scale(track, 6.0)
-    return rv.make_windows(track, length, stride, 2.0, scale=scale)
+    if ANTENNA == "whole":
+        whole = np.ones(track["t"].size, dtype=bool)
+        track = rv.move_antenna(track, rv.fit_antenna_offset(track, whole))
+        return rv.make_windows(track, length, stride, 2.0, scale=rv.trailing_scale(track, 6.0))
+    ahead = rv.past_antenna_offset(track)
+    return rv.make_windows(track, length, stride, 2.0, scale=rv.trailing_scale(track, 6.0), ahead=ahead)
 
 
 def _use_plugin(profile, data_root):
@@ -341,7 +346,7 @@ def cmd_bound(out_dir, sens_root, data_root, jobs):
                          "share03": round(float((pc >= 0.3).mean()), 4), "share05": round(float((pc >= 0.5).mean()), 4),
                          "detectors": dets})
         print(f"실측 {zone} 창 {pc.size}개 {time.perf_counter() - t0:.0f} s", file=sys.stderr, flush=True)
-    res = {"schema": SCHEMA, "kind": "bound", "createdAt": _now(), "beta": BETA, "block": BLOCK,
+    res = {"schema": SCHEMA, "kind": "bound", "createdAt": _now(), "antenna": ANTENNA, "beta": BETA, "block": BLOCK,
            "simSeeds": 200, "simSeed0": compare.CURVE_SEED0, "scenarios": list(CORE), "realRates": list(REAL_RATES),
            "seconds": round(time.perf_counter() - t0, 1), "sim": sim_rows, "real": real}
     _write(out_dir, "bound.json", res)
@@ -439,7 +444,7 @@ def cmd_ramp(out_dir, data_root, length, stride):
           "midStart": [round(length / 3), round(2 * length / 3)]}
     for key, (st, cap) in variants.items():
         lc[key] = long_block_rows(gps, vel, RAMP_SHAPES, st, ang, cap, block, thr)
-    out = {"schema": SCHEMA, "kind": "ramp", "createdAt": _now(), "length": length, "stride": stride,
+    out = {"schema": SCHEMA, "kind": "ramp", "createdAt": _now(), "antenna": ANTENNA, "length": length, "stride": stride,
            "windows": len(metas), "voyages": sorted({m["voyage"] for m in metas}), "cap": CAP,
            "shapes": [list(s) for s in RAMP_SHAPES], "detectors": res, "longCheck": lc,
            "seconds": round(time.perf_counter() - t0, 1)}
@@ -579,9 +584,13 @@ def main(argv=None):
         p.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 2))
         p.add_argument("--length", type=int, default=1800, help="ramp: 창 길이(s)")
         p.add_argument("--stride", type=int, default=900, help="ramp: 창 간격(s)")
+        p.add_argument("--antenna", choices=("past", "whole"), default="past",
+                       help="실측 창의 안테나 위치: past는 창마다 그 앞 자료로, whole은 항해 자료 전체로 잰다")
     p = sub.add_parser("report")
     p.add_argument("root", nargs="?", default=os.path.join(root, "threat"))
     args = ap.parse_args(argv)
+    global ANTENNA
+    ANTENNA = getattr(args, "antenna", ANTENNA)
     if args.cmd == "cusum":
         cmd_cusum(args.out, args.sensitivity)
     elif args.cmd == "bound":

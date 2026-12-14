@@ -265,9 +265,10 @@ def real_zone_windows(data_root):
     return {z: tuple(np.concatenate([part[i] for part in v]) for i in range(4)) for z, v in zones.items()}
 
 
-def cmd_real(out_dir, data_root, b, length=540):
+def cmd_real(out_dir, data_root, b, length=540, antenna="past"):
     import real_validate as rv
     import threat_bounds as tb
+    tb.ANTENNA = antenna
     t0c = time.perf_counter()
     rng = np.random.default_rng(SEED)
     rates = list(tb.REAL_RATES)
@@ -275,7 +276,9 @@ def cmd_real(out_dir, data_root, b, length=540):
     bpath = os.path.join(data_root, "threat", "bound.json")
     if os.path.exists(bpath):
         with open(bpath, encoding="utf-8") as f:
-            bound = {(r["zone"], r["profile"]): r for r in json.load(f)["real"]}
+            bj = json.load(f)
+        if bj.get("antenna", "whole") == antenna:     # 다른 안테나 방식으로 만든 bound.json과는 맞춰 보지 않는다
+            bound = {(r["zone"], r["profile"]): r for r in bj["real"]}
     rows = []
     for zone, (gps, vel, voy, t0) in real_zone_windows(data_root).items():
         inv, weights = {}, {}
@@ -305,7 +308,7 @@ def cmd_real(out_dir, data_root, b, length=540):
         rows[-1]["profileDiff"] = {k: profile_diff(fa_by[("random", k)], fa_by[("channel", k)], weights, inv)
                                    for k in rv.KINDS}
         print(f"실측 {zone} 창 {len(t0)}개 ({time.perf_counter() - t0c:.0f} s)", file=sys.stderr, flush=True)
-    _write(out_dir, "real.json", {"schema": SCHEMA, "kind": "real", "createdAt": _now(), "rates": rates,
+    _write(out_dir, "real.json", {"schema": SCHEMA, "kind": "real", "createdAt": _now(), "antenna": antenna, "rates": rates,
                                   "blockHours": list(BLOCK_HOURS), "bootstrap": b, "rngSeed": SEED, "length": length,
                                   "seconds": round(time.perf_counter() - t0c, 1), "zones": rows})
 
@@ -424,13 +427,15 @@ def main(argv=None):
     p.add_argument("-o", "--out", required=True)
     p.add_argument("--data-root", default=os.path.join(HERE, "..", "..", "results"), help="ncei-<번호>와 bench-kf가 있는 폴더")
     p.add_argument("--bootstrap", type=int, default=B)
+    p.add_argument("--antenna", choices=("past", "whole"), default="past",
+                   help="실측 창의 안테나 위치(threat_bounds.ANTENNA와 같은 뜻)")
     p = sub.add_parser("report")
     p.add_argument("root")
     a = ap.parse_args(argv)
     if a.cmd == "sim":
         cmd_sim(a.runs, a.out, a.bootstrap, a.perms)
     elif a.cmd == "real":
-        cmd_real(a.out, a.data_root, a.bootstrap)
+        cmd_real(a.out, a.data_root, a.bootstrap, antenna=a.antenna)
     else:
         path = os.path.join(a.root, "report.md")
         with open(path, "w", encoding="utf-8") as f:
