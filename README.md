@@ -135,7 +135,7 @@ SPOOFGUARD_E2E_API=http://127.0.0.1:8791 npx playwright test api.spec   # + 떠 
 | `python/spoofguard/plugins.py`, `python/examples/plugins/` | 탐지기 플러그인 인터페이스(관측, 등록, 보정, `bench` 명령)와 예제 플러그인 |
 | `python/spoofguard/baselines.py`, `python/tools/tune_baseline.py` | 기준 탐지기(칼만 필터 혁신 검정) 플러그인과 그 설계값을 고르는 도구 |
 | `python/tools/sensitivity.py` | 민감도 분석: 센서와 조류 설정을 하나씩 바꿔 고정 임계값과 재보정 임계값으로 탐지기를 비교 |
-| `python/tools/threat_bounds.py` | 위협 모델의 탐지 한계 식 확인: CUSUM 닫힌 식과 탐지기 코드, 흉내 한계와 잰 탐지 한계, 실측 넓은 바다의 가속 위조 시험 |
+| `python/tools/threat_bounds.py`, `long_block.py` | 위협 모델의 탐지 한계 식 확인: CUSUM 닫힌 식과 탐지기 코드, 흉내 한계와 잰 탐지 한계, 실측 넓은 바다의 가속 위조 시험. `long_block.py`는 긴 구간 지표를 초마다 셈하고 다른 항해로 임계값을 정해 경보 시각을 잰다 |
 | `python/tools/scs_nav.py`, `real_validate.py`, `real_pool.py` | 실측 항해 기록: NOAA SCS 원자료를 1 Hz 트랙으로 바꾸고, 실측 창의 오경보와 합성 위조 탐지율을 재고, 해역 종류별로 모은다 |
 | `python/spoofguard/ml.py`, `ml_model.json` | ML 탐지기: 60 s 창 특징, 데이터셋, numpy 로지스틱 회귀 학습·추론, 가중치 JSON(서버 DB에 버전으로 등록) |
 | `python/spoofguard/sweep.py` | 탐지 한계 곡선(같은 오경보 예산에서 탐지기별 비교) |
