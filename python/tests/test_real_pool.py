@@ -50,3 +50,34 @@ def test_pool_counts_by_zone(tmp_path):
     assert total["channel"]["fa"]["cusum"]["rate"] == 0.5
     md = rp.report_md(kinds, rows, pooled)
     assert "| 모두 | 넓은 바다 | 2 |" in md and "칼만" in md
+
+
+def test_added_regions_leave_the_first_voyages_unchanged():
+    """2026-12-14에 더한 사각형(REGIONS)과 항해(EXTRA)는 처음 다섯 항해의 해역을 바꾸지 않는다."""
+    rp = _tool()
+    assert set(rp.DEFAULT) == {"0302616", "0302513", "0313281", "0309233", "0306558"}
+    assert not set(rp.DEFAULT) & set(rp.EXTRA) and rp.VOYAGES == {**rp.DEFAULT, **rp.EXTRA}
+    # 처음 다섯 항해가 지난 곳의 대표 점: 더한 사각형 안에 있어도 종류가 그대로다
+    assert rp.zone_of("0302616", 48.2, -122.7) == "channel"     # 퓨젓사운드(더한 사각형도 좁은 수로다)
+    assert rp.zone_of("0302513", 40.0, -124.6) == "open"        # 캘리포니아 연안
+    assert rp.zone_of("0313281", 38.5, -74.5) == "open"         # 델마바 연안
+    assert rp.zone_of("0313281", 41.4, -71.4) == "harbor"       # 내러갠섯만과 입구
+    assert rp.zone_of("0309233", 27.0, -85.0) == "open"
+    for name, zone, la0, la1, lo0, lo1 in rp.REGIONS:
+        assert zone in rp.ZONE_NAMES and la0 < la1 and lo0 < lo1
+        for _, a0, a1, b0, b1 in rp.HARBORS:                     # 더한 사각형은 처음의 항만 사각형과 겹치지 않는다
+            assert la1 <= a0 or a1 <= la0 or lo1 <= b0 or b1 <= lo0, name
+
+
+def test_region_of_orders_harbor_channel_open_then_default():
+    rp = _tool()
+    assert rp.region_of("0307703", 40.75, -73.95) == ("이스트강과 뉴욕 어퍼만", "channel")
+    assert rp.region_of("0307703", 40.50, -73.95) == ("뉴욕항 접근(로어만)", "harbor")
+    assert rp.region_of("0307703", 39.0, -74.2) == (None, "open")                  # 뉴저지 연안, 항해의 기본 종류
+    assert rp.region_of("0311830", 48.3, -124.0)[1] == "channel"                   # 후안데푸카 해협
+    assert rp.region_of("0311830", 47.0, -125.0) == (None, "open")                 # 워싱턴 연안
+    assert rp.region_of("0318487", 53.0, -129.0) == (None, "channel")              # 내항로, 항해의 기본 종류
+    assert rp.region_of("0318487", 58.0, -145.0) == ("알래스카만", "open")           # 기본이 좁은 수로여도 알래스카만은 넓은 바다
+    assert rp.region_of("0318487", 57.78, -152.42)[1] == "harbor"                  # 코디액 접근이 알래스카만보다 먼저다
+    assert rp.region_of("0314981", 58.1, -152.2)[1] == "channel"                   # 마멋만
+    assert rp.zone_of("9999999", 10.0, 10.0) == "open"                             # 모르는 항해

@@ -5,6 +5,10 @@
 입력은 real_validate의 결과 폴더(result.json)이고, 폴더 경로의 ncei-<번호>로 항해를 안다.
 
     cd python && ../.venv/bin/python -I tools/real_pool.py ../results/ncei-*/random/trail6-ant-core -o pool.md
+
+2026-12-14에 항해 일곱 개를 더했다(EXTRA, docs/real-data.md §11). 처음 다섯 항해(DEFAULT)의 해역은 그대로다.
+더한 사각형(REGIONS)은 HARBORS 다음에 본다. 좁은 수로는 양쪽이 약 20 km 안에서 땅으로 막힌 물길(해협, 내해, 섬 사이)이다.
+사각형은 탐지 결과를 보기 전에 항적과 해도의 지명만으로 정했다.
 """
 from __future__ import annotations
 
@@ -41,11 +45,44 @@ DEFAULT = {
 }
 
 
-def zone_of(voyage, lat, lon):
-    for _, la0, la1, lo0, lo1 in HARBORS:
+# 2026-12-14에 더한 항해. 사각형 밖 창의 종류
+EXTRA = {
+    "0311830": "open",      # 오스카 다이슨호: 컬럼비아강 앞 ~ 워싱턴 연안 ~ 후안데푸카 해협
+    "0312104": "channel",   # 오스카 다이슨호: 퓨젓사운드 안 짧은 항해
+    "0318487": "channel",   # 벨 M. 시마다호: 코디액 ~ 알래스카만 ~ 알래스카 남동부와 브리티시컬럼비아 내항로
+    "0313280": "open",      # 파이시스호: 로드아일랜드 해협
+    "0307703": "open",      # 파이시스호: 롱아일랜드 해협 ~ 이스트강 ~ 뉴저지와 델마바 연안 ~ 체서피크만 입구
+    "0318582": "open",      # 헨리 B. 비글로호: 내러갠섯만과 로드아일랜드 해협
+    "0314981": "open",      # 페어웨더호: 알래스카만 ~ 코디액섬 둘레
+}
+# 더한 사각형: 이름, 종류, 위도 최소, 최대, 경도 최소, 최대(도). HARBORS 다음에 앞에서부터 본다.
+REGIONS = [
+    ("코디액 접근(치니악만)", "harbor", 57.60, 57.90, -152.65, -152.10),
+    ("뉴욕항 접근(로어만)", "harbor", 40.38, 40.60, -74.10, -73.70),
+    ("이스트강과 뉴욕 어퍼만", "channel", 40.60, 40.90, -74.10, -73.80),
+    ("롱아일랜드 해협(서)", "channel", 40.78, 41.15, -73.80, -73.00),
+    ("롱아일랜드 해협(동)", "channel", 40.95, 41.35, -73.00, -71.85),
+    ("후안데푸카 해협과 퓨젓사운드", "channel", 47.00, 48.75, -124.70, -122.00),
+    ("마멋만과 애포그낵섬 수로", "channel", 57.90, 58.45, -153.00, -151.85),
+    ("마멋만과 애포그낵섬 수로", "channel", 57.70, 57.90, -153.00, -152.65),
+    ("알래스카만", "open", 55.00, 60.50, -153.50, -136.70),
+]
+VOYAGES = {**DEFAULT, **EXTRA}
+
+
+def region_of(voyage, lat, lon):
+    """(사각형 이름 또는 None, 해역 종류). HARBORS, REGIONS 순서로 보고, 어디에도 없으면 항해의 기본 종류다."""
+    for name, la0, la1, lo0, lo1 in HARBORS:
         if la0 <= lat <= la1 and lo0 <= lon <= lo1:
-            return "harbor"
-    return DEFAULT.get(voyage, "open")
+            return name, "harbor"
+    for name, zone, la0, la1, lo0, lo1 in REGIONS:
+        if la0 <= lat <= la1 and lo0 <= lon <= lo1:
+            return name, zone
+    return None, VOYAGES.get(voyage, "open")
+
+
+def zone_of(voyage, lat, lon):
+    return region_of(voyage, lat, lon)[1]
 
 
 def load(path):
