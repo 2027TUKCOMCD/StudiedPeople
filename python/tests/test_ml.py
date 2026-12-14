@@ -124,3 +124,30 @@ def test_train_cross_validates_by_scenario(tmp_path):
     again = ml.load_model(str(out))
     x = ds["X"][0, 100:110].astype(float)
     assert np.allclose(ml.logit(again, x), ml.logit(model, x), atol=1e-3)
+
+
+def test_cv_split_keeps_scenario_and_seeds_apart():
+    """학습과 처음 보는 시드의 검증은 시나리오도 시드도 겹치지 않는다. 같은 시드의 검증은 시드만 학습과 겹친다."""
+    ds = ml.build_dataset(seeds=6, scenarios=["headon", "crossing"])
+    seen_once = np.zeros(ds["X"].shape[0], dtype=int)
+    for k in range(2):
+        for g in range(3):
+            tr, unseen, seen = ml.cv_split(ds, k, g, 3)
+            assert set(ds["scenario"][tr]) == {1 - k} and set(ds["scenario"][unseen]) | set(ds["scenario"][seen]) == {k}
+            assert not set(ds["seed"][tr]) & set(ds["seed"][unseen])
+            assert set(ds["seed"][seen]) <= set(ds["seed"][tr])
+            seen_once[unseen] += 1
+    assert (seen_once == 1).all()                      # 실행마다 처음 보는 시드로 한 번만 검증한다
+
+
+def test_cross_validate_counts_every_run_once_on_unseen_seeds():
+    ds = ml.build_dataset(seeds=6, scenarios=["headon", "crossing"])
+    res = ml.cross_validate(ds, seed_folds=3)
+    assert [f["heldOut"] for f in res["folds"]] == ["headon", "crossing"]
+    for f in res["folds"]:
+        u, s = f["unseen"], f["seen"]
+        assert u["falseAlarm"]["n"] == 6 and s["falseAlarm"]["n"] == 12            # 위조 없는 실행 6개, seen은 두 번씩
+        assert sum(b["n"] for b in u["detectByRate"]) == 6 and u["jump"]["n"] == 2
+        assert all(b["k"] <= b["n"] and len(b["rate"]) == 2 for b in u["detectByRate"])
+    assert res["pooled"]["unseen"]["falseAlarm"]["n"] == 12
+

@@ -5,6 +5,7 @@
 
     python -m spoofguard ml dataset -o results/ml/dataset.npz      # 탐지기 OFF 실행에서 특징·라벨을 모은다
     python -m spoofguard ml train results/ml/dataset.npz           # 시나리오 하나 빼기 교차 검증 + 최종 학습
+    python -m spoofguard ml cv results/ml/dataset.npz              # 시나리오와 시드를 함께 뺀 교차 검증(모델 파일은 안 바꾼다)
     python -m spoofguard calibrate                                 # 경보 기준(로짓)을 오경보 예산으로 보정
 
 경보 규칙: 로짓 z가 보정값 z*를 HOLD 스텝 연속으로 넘으면 경보(규칙 탐지기의 연속 초과와 같다).
@@ -43,6 +44,7 @@ FEATURES = (
 NAMES = tuple(name for name, _ in FEATURES)
 MODEL_FILE = os.path.join(os.path.dirname(__file__), "ml_model.json")
 MODEL_SCHEMA = "spoofguard.ml-model/1"
+CV_SCHEMA = "spoofguard.ml-cv/1"
 DATASET_SCHEMA = "spoofguard.ml-dataset/1"
 
 # 시드 구간: 보정(1~)·곡선(1001~)·검증(50001~)과 겹치지 않는다. 위조 유형마다 시드를 따로 쓴다.
@@ -341,6 +343,87 @@ def train(ds, l2=1e-3, budget=0.05):
     return model
 
 
+# --- 시나리오와 시드를 함께 뺀 교차 검증 ------------------------------------------------------------------
+
+def cv_split(ds, scenario, group, seed_folds):
+    """(학습, 처음 보는 시드의 검증, 학습과 같은 시드의 검증) 실행 번호.
+
+    같은 시드의 실행은 시나리오가 달라도 교란 실현(조류, 바람, 센서 오차, GNSS 잡음)이 같다.
+    학습은 다른 시나리오이면서 시드 묶음이 group이 아닌 실행만 쓴다. 검증은 뺀 시나리오의 실행이다.
+    unseen은 시드 묶음이 group인 실행(학습이 못 본 교란), seen은 나머지(학습이 다른 시나리오에서 본 교란)다.
+    """
+    runs = np.arange(ds["X"].shape[0])
+    held = ds["scenario"] == scenario
+    g = (ds["seed"] % seed_folds) == group
+    return runs[~held & ~g], runs[held & g], runs[held & ~g]
+
+
+def _run_counts(model, ds, runs, zstar):
+    """실행 단위로 센다: 위조 없는 실행의 경보, 속도 구간별 탐지와 지연(s), 점프 탐지. 시작 전 경보는 탐지가 아니다."""
+    zh, t = _run_logits(model, ds, runs)
+    first = _first_alarm(zh, t, zstar)
+    spoof, start, rate = ds["spoof"][runs], ds["start"][runs], ds["rate"][runs]
+    with np.errstate(invalid="ignore"):
+        det = first >= start
+    clean, jump = spoof == "none", spoof == "jump"
+    bins = []
+    for lo, hi in RATE_BINS:
+        m = (spoof == "drift") & (rate >= lo) & (rate < hi)
+        bins.append({"k": int(det[m].sum()), "n": int(m.sum()), "delays": list((first - start)[m & det])})
+    return {"clean": [int((~np.isnan(first[clean])).sum()), int(clean.sum())], "bins": bins,
+            "jump": [int(det[jump].sum()), int(jump.sum())]}
+
+
+def _merge_counts(parts, aucs):
+    def prop(k, n, key="rate"):
+        return {"k": int(k), "n": int(n), key: None if not n else round(k / n, 4)}
+    bins = []
+    for j, (lo, hi) in enumerate(RATE_BINS):
+        delays = [d for p in parts for d in p["bins"][j]["delays"]]
+        bins.append({"rate": [lo, round(min(hi, RATE_RANGE[1]), 2)],
+                     **prop(sum(p["bins"][j]["k"] for p in parts), sum(p["bins"][j]["n"] for p in parts), "detect"),
+                     "delayMedian": None if not delays else round(float(np.median(delays)), 1)})
+    aucs = [a for a in aucs if a is not None]
+    return {"auc": None if not aucs else round(float(np.mean(aucs)), 4),
+            "aucRange": None if not aucs else [round(min(aucs), 4), round(max(aucs), 4)],
+            "falseAlarm": prop(sum(p["clean"][0] for p in parts), sum(p["clean"][1] for p in parts)),
+            "detectByRate": bins,
+            "jump": prop(sum(p["jump"][0] for p in parts), sum(p["jump"][1] for p in parts))}
+
+
+def cross_validate(ds, l2=1e-3, budget=0.05, seed_folds=5):
+    """시나리오 하나와 시드 묶음 하나를 함께 빼고 학습해, 뺀 시나리오를 두 가지 시드로 검증한다.
+
+    모델 하나(다른 시나리오, 다른 시드 묶음으로 학습)를 같은 시나리오의 두 실행 집합에 쓴다(cv_split).
+    둘의 차이는 학습과 검증이 교란 실현을 같이 쓰는지뿐이다. 경보 기준은 학습 쪽 위조 없는 실행으로 예산에 맞춘다.
+    unseen은 실행마다 한 번, seen은 (seed_folds − 1)번 센다. AUC는 스텝 단위이고 모델마다 따로 재서 평균한다.
+    """
+    names = [str(s) for s in ds["scenarios"]]
+    folds, pool = [], {"unseen": ([], []), "seen": ([], [])}
+    for k, scn in enumerate(names):
+        acc = {"unseen": ([], []), "seen": ([], [])}
+        for g in range(seed_folds):
+            tr, unseen, seen = cv_split(ds, k, g, seed_folds)
+            model = _fit(ds, tr, l2)
+            zh, _ = _run_logits(model, ds, tr[ds["spoof"][tr] == "none"])
+            zstar = _quantile_higher(zh.max(axis=1), 1.0 - budget) + 1e-6
+            for key, runs in (("unseen", unseen), ("seen", seen)):
+                x, y = _rows(ds, runs)
+                acc[key][0].append(_run_counts(model, ds, runs, zstar))
+                acc[key][1].append(auc(logit(model, x), y) if y.any() and not y.all() else None)
+        row = {"heldOut": scn}
+        for key in acc:
+            row[key] = _merge_counts(*acc[key])
+            pool[key][0].extend(acc[key][0])
+            pool[key][1].extend(acc[key][1])
+        folds.append(row)
+    return {"schema": CV_SCHEMA, "createdAt": datetime.datetime.now().isoformat(timespec="seconds"),
+            "method": "시나리오 하나와 시드 묶음 하나를 함께 빼기", "seedFolds": seed_folds, "l2": l2, "budget": budget,
+            "dataset": {"profile": str(ds["profile"]), "avoidance": bool(ds["avoidance"]), "scenarios": names,
+                        "runs": int(ds["X"].shape[0]), "seed0": TRAIN_SEED0, "seeds": int(np.unique(ds["seed"]).size)},
+            "folds": folds, "pooled": {key: _merge_counts(*pool[key]) for key in pool}, "numpy": np.__version__}
+
+
 def save_model(model, path=MODEL_FILE):
     keys = ("schema", "type", "features", "labels", "mean", "std", "coef", "intercept", "window", "hold", "warmup",
             "trainedAt", "training", "cv")
@@ -368,8 +451,28 @@ def main(argv=None):
     t.add_argument("--l2", type=float, default=1e-3)
     t.add_argument("--budget", type=float, default=0.05, help="교차 검증에서 쓸 오경보 예산")
     t.add_argument("-o", "--out", default=MODEL_FILE, help="가중치 JSON(기본: 패키지의 ml_model.json)")
+    c = sub.add_parser("cv", help="시나리오와 시드를 함께 뺀 교차 검증을 하고 JSON을 쓴다(모델 파일은 안 바꾼다)")
+    c.add_argument("dataset")
+    c.add_argument("--l2", type=float, default=1e-3)
+    c.add_argument("--budget", type=float, default=0.05)
+    c.add_argument("--seed-folds", type=int, default=5, help="시드를 나눌 묶음 수")
+    c.add_argument("-o", "--out", default="results/ml/cv.json")
     a = ap.parse_args(argv)
     t0 = time.perf_counter()
+    if a.cmd == "cv":
+        res = cross_validate(load_dataset(a.dataset), a.l2, a.budget, a.seed_folds)
+        os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+        with open(a.out, "w", encoding="utf-8") as fh:
+            json.dump(res, fh, ensure_ascii=False, indent=2)
+            fh.write("\n")
+        for row in res["folds"] + [{"heldOut": "모두", **res["pooled"]}]:
+            for key in ("unseen", "seen"):
+                r = row[key]
+                rates = " · ".join(f"{b['rate'][0]}~{b['rate'][1]} {b['detect']:.0%}" for b in r["detectByRate"] if b["n"])
+                print(f"  {row['heldOut']:<10} {key:<6} AUC {r['auc']} · 오경보 {r['falseAlarm']['k']}/{r['falseAlarm']['n']} · 탐지 {rates}",
+                      file=sys.stderr)
+        print(f"{a.out}에 썼습니다 ({time.perf_counter() - t0:.1f}초)", file=sys.stderr)
+        return 0
     if a.cmd == "dataset":
         ds = build_dataset(a.seeds, profile=a.profile)
         save_dataset(ds, a.out)
