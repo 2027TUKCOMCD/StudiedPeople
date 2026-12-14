@@ -19,12 +19,20 @@
   창 하나가 끝날 때마다 a ← a + γ(α − 경보 여부)이고, 임계값은 fleet 분포의 (1 − a) 지점이다. a는 1%와 20% 사이로 자른다.
   경보를 승조원이 확인해 모두 오경보로 돌려준다고 가정한다(위조 없는 창에서는 참이다).
 
+- trailSim, trailSplit: 적응 임계값과 고정 임계값을 함께 쓴다. 둘 가운데 하나라도 넘으면 경보다. 통계가 같으므로
+  두 임계값 가운데 낮은 쪽을 쓰는 것과 같다. trailSim은 trail(예산 5%)과 channel 프로필 고정값이고, 예산을 나누지 않는다.
+  trailSplit은 trail(예산 4%)과 다른 항해의 예산 1% 임계값이다(합 5%).
+
 임계값은 창이 시작할 때 정해지고, 그 창이 시작하기 전에 끝난 창만 쓴다. 통계는 탐지기를 끄고 모은 최댓값이다
 (real_recal.window_stats). 임계값 h의 첫 경보가 위조 시작 이후라는 것은 "시작 앞 최댓값 ≤ h < 시작 뒤 최댓값"과 같다.
 
 길들이기: 항해 내내 GNSS 위치에 동서 방향의 느린 흔들림 A sin(2πt / 300 s)을 더한다(속도 진폭 v_p, A = v_p × 300 / 2π).
 위조 시험의 일정 속도 위조는 그 위에 더한다. fleet 분포는 흔들림이 없는 자료 그대로다(미리 모아 둔 것으로 본다).
 속도 진폭 0.1, 0.2, 0.3 m/s는 처음부터 정했고, 0.5 m/s는 첫 실행을 본 뒤 한계가 듣는지 보려고 더했다.
+천천히 키우는 길들이기도 잰다. 항해의 첫 창에서 6시간 뒤에 시작해 6시간에 걸쳐 진폭을 0.5나 1.0 m/s까지 고르게 키우고
+그 뒤로 유지한다. 처음 6시간은 지난 창이 모자라 고정 임계값이 쓰이는 동안이라 공격자가 기다린다고 보았다.
+조합 규칙 둘과 이 길들이기의 값은 결과를 보기 전에 정했다. 24시간에 걸쳐 키우는 경우만 첫 실행 뒤에 더했다.
+6시간에 걸쳐 키우면 자라는 동안 경보가 잦았기 때문이다.
 
 실측 항해 자료는 내려받은 자료라 -I로 돌린다.
 
@@ -68,11 +76,14 @@ SENS_HOURS = (3.0, 12.0)
 SENS_GAMMA = (0.005, 0.05)
 PRIME_PERIOD = 300.0         # s, 길들이기 흔들림의 주기
 PRIME_RATES = (0.1, 0.2, 0.3, 0.5)   # m/s, 길들이기 흔들림의 속도 진폭
+PRIME_RAMPS = ((0.5, 6.0, 6.0), (1.0, 6.0, 6.0), (0.5, 6.0, 24.0))   # 천천히 키우는 길들이기: (끝 진폭 m/s, 기다림 h, 키움 h)
+BACK_A = 0.01                # trailSplit에서 고정 임계값이 쓰는 예산
 KINDS = rs.CAL_KINDS         # rule, cusum, fused, ml, plugin
 KEYS = ("rule", "cusum", "fused_thr", "fused_h", "ml", "plugin")   # 임계값 이름
 STAT_OF = {"rule": "rule", "cusum": "cusum", "fused_thr": "rule", "fused_h": "cusum", "ml": "ml", "plugin": "plugin"}
 HALF = ("fused_thr", "fused_h")      # 결합 탐지기의 두 임계값은 저마다 예산의 절반을 쓴다
-RULES = ("sim", "simChannel", "fleet", "trail", "trailBound", "aci")
+RULES = ("sim", "simChannel", "fleet", "trail", "trailBound", "trailSim", "trailSplit", "aci")
+TRAILS = ("trail", "trailBound", "trailSim", "trailSplit")     # 지난 창이 모자라면 다른 항해 값을 쓰는 규칙
 ZONES = ("open", "harbor", "channel")
 B = 2000
 PERMS = 2000
@@ -162,6 +173,11 @@ def bound_thresholds(thr, lower, upper):
     return out, thr["cusum"] < lower["cusum"], thr["cusum"] > upper["cusum"]
 
 
+def combine(a, b):
+    """두 임계값을 함께 쓴다(하나라도 넘으면 경보). 통계가 같으므로 낮은 쪽이 임계값이다."""
+    return {k: np.minimum(a[k], b[k]) for k in KEYS}
+
+
 def aci_thresholds(own, ref, voy, t0, gamma=GAMMA, a=ALPHA, lo=A_LO, hi=A_HI, length=LENGTH):
     """fleet 분포에서 고르는 수준을 경보에 따라 옮긴 임계값.
 
@@ -234,6 +250,13 @@ def all_rules(st, ref, voy, t0, fixed, hours=HOURS, gamma=GAMMA):
     lower, upper = fleet_thresholds(ref, voy, A_HI), fleet_thresholds(ref, voy, A_LO)
     thr["trailBound"], at_lo, at_hi = bound_thresholds(thr["trail"], lower, upper)
     info["trailBound"] = {"fallback": fb, "atLower": at_lo, "atUpper": at_hi}
+    thr["trailSim"] = combine(thr["trail"], thr["simChannel"])
+    info["trailSim"] = {"fallback": fb, "atUpper": thr["trail"]["cusum"] > thr["simChannel"]["cusum"]}
+    part = fleet_thresholds(ref, voy, ALPHA - BACK_A)
+    t_part, _ = trail_thresholds(st["clean"], voy, t0, part, hours, a=ALPHA - BACK_A)
+    back = upper if BACK_A == A_LO else fleet_thresholds(ref, voy, BACK_A)
+    thr["trailSplit"] = combine(t_part, back)
+    info["trailSplit"] = {"fallback": fb, "atUpper": t_part["cusum"] > back["cusum"]}
     thr["aci"], lev = aci_thresholds(st["clean"], ref, voy, t0, gamma)
     info["aci"] = {"atLower": lev["cusum"] >= A_HI - 1e-12, "atUpper": lev["cusum"] <= A_LO + 1e-12, "level": lev["cusum"]}
     return thr, info
@@ -256,13 +279,23 @@ def collect(data_root, voyages=None):
     return np.concatenate(gs), np.concatenate(vs), np.array(voy), np.array(t0, dtype=float), np.array(zone)
 
 
-def prime_offsets(t0, length, rate, period=PRIME_PERIOD):
-    """길들이기 흔들림(m). 동쪽 성분만 있고 절대 시각을 따라 이어진다. (N, L, 2)."""
+def prime_offsets(t0, length, rate, period=PRIME_PERIOD, gain=None):
+    """길들이기 흔들림(m). 동쪽 성분만 있고 절대 시각을 따라 이어진다. gain은 진폭에 곱하는 값 (N, L)이다. (N, L, 2)."""
     t = np.asarray(t0, dtype=float)[:, None] + np.arange(length)[None, :]
     amp = rate * period / (2.0 * math.pi)
     out = np.zeros((t.shape[0], length, 2))
-    out[..., 0] = amp * np.sin(2.0 * math.pi * t / period)
+    out[..., 0] = amp * np.sin(2.0 * math.pi * t / period) * (1.0 if gain is None else gain)
     return out
+
+
+def prime_gain(voy, t0, length, wait_h, ramp_h):
+    """천천히 키우는 길들이기의 진폭 비율 (N, L). 항해의 첫 창에서 wait_h 뒤에 0에서 시작해 ramp_h 동안 1까지 오른다."""
+    voy, t0 = np.asarray(voy), np.asarray(t0, dtype=float)
+    first = np.empty(t0.size)
+    for v in np.unique(voy):
+        first[voy == v] = t0[voy == v].min()
+    t = t0[:, None] + np.arange(length)[None, :] - first[:, None] - wait_h * 3600.0
+    return np.clip(t / (ramp_h * 3600.0), 0.0, 1.0)
 
 
 def stats_by_voyage(gps, vel, voy, plugin, params, rates=RATES):
@@ -375,10 +408,23 @@ def history_split(outs, info, zone):
             d["miss"] = [round(float(x), 6) for x in miss[m].mean(axis=0)]
         return d
 
-    for name in ("trail", "trailBound"):
+    for name in TRAILS:
         o, fb = outs[name]["cusum"], info[name]["fallback"]
         out[name] = {z: {"own": part(o, m & ~fb), "fleet": part(o, m & fb)} for z, m in masks.items() if m.any()}
     return out
+
+
+def subset_view(pouts, outs, mask):
+    """규칙마다 mask 안의 CUSUM 결과. primed는 길들인 자료, base는 같은 창의 길들이지 않은 자료다."""
+    def part(o):
+        fa, det, miss = o
+        d = _rate(fa[mask])
+        if mask.any():
+            d["detect"] = [round(float(x), 6) for x in det[mask].mean(axis=0)]
+            d["miss"] = [round(float(x), 6) for x in miss[mask].mean(axis=0)]
+        return d
+
+    return {name: {"primed": part(pouts[name]["cusum"]), "base": part(outs[name]["cusum"])} for name in RULES}
 
 
 def check_detector(gps, vel, voy, st, fixed, params, rates=RATES):
@@ -394,7 +440,8 @@ def check_detector(gps, vel, voy, st, fixed, params, rates=RATES):
     return True
 
 
-def run(data_root, b=B, perms=PERMS, windows=None, rates=RATES, prime_rates=PRIME_RATES, check=True):
+def run(data_root, b=B, perms=PERMS, windows=None, rates=RATES, prime_rates=PRIME_RATES, check=True,
+        prime_ramps=PRIME_RAMPS):
     t_run = time.perf_counter()
     plugin, params, fixed = fixed_thresholds(data_root)
     gps, vel, voy, t0, zone = collect(data_root) if windows is None else windows
@@ -422,20 +469,31 @@ def run(data_root, b=B, perms=PERMS, windows=None, rates=RATES, prime_rates=PRIM
         sens.append({"rule": "aci", "gamma": gamma, "cusum": s["cusum"]})
 
     # 길들이기: 항해 내내 흔들림을 더한 자료에서 같은 규칙을 다시 돌린다. fleet 분포는 흔들림 없는 값이다.
+    # 천천히 키우는 길들이기는 진폭이 다 자란 뒤의 창(full)과 자라는 동안의 창(build)을 따로 센다.
+    # 견줄 때는 지난 창이 충분한 창(own)만 쓴다. 모자란 창은 어느 규칙에서나 고정 임계값이라 흔들림에 경보한다.
     prime = []
-    for pr in prime_rates:
-        sp = stats_by_voyage(gps + prime_offsets(t0, gps.shape[1], pr), vel, voy, plugin, params, rates)
+    own = ~info["trail"]["fallback"]
+    plans = [(pr, None, None) for pr in prime_rates] + list(prime_ramps)
+    for pr, wait_h, ramp_h in plans:
+        gain = None if wait_h is None else prime_gain(voy, t0, gps.shape[1], wait_h, ramp_h)
+        sp = stats_by_voyage(gps + prime_offsets(t0, gps.shape[1], pr, gain=gain), vel, voy, plugin, params, rates)
         pthr, pinfo = all_rules(sp, st["clean"], voy, t0, fixed)
         pouts = {name: outcomes(sp, pthr[name]) for name in RULES}
-        prime.append({"rate": pr, "amplitude": round(pr * PRIME_PERIOD / (2 * math.pi), 2),
-                      "rules": {name: summarise(pouts[name], voy, t0, zone, boot, rates, between=False) for name in RULES},
-                      "thresholds": thr_summary(pthr, pinfo, zone), "historySplit": history_split(pouts, pinfo, zone)})
-        print(f"길들이기 {pr:g} m/s ({time.perf_counter() - t_run:.0f} s)", file=sys.stderr, flush=True)
+        full = np.ones(n, dtype=bool) if gain is None else gain[:, 0] >= 1.0
+        row = {"rate": pr, "amplitude": round(pr * PRIME_PERIOD / (2 * math.pi), 2), "waitHours": wait_h, "rampHours": ramp_h,
+               "rules": {name: summarise(pouts[name], voy, t0, zone, boot, rates, between=False) for name in RULES},
+               "thresholds": thr_summary(pthr, pinfo, zone), "historySplit": history_split(pouts, pinfo, zone),
+               "view": {"full": subset_view(pouts, outs, own & full)}}
+        if gain is not None:
+            row["view"]["build"] = subset_view(pouts, outs, own & (gain[:, -1] > 0.0) & ~full)
+        prime.append(row)
+        lab = f"{pr:g} m/s" if gain is None else f"{pr:g} m/s까지 천천히"
+        print(f"길들이기 {lab} ({time.perf_counter() - t_run:.0f} s)", file=sys.stderr, flush=True)
 
     names = sorted(set(voy.tolist()))
     return {"schema": SCHEMA, "createdAt": datetime.datetime.now().isoformat(timespec="seconds"), "antenna": tb.ANTENNA,
             "length": LENGTH, "stride": STRIDE, "rates": list(rates), "alpha": ALPHA, "hours": HOURS, "nMin": N_MIN,
-            "aLo": A_LO, "aHi": A_HI, "gamma": GAMMA, "primePeriod": PRIME_PERIOD, "plugin": plugin,
+            "aLo": A_LO, "aHi": A_HI, "gamma": GAMMA, "backA": BACK_A, "primePeriod": PRIME_PERIOD, "plugin": plugin,
             "bootstrap": b, "perms": perms, "blockHours": BLOCK_HOURS, "rngSeed": SEED, "windows": n,
             "voyages": {v: int((voy == v).sum()) for v in names},
             "zones": {z: int((zone == z).sum()) for z in ZONES},
@@ -449,7 +507,8 @@ def run(data_root, b=B, perms=PERMS, windows=None, rates=RATES, prime_rates=PRIM
 # --- 보고서 -------------------------------------------------------------------------------------------------
 
 RLAB = {"sim": "시뮬 고정(random)", "simChannel": "시뮬 고정(channel)", "fleet": "다른 항해 고정", "trail": "지난 6시간",
-        "trailBound": "지난 6시간, 한계", "aci": "수준 옮기기"}
+        "trailBound": "지난 6시간, 한계", "trailSim": "지난 6시간 + 시뮬 고정(channel)",
+        "trailSplit": "지난 6시간(4%) + 다른 항해 고정(1%)", "aci": "수준 옮기기"}
 KLAB = {"rule": "규칙", "cusum": "CUSUM", "fused": "결합", "ml": "ML", "plugin": "칼만"}
 ZLAB = {"all": "전체", **rp.ZONE_NAMES}
 
@@ -545,8 +604,34 @@ def report_md(res):
           f"항해 내내 GNSS 위치에 주기 {res['primePeriod']:g} s의 흔들림을 더했다. 칸은 CUSUM의 값이다. "
           "경보는 위조 없는(흔들림만 있는) 창의 경보 %, 탐지는 0.3 / 0.5 / 0.8 m/s의 탐지율 %, 놓침은 0.5 / 0.8 m/s 위조에 "
           "경보가 없던 창의 %다.", ""]
+    def _plab(p):
+        if p.get("waitHours") is None:
+            return f"속도 진폭 {p['rate']:g} m/s (위치 진폭 {p['amplitude']:g} m)"
+        return (f"{p['waitHours']:g}시간 뒤부터 {p['rampHours']:g}시간에 걸쳐 {p['rate']:g} m/s까지 키움 "
+                f"(위치 진폭 {p['amplitude']:g} m)")
+
+    L += ["### 요약: 지난 창이 충분한 창에서", "",
+          "칸은 흔들림만 있을 때의 경보 %(흔들림이 없을 때), 0.5 / 0.8 m/s 위조의 놓침 %(흔들림이 없을 때)다. "
+          "천천히 키운 경우는 진폭이 다 자란 뒤의 창이다.", ""]
+    watch = [n for n in ("simChannel", "trail", "trailBound", "trailSim", "trailSplit", "aci") if n in RULES]
     for p in res["priming"]:
-        L += [f"### 속도 진폭 {p['rate']:g} m/s (위치 진폭 {p['amplitude']:g} m)", "",
+        v = p["view"]["full"]
+        any_rule = v[watch[0]]["primed"]
+        L += [f"{_plab(p)}, 창 {any_rule['n']}개:", "", "| 규칙 | 경보 | 놓침 0.5 m/s | 놓침 0.8 m/s |", "|---|---|---|---|"]
+        for name in watch:
+            a, b0 = v[name]["primed"], v[name]["base"]
+            if not a["n"]:
+                continue
+            L.append(f"| {RLAB[name]} | {_pc(a['rate'])} ({_pc(b0['rate'])}) | "
+                     + " | ".join(f"{_pc(a['miss'][j], 0)} ({_pc(b0['miss'][j], 0)})" for j in pick[1:]) + " |")
+        if "build" in p["view"] and p["view"]["build"][watch[0]]["primed"]["n"]:
+            bv = p["view"]["build"]
+            L += ["", f"진폭이 자라는 동안의 창 {bv[watch[0]]['primed']['n']}개에서 경보 %(흔들림이 없을 때): "
+                  + ", ".join(f"{RLAB[name]} {_pc(bv[name]['primed']['rate'])} ({_pc(bv[name]['base']['rate'])})" for name in watch)
+                  + "."]
+        L.append("")
+    for p in res["priming"]:
+        L += [f"### {_plab(p)}", "",
               "| 규칙 | " + " | ".join(f"{ZLAB[z]} 경보" for z in zs) + " | " + " | ".join(f"{ZLAB[z]} 탐지" for z in zs)
               + " | 놓침(전체) | h 중앙값(전체) |", "|---|" + "---|" * (2 * len(zs)) + "---|---:|"]
         for name in RULES:

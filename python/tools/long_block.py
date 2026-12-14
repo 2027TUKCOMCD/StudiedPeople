@@ -21,6 +21,7 @@ CUSUM은 두 가지로 적는다. "CUSUM(시뮬 임계값)"은 지금 쓰는 임
 배 위 규칙: 임계값을 배 위에서 맞추는 두 규칙(tools/onboard_cal.py의 trail과 aci)도 같은 창에 적용한다.
 trail은 같은 항해의 지난 24시간에 끝난 창의 최댓값에서 임계값을 정하고(창이 24개보다 적으면 다른 항해의 값),
 aci는 다른 항해의 분포에서 고르는 수준을 경보에 따라 옮긴다. 600 s 지표와 CUSUM에만 잰다.
+trailSplit은 적응 임계값과 고정 임계값을 함께 쓴다. trail(예산 4%)과 다른 항해의 예산 1% 임계값 가운데 낮은 쪽이다.
 
 사용:
   python -I tools/long_block.py -o ../results/long-block
@@ -67,6 +68,7 @@ B = 2000
 SEED = rs.SEED
 CHUNK = 32                                     # 중앙값을 한 번에 셈하는 창 수(메모리)
 ONBOARD_HOURS = 24.0                           # 배 위 규칙 trail이 돌아보는 시간(h)
+ONBOARD_RULES = ("lovo", "trail", "trailSplit", "aci")
 HORIZONS = (570, 1200, 1800, 2400)             # s, 임계값이 감시 시간에 따라 얼마나 달라지는지 볼 감시 시간
 
 
@@ -213,6 +215,9 @@ def run(data_root, b=B, length=LENGTH, stride=STRIDE, shapes=SHAPES, windows=Non
     for key, pk in (("long600", peak[MAIN]), ("cusum", peak_c)):
         ob[key]["trail"], fb = oc.trail_one(pk, voy, t0, ob[key]["lovo"], ONBOARD_HOURS, n_min, ALPHA, length)
         ob[key]["aci"], _ = oc.aci_one(pk, pk, voy, t0, length=length)
+        part, back = lovo_thresholds(pk, voy, ALPHA - oc.BACK_A), lovo_thresholds(pk, voy, oc.BACK_A)
+        t_part, _ = oc.trail_one(pk, voy, t0, np.array([part[v] for v in voy]), ONBOARD_HOURS, n_min, ALPHA - oc.BACK_A, length)
+        ob[key]["trailSplit"] = np.minimum(t_part, np.array([back[v] for v in voy]))
 
     def onboard_alarms(series, g, rule):
         return {"long600": first_alarm(series[MAIN], ob["long600"][rule], EVAL0), "cusum": DET0 + first_alarm(g, ob["cusum"][rule])}
@@ -225,7 +230,7 @@ def run(data_root, b=B, length=LENGTH, stride=STRIDE, shapes=SHAPES, windows=Non
     cal = {"monitors": {}, "blocks": {}, "cusumSeriesMatchesDetector": same,
            "cusum": {"sim": round(h_sim, 3), "peak": tb._quantiles(peak_c), "alphas": {}},
            "onboard": {"hours": ONBOARD_HOURS, "nMin": n_min, "fallback": round(float(fb.mean()), 6), "rules": {}}}
-    for rule in ("lovo", "trail", "aci"):
+    for rule in ONBOARD_RULES:
         cal["onboard"]["rules"][rule] = {}
         for key, at in onboard_alarms(series0, g0, rule).items():
             fa = ~np.isnan(at)
@@ -293,7 +298,7 @@ def run(data_root, b=B, length=LENGTH, stride=STRIDE, shapes=SHAPES, windows=Non
                 o, _ = outcome(first_alarm(series[MAIN], ins, EVAL0), st, cidx, free)
                 row["inSample"] = {"beforeCap": o["beforeCap"], "preOnset": o["preOnset"]}
                 row["onboard"] = {}
-                for rule in ("lovo", "trail", "aci"):
+                for rule in ONBOARD_RULES:
                     row["onboard"][rule] = {}
                     for key, a_t in onboard_alarms(series, g, rule).items():
                         o, hit = outcome(a_t, st, cidx, free)
@@ -409,7 +414,8 @@ def report_md(res):
         L.append(f"| {_shape(row['shape'], row['value'])} | {_pc(row['inSample']['beforeCap'] / n)} | "
                  f"{_pc(row['stop'][mk]['beforeCap'] / n)} |")
     ob = cal["onboard"]
-    olab = {"lovo": "다른 항해 고정", "trail": f"지난 {ob['hours']:g}시간", "aci": "수준 옮기기"}
+    olab = {"lovo": "다른 항해 고정", "trail": f"지난 {ob['hours']:g}시간",
+            "trailSplit": f"지난 {ob['hours']:g}시간(4%) + 다른 항해 고정(1%)", "aci": "수준 옮기기"}
     klab = {"long600": f"지표 {res['main']} s", "cusum": "CUSUM"}
     L += ["", "## 배 위 규칙으로 정한 임계값", "",
           f"지난 {ob['hours']:g}시간 규칙은 창이 {ob['nMin']}개보다 적으면 다른 항해의 값을 쓴다(그런 창 {_pc(ob['fallback'])}%). "

@@ -66,6 +66,17 @@ def test_bound_clips_and_reports_which_side():
     np.testing.assert_array_equal(at_hi, [False, False, True])
 
 
+def test_combine_takes_the_lower_threshold():
+    a = {k: np.array([1.0, 9.0]) for k in oc.KEYS}
+    b = {k: np.array([5.0, 5.0]) for k in oc.KEYS}
+    np.testing.assert_array_equal(oc.combine(a, b)["cusum"], [1.0, 5.0])
+    one = np.ones((2, 1))
+    st = {"clean": {s: np.array([3.0, 7.0]) for s in rs.STATS},
+          "pre": {s: one * 0.0 for s in rs.STATS}, "post": {s: one * np.array([[3.0], [7.0]]) for s in rs.STATS}}
+    either = oc.outcomes(st, a)["cusum"][0] | oc.outcomes(st, b)["cusum"][0]           # 하나라도 넘으면 경보
+    np.testing.assert_array_equal(oc.outcomes(st, oc.combine(a, b))["cusum"][0], either)
+
+
 def test_aci_moves_the_level_only_after_a_window_ended():
     n = 12
     t0 = np.arange(n) * 270.0
@@ -111,6 +122,17 @@ def test_prime_offsets_continue_across_windows():
     assert np.isclose(np.abs(np.diff(off[0, :, 0])).max(), 0.2, rtol=1e-2)     # 속도 진폭이 rate다
 
 
+def test_prime_gain_waits_then_grows():
+    voy = np.array(["a", "a", "a", "b"])
+    t0 = np.array([0.0, 3600.0, 7200.0, 500.0])
+    g = oc.prime_gain(voy, t0, 600, wait_h=1.0, ramp_h=1.0)
+    assert np.all(g[0] == 0.0) and g[1, 0] == 0.0 and np.isclose(g[1, 360], 0.1)      # 한 시간 기다린 뒤 한 시간에 걸쳐 자란다
+    assert np.all(g[2] == 1.0)
+    assert np.all(g[3] == 0.0)                                                         # 항해마다 자기 첫 창에서 센다
+    off = oc.prime_offsets(t0, 600, rate=0.2, gain=g)
+    assert np.all(off[0] == 0.0) and np.isclose(np.abs(off[2, :, 0]).max(), 0.2 * 300.0 / (2 * math.pi), rtol=1e-3)
+
+
 def _windows(n, length, seed, sigma):
     rng = np.random.default_rng(seed)
     vel = np.zeros((n, length, 2))
@@ -126,7 +148,8 @@ def test_run_keeps_counts_and_matches_the_detector(tmp_path):
     voy = np.array(["a"] * 50 + ["b"] * 50 + ["c"] * 50)
     t0 = np.tile(np.arange(50) * 270.0, 3)
     zone = np.array((["open"] * 30 + ["channel"] * 20) * 3)
-    res = oc.run(str(tmp_path), b=40, perms=40, windows=(gps, vel, voy, t0, zone), rates=(0.5, 1.0), prime_rates=(0.3,))
+    res = oc.run(str(tmp_path), b=40, perms=40, windows=(gps, vel, voy, t0, zone), rates=(0.5, 1.0), prime_rates=(0.3,),
+                 prime_ramps=((0.3, 0.5, 0.5),))
     assert res["matchesDetector"] is True
     assert res["windows"] == n and res["zones"] == {"open": 90, "harbor": 0, "channel": 60}
     assert set(res["rules"]) == set(oc.RULES)
@@ -142,4 +165,14 @@ def test_run_keeps_counts_and_matches_the_detector(tmp_path):
     fixed = res["rules"]["sim"]["cusum"]["all"]["fa"]["rate"]
     primed = res["priming"][0]["rules"]["sim"]["cusum"]["all"]["fa"]["rate"]
     assert primed >= fixed                                                     # 흔들림은 고정 임계값의 경보를 늘린다
-    assert "길들이기" in oc.report_md(res)
+    both = res["rules"]["trailSim"]["cusum"]["all"]                            # 낮은 쪽을 쓰므로 놓침이 어느 쪽보다 많지 않다
+    for name in ("trail", "simChannel"):
+        other = res["rules"][name]["cusum"]["all"]
+        assert both["fa"]["k"] >= other["fa"]["k"] and all(a <= b + 1e-9 for a, b in zip(both["miss"], other["miss"]))
+    assert both["fa"]["k"] <= res["rules"]["trail"]["cusum"]["all"]["fa"]["k"] + res["rules"]["simChannel"]["cusum"]["all"]["fa"]["k"]
+    ramp = res["priming"][1]
+    assert ramp["waitHours"] == 0.5 and set(ramp["view"]) == {"full", "build"}
+    assert ramp["view"]["full"]["trail"]["primed"]["n"] == ramp["view"]["full"]["trail"]["base"]["n"]
+    assert set(res["priming"][0]["view"]) == {"full"}
+    md = oc.report_md(res)
+    assert "길들이기" in md and "요약: 지난 창이 충분한 창에서" in md

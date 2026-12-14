@@ -117,6 +117,7 @@ def test_run_reports_consistent_counts():
     assert fast["long300"]["beforeCap"] >= n - fast["long300"]["preOnset"] - 1          # 1 m/s는 끄는 동안 잡힌다
     ob = res["calibration"]["onboard"]                 # 배 위 규칙: 지난 창이 모자라 모두 다른 항해 값을 쓴다
     assert ob["fallback"] == 1.0
+    assert set(ob["rules"]) == set(lb.ONBOARD_RULES) and "trailSplit" in ob["rules"]
     for key in ("long600", "cusum"):
         assert ob["rules"]["trail"][key]["k"] == ob["rules"]["lovo"][key]["k"] and ob["rules"]["aci"][key]["n"] == n
         for row in res["shapes"]:
