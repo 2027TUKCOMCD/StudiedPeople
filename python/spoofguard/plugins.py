@@ -265,10 +265,11 @@ def calibrate(name, budget=None, seeds=None, profile="random", avoidance=True, r
 
 
 def bench(specs, seeds=40, outdir="results/bench", scenarios=None, params_path=None, calibrate_seeds=None,
-          regions=None, region_seeds=None, budget=None, quiet=False, profile="random"):
+          regions=None, region_seeds=None, budget=None, quiet=False, profile="random", keep_runs=False):
     """플러그인을 불러와 보정하고, 내장 탐지기와 같은 시드로 비교한 결과를 outdir에 쓴다.
 
     profile은 교란 프로필이다. 플러그인은 그 프로필로 보정하고, 내장 탐지기는 그 프로필의 보정값을 쓴다.
+    keep_runs가 참이면 실행별 결과를 runs.npz로도 쓴다(compare.run_compare).
     """
     from . import compare, ml
     from .sweep import VARIANTS
@@ -297,7 +298,7 @@ def bench(specs, seeds=40, outdir="results/bench", scenarios=None, params_path=N
     builtin = VARIANTS if ml.load_model() is not None else [v for v in VARIANTS if v["detector"] != "ml"]
     variants = list(builtin) + [{"id": n, "label": f"{get(n).label or n} (플러그인, 보정)", "detector": n}
                                 for n in names]
-    res = compare.run_compare(seeds, scenarios, variants=variants, profile=profile, quiet=quiet)
+    res = compare.run_compare(seeds, scenarios, variants=variants, profile=profile, quiet=quiet, keep_runs=keep_runs)
     compare.write_outputs(res, outdir)
     return {"params": cal_out, "compare": res, "outdir": outdir}
 
@@ -319,11 +320,12 @@ def main(argv=None):
     ap.add_argument("--profile", choices=["random", "channel"], default="random",
                     help="교란 프로필. channel이면 플러그인도 그 프로필로 보정하고 내장 탐지기는 profiles.channel 값을 쓴다")
     ap.add_argument("-o", "--out", default="results/bench", help="출력 디렉터리")
+    ap.add_argument("--save-runs", action="store_true", help="실행별 결과를 runs.npz로도 쓴다(tools/resample.py가 읽는다)")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)
     out = bench(a.plugin, seeds=a.seeds, outdir=a.out, scenarios=a.scenarios, params_path=a.params,
                 calibrate_seeds=a.calibrate_seeds, regions=a.regions, region_seeds=a.region_seeds, budget=a.budget,
-                quiet=a.quiet, profile=a.profile)
+                quiet=a.quiet, profile=a.profile, keep_runs=a.save_runs)
     if not a.quiet:
         print(f"{out['outdir']}에 report.md, summary.csv, mcnemar.csv, compare.json, plugin_params.json을 썼습니다",
               file=sys.stderr)

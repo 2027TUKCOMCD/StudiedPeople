@@ -87,8 +87,12 @@ def _per_hour(p, run_s):
 
 
 def run_compare(seeds=200, scenarios=None, rates=RATES, variants=VARIANTS, avoidance=True, profile="random",
-                quiet=False, on_progress=None):
-    """on_progress(done, total, label)를 주면 시나리오 하나가 끝날 때마다 부른다(api worker의 진행률)."""
+                quiet=False, on_progress=None, keep_runs=False):
+    """on_progress(done, total, label)를 주면 시나리오 하나가 끝날 때마다 부른다(api worker의 진행률).
+
+    keep_runs가 참이면 실행별 결과 배열을 "_runs"에 담는다. JSON으로 쓸 수 없으므로 write_outputs가 runs.npz로 따로 쓴다.
+    시드 단위 재표집(tools/resample.py)이 쓴다.
+    """
     scenarios = list(scenarios or CORE)
     rates = [float(r) for r in rates]
     variants = [dict(v) for v in variants]
@@ -199,7 +203,7 @@ def run_compare(seeds=200, scenarios=None, rates=RATES, variants=VARIANTS, avoid
             m["p"] = float(f"{m['p']:.3g}")
 
     model = ml.load_model()
-    return {
+    out = {
         "schema": SCHEMA,
         "meta": {
             "createdAt": datetime.datetime.now().isoformat(timespec="seconds"),
@@ -221,6 +225,13 @@ def run_compare(seeds=200, scenarios=None, rates=RATES, variants=VARIANTS, avoid
         "mlCv": model.get("cv") if model else None,
         "mlTraining": model.get("training") if model else None,
     }
+    if keep_runs:   # 축: 변형, 시나리오, (속도), 시드. off는 변형 축이 없다
+        out["_runs"] = {"variants": np.array([v["id"] for v in variants]), "scenarios": np.array(scenarios),
+                        "rates": np.asarray(rates), "seed0": np.int64(CURVE_SEED0),
+                        "det": det, "delay": delay, "near": near, "coll": coll, "ground": ground, "fa": fa,
+                        "jumpDet": jump_det, "nearOff": a["near_off"], "collOff": a["coll_off"],
+                        "groundOff": a["ground_off"]}
+    return out
 
 
 # --- 출력 -----------------------------------------------------------------------------------------------
@@ -389,8 +400,11 @@ def report_md(res):
 
 def write_outputs(res, outdir):
     os.makedirs(outdir, exist_ok=True)
+    runs = res.get("_runs")
+    if runs is not None:
+        np.savez_compressed(os.path.join(outdir, "runs.npz"), **runs)
     with open(os.path.join(outdir, "compare.json"), "w", encoding="utf-8") as fh:
-        json.dump(res, fh, ensure_ascii=False, indent=1)
+        json.dump({k: v for k, v in res.items() if k != "_runs"}, fh, ensure_ascii=False, indent=1)
         fh.write("\n")
     rates = res["meta"]["rates"]
     with open(os.path.join(outdir, "summary.csv"), "w", encoding="utf-8", newline="") as fh:
@@ -422,6 +436,7 @@ def main(argv=None):
     ap.add_argument("--profile", choices=["random", "channel"], default="random",
                     help="교란 프로필. channel은 수로 조류 바뀜을 넣고 그 프로필의 보정값을 쓴다")
     ap.add_argument("-o", "--out", default="results/compare")
+    ap.add_argument("--save-runs", action="store_true", help="실행별 결과를 runs.npz로도 쓴다(tools/resample.py가 읽는다)")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)
     if ml.load_model() is None:
@@ -429,7 +444,8 @@ def main(argv=None):
         variants = [v for v in VARIANTS if v["detector"] != "ml"]
     else:
         variants = VARIANTS
-    res = run_compare(a.seeds, a.scenarios, variants=variants, avoidance=not a.no_avoid, profile=a.profile, quiet=a.quiet)
+    res = run_compare(a.seeds, a.scenarios, variants=variants, avoidance=not a.no_avoid, profile=a.profile, quiet=a.quiet,
+                      keep_runs=a.save_runs)
     write_outputs(res, a.out)
     if not a.quiet:
         for v in res["variants"]:

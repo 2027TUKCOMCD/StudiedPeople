@@ -291,8 +291,11 @@ def run_detectors(gps, vel, kinds, params, scenario=None):
             "plugin_stat_max": det.plugin_stat_max.copy(), "reacq": det.reacq_alarm.copy()}
 
 
-def evaluate(gps, vel, kinds=KINDS, rates=RATES, params=None, seed=1, scenario=None, budget=0.05):
-    """오경보와 합성 위조 탐지를 잰다. 반환값은 JSON으로 쓸 수 있는 dict다."""
+def evaluate(gps, vel, kinds=KINDS, rates=RATES, params=None, seed=1, scenario=None, budget=0.05, per_window=False):
+    """오경보와 합성 위조 탐지를 잰다. 반환값은 JSON으로 쓸 수 있는 dict다.
+
+    per_window가 참이면 탐지기마다 "_perWindow"에 창별 오경보(N)와 탐지(N, 속도) bool 배열을 더한다(JSON으로 쓰지 않는다).
+    """
     p = params or detectors.PARAMS
     n, length = gps.shape[0], gps.shape[1]
     start, ang = spoof_plan(n, rates, seed)
@@ -328,6 +331,8 @@ def evaluate(gps, vel, kinds=KINDS, rates=RATES, params=None, seed=1, scenario=N
         }
         if kind == "fused":
             entry["h"] = float(h)
+        if per_window:
+            entry["_perWindow"] = {"falseAlarm": ~np.isnan(clean), "detect": hit}
         # 실측 자료만으로 다시 맞춘 임계값: 위조 없는 창의 통계 최댓값의 (1 − 예산) 분위수
         if plugins.is_plugin(kind):
             stat_key = "plugin_stat_max"

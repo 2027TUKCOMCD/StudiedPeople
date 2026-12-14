@@ -119,8 +119,9 @@ def test_bench_passes_the_profile_to_calibration_and_compare(tmp_path, monkeypat
         plugins.set_params(name, {"threshold": 1e9})
         return {"threshold": 1e9}
 
-    def fake_compare(seeds, scenarios, variants=None, profile="random", quiet=False):
+    def fake_compare(seeds, scenarios, variants=None, profile="random", quiet=False, keep_runs=False):
         seen["compare"] = profile
+        seen["keep"] = keep_runs
         return {"variants": variants}
 
     monkeypatch.setattr(plugins, "calibrate", fake_calibrate)
@@ -128,8 +129,8 @@ def test_bench_passes_the_profile_to_calibration_and_compare(tmp_path, monkeypat
     monkeypatch.setattr(compare, "run_compare", fake_compare)
     monkeypatch.setattr(compare, "write_outputs", lambda res, outdir: None)
     plugins.main(["--plugin", "spoofguard.baselines:KalmanNis", "--profile", "channel", "--seeds", "1",
-                  "-o", str(tmp_path), "--quiet"])
-    assert seen == {"calibrate": "channel", "compare": "channel"}
+                  "-o", str(tmp_path), "--quiet", "--save-runs"])
+    assert seen == {"calibrate": "channel", "compare": "channel", "keep": True}
     plugins.set_params("kfnis", None)
 
 
