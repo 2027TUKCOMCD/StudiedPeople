@@ -81,6 +81,7 @@ ONSET = 3600                     # 17:00:00
 STEADY = {1: (8250, 14400), 2: (7260, 14400)}   # 18:17:30~20:00, 18:01:00~20:00
 MAX_FILL = 5                     # s, 이보다 긴 빈 값은 메우지 않는다
 OFFSET_SEED = 20261215           # 기록에서 시작 초를 뽑는 씨앗
+STEP_FLOOR = 20.0                # m, 이보다 큰 1초 변위를 뜀으로 센다
 SHAPES = ("ramp", "arc", "rec1", "rec2", "onset")
 KINDS = ("rule", "cusum", "fused", "ml")
 PROFILES = ("random", "channel")
@@ -312,7 +313,23 @@ def compare_kinds(gps, vel, voy, t0, zone, disp, start, b=fs.B, kinds=KINDS):
         out[kind] = {"falseAlarm": {z: fs.share(~np.isnan(alarm[kind]["clean"]), m, boot) for z, m in masks.items()},
                      "shapes": {name: {z: fs.share(hit[name], m, boot, base=None if name == "ramp" else hit["ramp"])
                                        for z, m in masks.items()} for name in disp}}
+        if "onset" in disp:
+            out[kind]["onsetStep"] = step_lag(alarm[kind]["onset"], disp["onset"], start)
     return out
+
+
+def step_lag(alarm, disp, start, floor=STEP_FLOOR):
+    """뜀(가장 큰 1초 변위)이 든 창의 수와, 탐지 가운데 뜀이 든 창의 수, 뜀이 끝난 때부터 첫 경보까지의 초."""
+    step = np.linalg.norm(np.diff(disp, axis=1), axis=2)
+    step = np.where(np.isfinite(step), step, 0.0)
+    k = step.argmax(axis=1) + 1
+    has = step.max(axis=1) >= floor
+    hit = np.nan_to_num(alarm, nan=-1.0) >= start
+    lag = (alarm - k)[hit & has]
+    after = lag[lag >= 0]
+    return {"floor": floor, "windows": int(has.sum()), "detected": int(hit.sum()), "withStep": int((hit & has).sum()),
+            "afterStep": int(after.size), "within10": int((after <= 10).sum()),
+            "lagMedian": float(np.median(after)) if after.size else None}
 
 
 def shape_stats(disp, start):
@@ -485,6 +502,17 @@ def report_md(res):
                 c = res["kinds"][k]["shapes"][name][z]
                 cells.append(fs._pcn(c) + ("" if name == "ramp" or not c.get("diffCi") else f" ({fs._ci(c['diffCi'])})"))
             L.append(f"| {SN[name]} | " + " | ".join(cells) + " |")
+        L.append("")
+    if all("onsetStep" in res["kinds"][k] for k in KINDS):
+        floor = res["kinds"][KINDS[0]]["onsetStep"]["floor"]
+        L += [f"### 시작 구간의 뜀과 경보\n",
+              f"뜀은 {_f(floor, 0)} m를 넘는 1초 변위다. 뒤의 세 칸은 뜀이 끝난 뒤의 경보를 센다.\n",
+              "| 탐지기 | 뜀이 든 창 | 탐지 | 그 가운데 뜀이 든 창 | 뜀 뒤의 경보 | 뜀 뒤 10초 안 | 뜀부터 경보까지(s, 중앙값) |",
+              "|---|---|---|---|---|---|---|"]
+        for k in KINDS:
+            o = res["kinds"][k]["onsetStep"]
+            L.append(f"| {KN[k]} | {o['windows']} | {o['detected']} | {o['withStep']} | {o['afterStep']} | {o['within10']} | "
+                     f"{_f(o['lagMedian'], 0)} |")
         L.append("")
     L += ["## 5. 서 있는 수신기에 그대로 돌리기\n",
           "첫 경보는 송신 시작부터의 초다. 음수는 송신보다 앞선 경보다.\n",

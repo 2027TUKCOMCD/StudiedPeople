@@ -220,3 +220,20 @@ def test_compare_kinds_matches_the_cusum_trace_and_picks_the_zone_profile():
         assert out["cusum"]["falseAlarm"][z]["k"] == trace["falseAlarm"][z]["k"]
     assert out["cusum"]["shapes"]["arc"]["all"]["k"] == 0
     assert out["cusum"]["shapes"]["ramp"]["open"]["k"] >= out["cusum"]["shapes"]["ramp"]["channel"]["k"]
+
+
+def test_step_lag_counts_alarms_that_follow_the_jump():
+    disp = np.zeros((4, L, 2))
+    disp[0, 200:, 0] = 25.0            # 뜀이 든 창, 뜀 4초 뒤 경보
+    disp[1, 200:, 0] = 25.0            # 뜀이 든 창, 뜀보다 앞선 경보
+    disp[2, 200:, 0] = 25.0            # 뜀이 든 창, 경보 없음
+    disp[3, 100:, 0] = 5.0             # 뜀이 없는 창, 경보 있음
+    disp[2, 300, :] = np.nan           # 빈 값은 뜀으로 세지 않는다
+    alarm = np.array([204.0, 150.0, np.nan, 300.0])
+    out = sr.step_lag(alarm, disp, np.full(4, 100))
+    assert out["windows"] == 3
+    assert out["detected"] == 3
+    assert out["withStep"] == 2
+    assert out["afterStep"] == 1
+    assert out["within10"] == 1
+    assert out["lagMedian"] == 4.0
