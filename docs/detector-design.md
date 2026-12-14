@@ -377,7 +377,7 @@ g_t      = max(0, g_{t−1} + d_t − δ)             # CUSUM 누적, δ = 0.15 
 
 ## 12. 좁은 수로 교란 프로필 (2026-12-11)
 
-실측 항해 기록(오스카 다이슨호, [real-data.md §7](real-data.md))에서 CUSUM, 결합, ML의 오경보가 19~22%였다. 원인은 몇 분 사이 0.3 m/s 넘게 바뀌는 겉보기 조류였다. 평가용 무작위 교란에는 이런 변화가 거의 없었다(창의 3.5~6.7%, 실측 25.5%). 그래서 이 변화를 넣은 교란 프로필 `channel`을 따로 만들고, 그 프로필로 보정값을 따로 골랐다. 기본 프로필 `random`과 그 보정값, 앞 절의 결과는 그대로다(같은 시드의 결과가 한 자리도 바뀌지 않는 것을 확인했다).
+실측 항해 기록(오스카 다이슨호, [real-data.md §7](real-data.md))에서 CUSUM, 결합, ML의 오경보가 19~22%였다. 원인은 몇 분 사이 0.3 m/s 넘게 바뀌는 겉보기 조류였다. 평가용 무작위 교란에는 이런 변화가 거의 없었다(창의 3.5~6.7%, 실측 25.6%). 그래서 이 변화를 넣은 교란 프로필 `channel`을 따로 만들고, 그 프로필로 보정값을 따로 골랐다. 기본 프로필 `random`과 그 보정값, 앞 절의 결과는 그대로다(같은 시드의 결과가 한 자리도 바뀌지 않는 것을 확인했다).
 
 ### 12.1 수로 조류 바뀜
 
@@ -389,11 +389,11 @@ g_t      = max(0, g_{t−1} + d_t − δ)             # CUSUM 누적, δ = 0.15 
 
 | 자료 | 0.2 m/s 이상 | 0.3 m/s 이상 | 0.5 m/s 이상 | 0.7 m/s 이상 | 1.0 m/s 이상 |
 |---|---:|---:|---:|---:|---:|
-| 실측(직전 6시간 보정 + 안테나) | 45.2% | 25.5% | 11.9% | 6.0% | 2.9% |
+| 실측(직전 6시간 보정 + 안테나) | 45.4% | 25.6% | 11.9% | 6.0% | 2.9% |
 | `random` | 26.6% | 4.4% | 0.0% | 0.0% | 0.0% |
 | `channel` | 45.0% | 24.8% | 13.1% | 4.2% | 0.5% |
 
-1 m/s 이상의 변화는 실측보다 적게 만든다. 실측에서 그런 창은 넷 모두 오경보였으므로, 보정에 주는 영향은 작다. 실측의 겉보기 조류에는 남은 속력계 오차와 선회 중 옆 미끄러짐도 들어 있다. 그래서 `channel`은 "이 배가 이 수로에서 겪은 겉보기 조류 변화"를 흉내 낸다. 속력계가 더 정확한 배라면 더 약한 프로필이 맞다(추정). 그 뒤 NOAA 선박 네 척을 더 보았다([real-data.md §8](real-data.md)). 속력계가 정확한 배들의 넓은 바다 창에서는 `random`으로 오경보가 0.2~1.2%였고, `channel`은 0.5 m/s 탐지율만 잃었다. 항만 접근 창에서는 속력계가 정확해도 조류 변화가 컸다(0.3 m/s 이상 16.9%). 그래서 `channel`은 항만 접근과 좁은 수로에 쓴다.
+실측 줄은 안테나 위치를 창 앞 자료로만 잰 값이다(2026-12-14). 프로필을 맞출 때 본 값은 45.2%, 25.5%였고 나머지는 같다. 1 m/s 이상의 변화는 실측보다 적게 만든다. 실측에서 그런 창은 넷 모두 오경보였으므로, 보정에 주는 영향은 작다. 실측의 겉보기 조류에는 남은 속력계 오차와 선회 중 옆 미끄러짐도 들어 있다. 그래서 `channel`은 "이 배가 이 수로에서 겪은 겉보기 조류 변화"를 흉내 낸다. 속력계가 더 정확한 배라면 더 약한 프로필이 맞다(추정). 그 뒤 NOAA 선박 네 척을 더 보았다([real-data.md §8](real-data.md)). 속력계가 정확한 배들의 넓은 바다 창에서는 `random`으로 오경보가 0.2~1.2%였고, `channel`은 0.5 m/s 탐지율만 잃었다. 항만 접근 창에서는 속력계가 정확해도 조류 변화가 컸다(0.3 m/s 이상 17.6%). 그래서 `channel`은 항만 접근과 좁은 수로에 쓴다.
 
 ### 12.2 보정값
 
@@ -411,12 +411,12 @@ ML 모델은 하나다(`random`으로 학습한 지금 모델). `channel` 자료
 
 ### 12.3 결과
 
-실측 창의 오경보(직전 6시간 속력계 보정 + 안테나 위치, 창 663개):
+실측 창의 오경보(직전 6시간 속력계 보정 + 안테나 위치, 창 663개, 2026-12-14에 다시 돌린 값):
 
 | 임계값 | 규칙 | CUSUM | 결합 | ML |
 |---|---|---|---|---|
-| `random`, 가상 시나리오 값 | 5.1% | 22.0% | 18.7% | 19.0% |
-| `channel`, 가상 시나리오 값 | 4.4% | 8.0% | 6.3% | 7.4% |
+| `random`, 가상 시나리오 값 | 5.1% | 22.2% | 18.7% | 19.0% |
+| `channel`, 가상 시나리오 값 | 4.4% | 8.0% | 6.3% | 7.2% |
 | `channel`, 뉴욕항 값 | 4.2% | 5.0% | 3.9% | 5.7% |
 | `channel`, 금문교 값 | 3.8% | 3.6% | 3.5% | 5.0% |
 
@@ -550,18 +550,18 @@ q_cur가 이 방법의 핵심 설계값이다. q_cur가 작으면 필터가 조�
 
 사각지대 탐지의 짝 비교에서 ML과 `kfnis_ch`는 차이가 없다. ML만 잡은 실행이 411개, `kfnis_ch`만 잡은 실행이 402개다(Holm p = 0.78). CUSUM과 결합은 `kfnis_ch`보다 우세하다. 실제 해역에서는 `kfnis_ch`가 28.3%로 ML(25.1%)보다 높다(McNemar Holm p = 0.003, 시드 단위 Holm p = 0.084로 가를 수 없음, [resampling.md §4.1](resampling.md)), CUSUM(39.4%)과 결합(30.4%)보다는 낮다. 근접 위험은 `kfnis_ch`가 30.8%로 가장 낮다. 그다음이 ML 31.4%, 규칙 33.3%, 결합 34.7%, CUSUM 37.6%다(OFF 50.4%).
 
-실측 창(오스카 다이슨호, 직전 6시간 속력계 보정 + 안테나 위치, 창 663개, [real-data.md §7](real-data.md))의 오경보와 합성 위조 탐지율이다. 괄호 안은 0.5, 0.8, 1.0 m/s 탐지율이다.
+실측 창(오스카 다이슨호, 직전 6시간 속력계 보정 + 안테나 위치, 창 663개, [real-data.md §7](real-data.md))의 오경보와 합성 위조 탐지율이다. 괄호 안은 0.5, 0.8, 1.0 m/s 탐지율이다. 안테나 위치는 창마다 그 앞 자료로만 잰 값이다(2026-12-14에 다시 돌림).
 
 | 임계값 | 규칙 | CUSUM | 결합 | ML | 칼만 필터 |
 |---|---|---|---|---|---|
-| `random`, 가상 시나리오 값 | 5.1% | 22.0% | 18.7% | 19.0% | `kfnis` 14.0% (61, 99, 98%) |
-| `random`, 뉴욕항 값 | 4.4% | 19.6% | 16.6% | 15.5% | `kfnis` 9.8% (29, 97, 99%) |
-| `random`, 금문교 값 | 4.4% | 21.6% | 16.6% | 15.8% | `kfnis` 11.0% (42, 99, 99%) |
-| `channel`, 가상 시나리오 값 | 4.4% (6, 21, 77%) | 8.0% (25, 92, 99%) | 6.3% (14, 73, 97%) | 7.4% (15, 78, 98%) | `kfnis_ch` 2.4% (2, 22, 97%) |
-| `channel`, 뉴욕항 값 | 4.2% | 5.0% | 3.9% | 5.7% | `kfnis_ch` 2.1% (2, 12, 91%) |
+| `random`, 가상 시나리오 값 | 5.1% | 22.2% | 18.7% | 19.0% | `kfnis` 13.9% (61, 99, 98%) |
+| `random`, 뉴욕항 값 | 4.4% | 19.6% | 16.6% | 15.7% | `kfnis` 9.7% (29, 97, 99%) |
+| `random`, 금문교 값 | 4.4% | 21.4% | 16.6% | 15.8% | `kfnis` 10.9% (42, 99, 99%) |
+| `channel`, 가상 시나리오 값 | 4.4% (6, 20, 76%) | 8.0% (24, 92, 99%) | 6.3% (14, 73, 97%) | 7.2% (15, 78, 98%) | `kfnis_ch` 2.4% (2, 22, 97%) |
+| `channel`, 뉴욕항 값 | 4.2% | 5.0% | 3.9% | 5.7% | `kfnis_ch` 2.1% (2, 12, 90%) |
 | `channel`, 금문교 값 | 3.8% | 3.6% | 3.5% | 5.0% | `kfnis_ch` 2.1% (2, 7, 56%) |
 
-시뮬레이터 창(`real_validate.py --sim`, 가상 시나리오 5개 × 시드 400개, 창 2,000개)에서는 `kfnis`의 오경보가 5.6%이고, `kfnis_ch`(`channel`)는 5.5%다. 실측에서 `kfnis`의 오경보는 그 2.5배쯤이다. CUSUM(4.8배)이나 ML(3.5배)보다는 덜 커지지만 예산을 넘는다. `kfnis_ch`는 실측에서 예산보다 낮지만, 0.8 m/s 탐지율이 22%로 ML(78%)보다 훨씬 낮다.
+시뮬레이터 창(`real_validate.py --sim`, 가상 시나리오 5개 × 시드 400개, 창 2,000개)에서는 `kfnis`의 오경보가 5.6%이고, `kfnis_ch`(`channel`)는 5.5%다. 실측에서 `kfnis`의 오경보는 그 2.5배쯤이다. CUSUM(4.9배)이나 ML(3.5배)보다는 덜 커지지만 예산을 넘는다. `kfnis_ch`는 실측에서 예산보다 낮지만, 0.8 m/s 탐지율이 22%로 ML(78%)보다 훨씬 낮다.
 
 읽을 것:
 
@@ -581,7 +581,7 @@ P="--plugin spoofguard.baselines:KalmanNis --plugin spoofguard.baselines:KalmanN
 ../.venv/bin/python -m spoofguard bench $P --scenarios nyc sf --seeds 200 --params ../results/bench-kf/random/plugin_params.json -o ../results/bench-kf/random-real
 ../.venv/bin/python -m spoofguard bench $P --profile channel --seeds 200 -o ../results/bench-kf/channel
 ../.venv/bin/python -m spoofguard bench $P --profile channel --scenarios nyc sf --seeds 200 --params ../results/bench-kf/channel/plugin_params.json -o ../results/bench-kf/channel-real
-../.venv/bin/python -I tools/real_validate.py ../results/ncei-0302616/track.csv -o ../results/ncei-0302616/kf/channel/trail6-ant-core --profile channel --cal-trailing 6 --antenna-offset auto $P --plugin-params ../results/bench-kf/channel/plugin_params.json
+../.venv/bin/python -I tools/real_validate.py ../results/ncei-0302616/track.csv -o ../results/ncei-0302616/kf/channel/trail6-ant-core --profile channel --cal-trailing 6 --antenna-offset past $P --plugin-params ../results/bench-kf/channel/plugin_params.json
 ```
 
 위 명령은 bash 기준이다. zsh에서는 `$P`가 나뉘지 않으므로 `${=P}`로 쓴다. `bench --profile channel`은 플러그인을 `channel`로 보정하고, 내장 탐지기는 `profiles.channel` 값을 쓴다.
