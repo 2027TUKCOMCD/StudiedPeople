@@ -139,3 +139,74 @@ def test_interval_keeps_unreached_as_none():
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__]))
+
+
+def _cal_data(rng, n_cal=400, n_eval=60, rates=(0.3, 0.5, 0.8), spread=1.0):
+    """통계가 임계값 근처에 퍼진 가짜 묶음 하나. spread가 0이면 보정 통계가 모두 같아 임계값이 흔들리지 않는다."""
+    nr = len(rates)
+    cal = {k: 10.0 + spread * rng.normal(size=(2, n_cal)) for k in rs.STATS}
+    clean = {k: 10.0 + rng.normal(size=(2, n_eval)) for k in rs.STATS}
+    pre = {k: 8.0 + rng.normal(size=(2, nr, n_eval)) for k in rs.STATS}
+    post = {k: 9.0 + 6.0 * np.asarray(rates)[None, :, None] + rng.normal(size=(2, nr, n_eval)) for k in rs.STATS}
+    g = {"label": "core", "cal": ["a", "b"], "eval": ["a", "b"], "seed0": 1, "seeds": n_cal,
+         "calStat": cal, "clean": clean, "pre": pre, "post": post}
+    return {"profile": "random", "scenarios": ["a", "b"], "plugin": "kfnis", "evalSeeds": n_eval, "rates": list(rates),
+            "groups": [g]}
+
+
+def test_cal_groups_follow_the_calibration_seed_ranges():
+    from spoofguard import calibrate as cal
+    from spoofguard.scenarios import CORE
+
+    g = rs.cal_groups(["headon", "crossing", "nyc", "sf"])
+    assert [x["label"] for x in g] == ["core", "nyc", "sf"]
+    assert g[0]["cal"] == list(CORE) and g[0]["eval"] == ["headon", "crossing"]      # 보정은 늘 가상 시나리오 다섯으로 한다
+    assert (g[0]["seed0"], g[0]["seeds"]) == (cal.CAL_SEED0, cal.CAL_SEEDS)
+    assert (g[1]["seed0"], g[1]["seeds"]) == (cal.REGION_SEED0, cal.REGION_SEEDS) and g[1]["cal"] == ["nyc"]
+
+
+def test_cal_thresholds_use_the_calibration_rules():
+    from spoofguard.calibrate import _pick
+
+    rng = np.random.default_rng(3)
+    stat = {k: rng.gamma(2.0, 5.0, size=500) for k in rs.STATS}
+    thr = rs.cal_thresholds(stat, 0.05)
+    want = _pick(stat["rule"], stat["cusum"], None, 0.05)
+    assert thr["rule"] == want["rule"]["threshold"] and thr["cusum"] == want["cusum"]["h"]
+    assert (thr["fused_thr"], thr["fused_h"]) == (want["fused"]["threshold"], want["fused"]["h"])
+    assert (stat["plugin"] > thr["plugin"]).mean() <= 0.05              # 플러그인: 분위수 바로 위(같은 값이면 경보 없음)
+    assert np.nextafter(thr["plugin"], -np.inf) in stat["plugin"]
+
+
+def test_cal_outcomes_need_a_quiet_start_and_a_late_crossing():
+    one = lambda v: {k: np.array(v, dtype=float) for k in rs.STATS}
+    g = {"clean": one([[5.0, 12.0]]), "pre": one([[[5.0, 12.0, 5.0]]]), "post": one([[[12.0, 20.0, 9.0]]])}
+    thr = {"rule": 10.0, "cusum": 10.0, "ml": 10.0, "plugin": 10.0, "fused_thr": 10.0, "fused_h": 10.0}
+    o = rs.cal_outcomes(g, thr)
+    for k in rs.CAL_KINDS:
+        assert o[k][0].tolist() == [[False, True]]
+        assert o[k][1].tolist() == [[[True, False, False]]]      # 시작 전에 넘은 실행과 끝까지 못 넘은 실행은 탐지가 아니다
+    thr["fused_h"] = 30.0                                          # 결합: CUSUM이 못 넘어도 규칙이 넘으면 탐지
+    assert rs.cal_outcomes(g, thr)["fused"][1].tolist() == [[[True, False, False]]]
+
+
+def test_cal_analysis_separates_calibration_and_evaluation_uncertainty():
+    noisy = rs.cal_analysis(_cal_data(np.random.default_rng(5)), b=300)
+    fixed = rs.cal_analysis(_cal_data(np.random.default_rng(5), spread=0.0), b=300)
+    for d in fixed["detectors"]:                                   # 보정 통계가 모두 같으면 보정 시드 구간은 한 점이다
+        assert d["fa"]["cal"][0] == d["fa"]["cal"][1] == d["fa"]["rate"]
+        assert d["fa"]["joint"] == d["fa"]["eval"]
+    d = noisy["detectors"][1]
+    assert d["id"] == "cusum" and noisy["detectors"][4]["id"] == "kfnis"
+    assert d["fa"]["cal"][0] < d["fa"]["cal"][1]
+    width = lambda c: c[1] - c[0]
+    assert width(d["blind"]["joint"]) >= width(d["blind"]["eval"]) - 1e-9 or width(d["fa"]["joint"]) >= width(d["fa"]["eval"]) - 1e-9
+    assert len(d["detect"]) == 3 and set(d["crossing"]) == {"point", "eval", "cal", "joint"}
+    g = noisy["groups"][0]["thresholds"]["cusum"]
+    assert g["ci95"][0] <= g["point"] <= g["ci95"][1]
+    pr = noisy["pairs"][0]
+    assert (pr["a"], pr["b"]) == ("rule", "cusum") and len(noisy["pairs"]) == 10
+    assert pr["blind"]["joint"][0] <= pr["blind"]["diff"] <= pr["blind"]["joint"][1]
+    md = "\n".join(rs._cal_md({**noisy, "name": "t"}))
+    assert "## 보정 시드까지 재표집" in md and "짝 비교" in md
+

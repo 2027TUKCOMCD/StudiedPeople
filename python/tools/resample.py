@@ -11,7 +11,12 @@
     cd python
     ../.venv/bin/python tools/resample.py sim ../results/bench-kf-runs/random ../results/bench-kf-runs/channel -o ../results/resample
     ../.venv/bin/python -I tools/resample.py real -o ../results/resample
+    ../.venv/bin/python tools/resample.py cal --name random --profile random --plugin spoofguard.baselines:KalmanNis \
+        --runs ../results/bench-kf/random -o ../results/resample
     ../.venv/bin/python tools/resample.py report ../results/resample
+
+cal은 보정 시드까지 재표집한다. 탐지기를 끈 실행에서 탐지 통계의 최댓값을 위조 시작 앞과 뒤로 나눠 모으고(Detector.set_split),
+재표집한 보정 시드로 임계값을 다시 잡아 비교 실행의 경보를 다시 센다. 시뮬레이터를 재표집마다 다시 돌리지 않는다.
 
 sim의 입력은 `bench --save-runs`(또는 `compare --save-runs`)가 쓴 runs.npz와 compare.json이 있는 폴더다.
 real은 내려받은 실측 자료를 읽으므로 -I로 돌린다. 설계와 결과는 docs/resampling.md에 있다.
@@ -180,6 +185,229 @@ def cmd_sim(paths, out_dir, b, perms):
         print(f"{p}: 시드 {r['seeds']}개, 점추정 일치 {r['pointsMatchCompare']} ({time.perf_counter() - t0:.0f} s)",
               file=sys.stderr, flush=True)
     _write(out_dir, "sim.json", {"schema": SCHEMA, "kind": "sim", "createdAt": _now(), "runs": out})
+
+
+# --- 시뮬레이션: 보정 시드까지 --------------------------------------------------------------------------------
+
+STATS = ("rule", "cusum", "ml", "plugin")          # 탐지기가 모으는 통계
+CAL_KINDS = ("rule", "cusum", "fused", "ml", "plugin")
+
+
+def cal_groups(scenarios):
+    """보정 묶음. 가상 시나리오는 다섯을 한데 모아 한 번(시드 1~), 해역은 해역마다 한 번(시드 400001~) 보정한다."""
+    from spoofguard import calibrate as cal
+    from spoofguard.scenarios import CORE
+
+    out = []
+    core = [sc for sc in scenarios if sc in CORE]
+    if core:
+        out.append({"label": "core", "cal": list(CORE), "eval": core, "seed0": cal.CAL_SEED0, "seeds": cal.CAL_SEEDS})
+    for sc in scenarios:
+        if sc not in CORE:
+            out.append({"label": sc, "cal": [sc], "eval": [sc], "seed0": cal.REGION_SEED0, "seeds": cal.REGION_SEEDS})
+    return out
+
+
+def cal_collect(profile, scenarios, plugin, eval_seeds=200, rates=None, quiet=False):
+    """보정 시드와 비교 시드에서 탐지 통계를 모은다. 탐지기는 끄고 회피는 켠다(보정, 비교와 같은 조건).
+
+    묶음마다 cal[k] (보정 시나리오, 보정 시드), clean[k] (시나리오, 시드), pre[k]와 post[k] (시나리오, 속도, 시드)를 더한다.
+    k는 STATS다. plugin은 등록된 플러그인 이름이다.
+    """
+    from spoofguard.sim import make_noise, run_batch, run_steps
+    from spoofguard.sweep import CURVE_SEED0, RATES
+
+    rates = [float(r) for r in (rates or RATES)]
+    e, nr = int(eval_seeds), len(rates)
+    groups = cal_groups(scenarios)
+    t0 = time.perf_counter()
+
+    def stats(sc, spoof, rate, idx, noise, split):
+        out = {}
+        for det in ("ml", plugin):
+            res = run_batch(sc, spoof, rate, idx, False, noise, avoidance=True, detector=det, stat_split=split)
+            keys = ("rule", "cusum", "ml") if det == "ml" else ("plugin",)
+            for k in keys:
+                out[k] = (res["stat_pre"][k], res["stat_post"][k]) if split else np.asarray(res[f"{k}_stat_max"], dtype=float)
+        return out
+
+    for g in groups:
+        cal = {k: [] for k in STATS}
+        for sc in g["cal"]:
+            noise = make_noise(range(g["seed0"], g["seed0"] + g["seeds"]), run_steps(sc), profile)
+            st = stats(sc, "none", 0.0, np.arange(g["seeds"]), noise, False)
+            for k in STATS:
+                cal[k].append(st[k])
+        g["calStat"] = {k: np.stack(v) for k, v in cal.items()}
+        clean, pre, post = ({k: [] for k in STATS} for _ in range(3))
+        for sc in g["eval"]:
+            noise = make_noise(range(CURVE_SEED0, CURVE_SEED0 + e), run_steps(sc), profile)
+            st = stats(sc, "none", 0.0, np.arange(e), noise, False)
+            dr = stats(sc, "drift", np.repeat(rates, e), np.tile(np.arange(e), nr), noise, True)
+            for k in STATS:
+                clean[k].append(st[k])
+                pre[k].append(dr[k][0].reshape(nr, e))
+                post[k].append(dr[k][1].reshape(nr, e))
+        g["clean"], g["pre"], g["post"] = ({k: np.stack(v) for k, v in d.items()} for d in (clean, pre, post))
+        if not quiet:
+            print(f"  {g['label']}: 보정 시드 {g['seeds']}개, 비교 시드 {e}개 ({time.perf_counter() - t0:.0f} s)",
+                  file=sys.stderr, flush=True)
+    return {"profile": profile, "scenarios": list(scenarios), "plugin": plugin, "evalSeeds": e, "rates": rates,
+            "groups": groups}
+
+
+def cal_thresholds(stat, budget=0.05):
+    """보정 통계(이름 → 배열)에서 임계값을 고른다. calibrate._pick과 plugins.calibrate의 규칙과 같다."""
+    from spoofguard.calibrate import _quantile
+
+    q, qh = 1.0 - budget, 1.0 - budget / 2.0
+    return {"rule": round(_quantile(stat["rule"], q) + 0.01, 2), "cusum": round(_quantile(stat["cusum"], q) + 0.01, 2),
+            "fused_thr": round(_quantile(stat["rule"], qh) + 0.01, 2), "fused_h": round(_quantile(stat["cusum"], qh) + 0.01, 2),
+            "ml": round(_quantile(stat["ml"], q) + 1e-4, 4),
+            "plugin": float(np.nextafter(_quantile(stat["plugin"], q), np.inf))}
+
+
+def cal_outcomes(g, thr):
+    """임계값 thr에서 묶음 g의 비교 실행을 다시 센다. 종류마다 (오경보 (시나리오, 시드), 탐지 (시나리오, 속도, 시드)).
+
+    탐지는 "첫 경보가 위조 시작 이후"다. 시작 앞 최댓값이 임계값 이하이고 시작 뒤 최댓값이 임계값을 넘는 것과 같다.
+    """
+    c, pre, post = g["clean"], g["pre"], g["post"]
+    out = {k: (c[k] > thr[k], (pre[k] <= thr[k]) & (post[k] > thr[k])) for k in STATS}
+    t, h = thr["fused_thr"], thr["fused_h"]
+    out["fused"] = ((c["rule"] > t) | (c["cusum"] > h),
+                    (pre["rule"] <= t) & (pre["cusum"] <= h) & ((post["rule"] > t) | (post["cusum"] > h)))
+    return out
+
+
+def _seed_sums(groups, thrs):
+    """묶음마다의 임계값으로 시드별 합을 낸다. fa (종류, 시드), det (종류, 속도, 시드)."""
+    fa = det = 0
+    for g, thr in zip(groups, thrs):
+        o = cal_outcomes(g, thr)
+        fa = fa + np.stack([o[k][0].sum(0) for k in CAL_KINDS]).astype(float)
+        det = det + np.stack([o[k][1].sum(0) for k in CAL_KINDS]).astype(float)
+    return fa, det
+
+
+def cal_analysis(data, budget=0.05, b=B, seed=SEED, runs=None, res=None, blind=compare.BLIND):
+    """보정 시드, 비교 시드, 둘 다를 재표집한 구간을 낸다.
+
+    eval은 임계값을 그대로 두고 비교 시드만(기존 sim과 같은 방식), cal은 비교 시드를 그대로 두고 보정 시드만,
+    joint는 둘을 서로 독립으로 함께 재표집한다. 보정 시드 하나를 뽑으면 그 시드의 보정 시나리오가 모두 따라온다.
+    runs와 res(compare의 runs.npz와 compare.json)를 주면 임계값과 실행별 결과가 그 비교와 같은지 확인한다.
+    """
+    rng = np.random.default_rng(seed)
+    groups, rates = data["groups"], np.asarray(data["rates"], dtype=float)
+    n = data["evalSeeds"]
+    ns = sum(len(g["eval"]) for g in groups)
+    bl = (rates >= blind[0]) & (rates <= blind[1])
+    point_thr = [cal_thresholds({k: v.ravel() for k, v in g["calStat"].items()}, budget) for g in groups]
+    fa0, det0 = _seed_sums(groups, point_thr)
+    w = boot_weights(n, b, rng)
+    ones = np.ones(n)
+    thr_s = [[] for _ in groups]
+    acc = {m: {"fa": [], "rate": []} for m in ("cal", "joint")}
+    for i in range(b):
+        thrs = []
+        for j, g in enumerate(groups):
+            idx = rng.integers(0, g["seeds"], g["seeds"])
+            thrs.append(cal_thresholds({k: v[:, idx].ravel() for k, v in g["calStat"].items()}, budget))
+            thr_s[j].append(thrs[-1])
+        fa, det = _seed_sums(groups, thrs)
+        for m, wi in (("cal", ones), ("joint", w[i])):
+            acc[m]["fa"].append(fa @ wi / (n * ns))
+            acc[m]["rate"].append(det @ wi / (n * ns))
+    boot = {m: {"fa": np.array(v["fa"]), "rate": np.array(v["rate"])} for m, v in acc.items()}      # [b, K], [b, K, R]
+    boot["eval"] = {"fa": w @ fa0.T / (n * ns), "rate": np.einsum("bn,krn->bkr", w, det0) / (n * ns)}
+    point = {"fa": fa0.sum(1) / (n * ns), "rate": det0.sum(2) / (n * ns)}
+    pc = crossing(point["rate"], rates)
+
+    ids = {"rule": "rule", "cusum": "cusum", "fused": "fused", "ml": "ml", "plugin": data["plugin"]}
+    dets = []
+    for j, k in enumerate(CAL_KINDS):
+        row = {"id": ids[k], "fa": {"rate": round(float(point["fa"][j]), 4)},
+               "blind": {"rate": round(float(point["rate"][j, bl].mean()), 4)},
+               "crossing": {"point": None if not np.isfinite(pc[j]) else float(pc[j])}, "detect": []}
+        for m in ("eval", "cal", "joint"):
+            row["fa"][m] = interval(boot[m]["fa"][:, j])
+            row["blind"][m] = interval(boot[m]["rate"][:, j][:, bl].mean(1))
+            row["crossing"][m] = crossing_summary(crossing(boot[m]["rate"][:, j], rates))
+        for i, r in enumerate(rates):
+            row["detect"].append({"rate": float(r), "detect": round(float(point["rate"][j, i]), 4),
+                                  **{m: interval(boot[m]["rate"][:, j, i]) for m in ("eval", "cal", "joint")}})
+        dets.append(row)
+
+    # 짝 비교: 같은 재표집 안에서 두 탐지기의 차(a − b)를 본다
+    pairs = []
+    for a in range(len(CAL_KINDS)):
+        for c in range(a + 1, len(CAL_KINDS)):
+            row = {"a": ids[CAL_KINDS[a]], "b": ids[CAL_KINDS[c]],
+                   "blind": {"diff": round(float((point["rate"][a, bl] - point["rate"][c, bl]).mean()), 4)},
+                   "fa": {"diff": round(float(point["fa"][a] - point["fa"][c]), 4)}}
+            for m in ("eval", "cal", "joint"):
+                row["blind"][m] = interval((boot[m]["rate"][:, a][:, bl] - boot[m]["rate"][:, c][:, bl]).mean(1))
+                row["fa"][m] = interval(boot[m]["fa"][:, a] - boot[m]["fa"][:, c])
+            pairs.append(row)
+
+    out_groups = []
+    for g, thr, samples in zip(groups, point_thr, thr_s):
+        out_groups.append({"label": g["label"], "calScenarios": g["cal"], "evalScenarios": g["eval"], "seed0": g["seed0"],
+                           "seeds": g["seeds"],
+                           "thresholds": {k: {"point": v, "ci95": interval([s_[k] for s_ in samples])} for k, v in thr.items()}})
+    out = {"profile": data["profile"], "scenarios": data["scenarios"], "plugin": data["plugin"], "evalSeeds": n,
+           "rates": rates.tolist(), "blind": list(blind), "budget": budget, "bootstrap": b, "rngSeed": seed,
+           "groups": out_groups, "detectors": dets, "pairs": pairs}
+    if runs is not None and res is not None:
+        out.update(_cal_check(data, groups, point_thr, runs, res, ids))
+    return out
+
+
+def _cal_check(data, groups, point_thr, runs, res, ids):
+    """다시 고른 임계값과 다시 센 실행별 결과가 compare의 것과 같은지."""
+    vid = [str(x) for x in runs["variants"]]
+    scn = list(res["meta"]["scenarios"])
+    jv = {v["id"]: v for v in res["variants"]}
+    same_thr, same_runs = True, True
+    for g, thr in zip(groups, point_thr):
+        o = cal_outcomes(g, thr)
+        for si, sc in enumerate(g["eval"]):
+            s_run = scn.index(sc)
+            used = {k: jv[ids[k]]["thresholdsByScenario"][s_run] for k in CAL_KINDS if ids[k] in jv}
+            # compare.json은 ML 기준을 소수 셋째 자리까지만 적는다
+            want = {"rule": ("threshold", thr["rule"], 1e-9), "cusum": ("h", thr["cusum"], 1e-9), "ml": ("z", thr["ml"], 5.1e-4),
+                    "plugin": ("threshold", thr["plugin"], 1e-9)}
+            for k, (field, v, tol) in want.items():
+                if k in used:
+                    same_thr &= bool(np.isclose(used[k][field], v, rtol=0, atol=tol))
+            if "fused" in used:
+                same_thr &= used["fused"]["threshold"] == thr["fused_thr"] and used["fused"]["h"] == thr["fused_h"]
+            for k in CAL_KINDS:
+                if ids[k] not in vid:
+                    continue
+                v = vid.index(ids[k])
+                same_runs &= bool(np.array_equal(runs["fa"][v, s_run], o[k][0][si])
+                                  and np.array_equal(runs["det"][v, s_run], o[k][1][si]))
+    return {"thresholdsMatchCompare": bool(same_thr), "runsMatchCompare": bool(same_runs)}
+
+
+def cmd_cal(name, profile, scenarios, plugin_spec, out_dir, b, runs_dir=None, eval_seeds=200, rates=None):
+    from spoofguard import plugins
+    from spoofguard.scenarios import CORE
+
+    t0 = time.perf_counter()
+    scenarios = list(CORE) if scenarios in (None, ["core"]) else list(scenarios)
+    cls = plugins.load(plugin_spec)
+    data = cal_collect(profile, scenarios, cls.name, eval_seeds, rates)
+    runs, res = load_runs(runs_dir) if runs_dir else (None, None)
+    out = cal_analysis(data, b=b, runs=runs, res=res)
+    out.update(name=name, schema=SCHEMA, kind="cal", createdAt=_now(), seconds=round(time.perf_counter() - t0, 1))
+    if runs_dir:
+        out["source"] = os.path.relpath(os.path.abspath(runs_dir), os.path.dirname(os.path.abspath(out_dir)))
+    print(f"{name}: 임계값 일치 {out.get('thresholdsMatchCompare')}, 실행별 결과 일치 {out.get('runsMatchCompare')} "
+          f"({out['seconds']:.0f} s)", file=sys.stderr, flush=True)
+    _write(out_dir, f"cal-{name}.json", out)
+    return out
 
 
 # --- 실측: 시간 블록 ------------------------------------------------------------------------------------------
@@ -367,6 +595,10 @@ def report_md(root):
                          f"{pr['fa']['diff'] * 100:+.1f} ({_ci(pr['fa']['ci95'])}), {_p(pr['fa']['pHolm'])} | "
                          f"{pr['near']['diff'] * 100:+.1f} ({_ci(pr['near']['ci95'])}), {_p(pr['near']['pHolm'])} |")
             L.append("")
+    for name in sorted(f for f in os.listdir(root) if f.startswith("cal-") and f.endswith(".json")):
+        with open(os.path.join(root, name), encoding="utf-8") as f:
+            c = json.load(f)
+        L += _cal_md(c)
     rp_ = os.path.join(root, "real.json")
     if os.path.exists(rp_):
         with open(rp_, encoding="utf-8") as f:
@@ -402,6 +634,49 @@ def report_md(root):
     return "\n".join(L)
 
 
+def _cal_md(c):
+    """cal-<이름>.json 하나를 표로. 구간은 "비교 시드만 / 보정 시드만 / 둘 다"의 순서다."""
+    tl = {"rule": "규칙 임계값(m)", "cusum": "CUSUM h", "fused_thr": "결합의 규칙 임계값(m)", "fused_h": "결합의 CUSUM h",
+          "ml": "ML z", "plugin": "칼만 임계값"}
+    check = ""
+    if "runsMatchCompare" in c:
+        check = (f" 다시 고른 임계값이 compare.json과 같은지: {c['thresholdsMatchCompare']}. "
+                 f"다시 센 실행별 결과가 runs.npz와 같은지: {c['runsMatchCompare']}.")
+    L = [f"## 보정 시드까지 재표집: {c['name']} ({c['profile']}, {', '.join(c['scenarios'])})", "",
+         f"비교 시드 {c['evalSeeds']}개와 보정 시드를 {c['bootstrap']}번 재표집했다. 구간은 백분위 95% 구간이다.{check}", "",
+         "임계값(점추정과 보정 시드 재표집 구간):", "",
+         "| 보정 묶음 | 보정 시드 | " + " | ".join(tl.values()) + " |", "|---|---:|" + "---|" * len(tl)]
+
+    def num(v):
+        return "–" if v is None else f"{v:.4g}"
+
+    for g in c["groups"]:
+        L.append(f"| {g['label']} | {g['seeds']} | " + " | ".join(
+            f"{num(g['thresholds'][k]['point'])} ({num(g['thresholds'][k]['ci95'][0])}~{num(g['thresholds'][k]['ci95'][1])})"
+            for k in tl) + " |")
+    L += ["", "| 탐지기 | 오경보 %(비교 시드만 / 보정 시드만 / 둘 다) | 사각지대 탐지 %(같은 순서) | 90% 하한 | 하한 분포(둘 다) |",
+          "|---|---|---|---:|---|"]
+    for d in c["detectors"]:
+        L.append(f"| {KLAB.get(d['id'], d['id'])} | {_pc(d['fa']['rate'])} ({_ci(d['fa']['eval'])} / {_ci(d['fa']['cal'])} / {_ci(d['fa']['joint'])}) | "
+                 f"{_pc(d['blind']['rate'])} ({_ci(d['blind']['eval'])} / {_ci(d['blind']['cal'])} / {_ci(d['blind']['joint'])}) | "
+                 f"{'–' if d['crossing']['point'] is None else d['crossing']['point']} | {_cross(d['crossing']['joint'])} |")
+    rates = c["rates"]
+    L += ["", "속도별 탐지율(%, 점추정과 둘 다 재표집한 구간):", "",
+          "| 탐지기 | " + " | ".join(f"{r:g}" for r in rates) + " |", "|---|" + "---|" * len(rates)]
+    for d in c["detectors"]:
+        L.append(f"| {KLAB.get(d['id'], d['id'])} | " + " | ".join(
+            f"{_pc(x['detect'])} ({_ci(x['joint'])})" for x in d["detect"]) + " |")
+    if c.get("pairs"):
+        L += ["", "짝 비교(A − B, %p, 구간은 비교 시드만 / 보정 시드만 / 둘 다):", "",
+              "| A − B | 사각지대 탐지 차 | 오경보 차 |", "|---|---|---|"]
+        for pr in c["pairs"]:
+            L.append(f"| {KLAB.get(pr['a'], pr['a'])} − {KLAB.get(pr['b'], pr['b'])} | "
+                     f"{pr['blind']['diff'] * 100:+.1f} ({_ci(pr['blind']['eval'])} / {_ci(pr['blind']['cal'])} / {_ci(pr['blind']['joint'])}) | "
+                     f"{pr['fa']['diff'] * 100:+.1f} ({_ci(pr['fa']['eval'])} / {_ci(pr['fa']['cal'])} / {_ci(pr['fa']['joint'])}) |")
+    L.append("")
+    return L
+
+
 def _now():
     return datetime.datetime.now().isoformat(timespec="seconds")
 
@@ -429,10 +704,21 @@ def main(argv=None):
     p.add_argument("--bootstrap", type=int, default=B)
     p.add_argument("--antenna", choices=("past", "whole"), default="past",
                    help="실측 창의 안테나 위치(threat_bounds.ANTENNA와 같은 뜻)")
+    p = sub.add_parser("cal", help="보정 시드까지 재표집한다(가상 시나리오 또는 해역)")
+    p.add_argument("--name", required=True, help="결과 파일 이름(cal-<name>.json)")
+    p.add_argument("--profile", choices=("random", "channel"), default="random")
+    p.add_argument("--scenarios", nargs="+", help="기본은 가상 시나리오 다섯. 해역은 nyc sf처럼 준다")
+    p.add_argument("--plugin", required=True, help="함께 볼 플러그인(모듈:클래스)")
+    p.add_argument("--runs", help="같은 비교의 runs.npz와 compare.json이 있는 폴더(점추정 확인용)")
+    p.add_argument("--rates", type=float, nargs="+", help="위조 속도 격자(m/s). 기본은 비교와 같은 격자. 촘촘한 격자에는 --runs를 주지 않는다")
+    p.add_argument("-o", "--out", required=True)
+    p.add_argument("--bootstrap", type=int, default=B)
     p = sub.add_parser("report")
     p.add_argument("root")
     a = ap.parse_args(argv)
-    if a.cmd == "sim":
+    if a.cmd == "cal":
+        cmd_cal(a.name, a.profile, a.scenarios, a.plugin, a.out, a.bootstrap, a.runs, rates=a.rates)
+    elif a.cmd == "sim":
         cmd_sim(a.runs, a.out, a.bootstrap, a.perms)
     elif a.cmd == "real":
         cmd_real(a.out, a.data_root, a.bootstrap, antenna=a.antenna)

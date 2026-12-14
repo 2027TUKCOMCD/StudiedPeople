@@ -250,3 +250,46 @@ def test_calibration_label_names_profile_and_region():
     assert detectors.calibration_label("nyc", "fixed", p) == "nyc"
     assert detectors.calibration_label(None, "channel", p) == "channel"
     assert detectors.calibration_label("nyc", "channel", p) == "channel/nyc"
+
+
+def test_split_statistics_reproduce_alarms_at_any_threshold():
+    """탐지기를 끈 실행의 "시작 앞 최댓값 ≤ h < 시작 뒤 최댓값"은 탐지기를 켠 실행의 "첫 경보가 시작 이후"와 같다."""
+    from spoofguard import baselines, plugins
+    from spoofguard.sim import run_batch, run_steps
+
+    n = 40
+    noise = make_noise(range(700001, 700001 + n), run_steps("headon"), "random")
+    idx = np.arange(n)
+    plugins.register(baselines.KalmanNis)
+    try:
+        off = run_batch("headon", "drift", 0.5, idx, False, noise, avoidance=True, detector="ml", stat_split=True)
+        pre, post = off["stat_pre"], off["stat_post"]
+        assert np.array_equal(np.maximum(pre["cusum"], post["cusum"]), off["cusum_stat_max"])
+        assert np.array_equal(np.maximum(pre["rule"], post["rule"]), off["rule_stat_max"])
+        p = detectors.params_for("headon", profile="random")
+
+        def check(kind, hit, **kw):
+            on = run_batch("headon", "drift", 0.5, idx, True, noise, avoidance=True, detector=kind, **kw)
+            with np.errstate(invalid="ignore"):
+                det = on["alarm_t"] >= on["spoof_start"]
+            assert np.array_equal(det, hit), kind
+            return int(det.sum())
+
+        seen = []
+        for h in (p["cusum"]["h"], 0.6 * p["cusum"]["h"], 2.0 * p["cusum"]["h"]):
+            seen.append(check("cusum", (pre["cusum"] <= h) & (post["cusum"] > h), cusum_h=h))
+        for thr in (p["rule"]["threshold"], 0.5 * p["rule"]["threshold"]):
+            seen.append(check("rule", (pre["rule"] <= thr) & (post["rule"] > thr), threshold=thr))
+        thr, h = 0.8 * p["fused"]["threshold"], 0.8 * p["fused"]["h"]
+        seen.append(check("fused", (pre["rule"] <= thr) & (pre["cusum"] <= h) & ((post["rule"] > thr) | (post["cusum"] > h)),
+                          threshold=thr, cusum_h=h))
+        z = p["ml"]["z"]
+        seen.append(check("ml", (pre["ml"] <= z) & (post["ml"] > z)))
+        kf = run_batch("headon", "drift", 0.5, idx, False, noise, avoidance=True, detector="kfnis", stat_split=True)
+        for thr in (400.0, 900.0):
+            seen.append(check("kfnis", (kf["stat_pre"]["plugin"] <= thr) & (kf["stat_post"]["plugin"] > thr), threshold=thr))
+        assert 0 < min(seen) and max(seen) <= n and len(set(seen)) > 1      # 탐지가 있고, 임계값에 따라 달라진다
+    finally:
+        plugins.unregister("kfnis")
+    clean = run_batch("headon", "none", 0.0, idx, False, noise, avoidance=True, detector="ml", stat_split=True)
+    assert (clean["stat_post"]["cusum"] == 0).all() and (clean["stat_pre"]["cusum"] == 0).all()   # 위조 없는 실행은 안 모은다

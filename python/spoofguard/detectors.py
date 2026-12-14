@@ -246,6 +246,7 @@ class Detector:
         # 보정용 통계: 경보가 안 나려면 임계값이 이보다 커야 한다
         self.rule_stat_max = np.zeros(r)     # max_t (최근 hold_steps개 잔차의 최솟값)
         self.cusum_stat_max = np.zeros(r)    # max_t g_t
+        self.split_t = None                  # set_split을 부르면 통계 최댓값을 그 시각 앞과 뒤로 나눠 모은다
         self.residual = np.zeros(r)
         self.rule_score = np.zeros(r)
         self.cusum_score = np.zeros(r)
@@ -279,6 +280,27 @@ class Detector:
     @property
     def alarmed(self):
         return self.on & ~np.isnan(self.alarm_t)
+
+    def set_split(self, t_split):
+        """통계 최댓값을 실행마다의 시각 t_split 앞(t < t_split)과 뒤(t ≥ t_split)로 나눠 모은다.
+
+        stat_pre[k]와 stat_post[k]는 k = "rule", "cusum", "ml", "plugin"의 max_t 통계다. t_split이 nan인 실행은 모으지 않는다.
+        탐지기를 끄고 GPS 끊김이 없는 실행에서, 임계값 h의 첫 경보가 t_split 이후라는 것은 stat_pre ≤ h < stat_post와 같다.
+        보정 시드 재표집(tools/resample.py cal)이 임계값을 바꿔 가며 탐지 여부를 다시 셀 때 쓴다.
+        """
+        r = self.kind.size
+        self.split_t = np.broadcast_to(np.asarray(t_split, dtype=float), (r,)).copy()
+        init = {"rule": 0.0, "cusum": 0.0, "ml": -np.inf, "plugin": -np.inf}
+        self.stat_pre = {k: np.full(r, v) for k, v in init.items()}
+        self.stat_post = {k: np.full(r, v) for k, v in init.items()}
+
+    def _split_max(self, key, t, live, value, rows=slice(None)):
+        if self.split_t is None:
+            return
+        split = self.split_t[rows]
+        pre, post = self.stat_pre[key], self.stat_post[key]
+        pre[rows] = np.where(live & (t < split), np.maximum(pre[rows], value), pre[rows])
+        post[rows] = np.where(live & (t >= split), np.maximum(post[rows], value), post[rows])
 
     def update(self, t, gps, vel_meas):
         """한 스텝 진행. 갱신된 추측항법 추정 위치(est)를 돌려준다."""
@@ -341,8 +363,9 @@ class Detector:
         self.recent = np.roll(self.recent, 1, axis=1)
         self.recent[:, 0] = self.residual
         live = ~self.stopped   # 항로 끝에 닿은 실행(배가 멈춰 겉보기 조류가 바뀐다)은 보정 통계에서 뺀다
-        self.rule_stat_max = np.where(live, np.maximum(self.rule_stat_max, np.where(np.isinf(self.recent).any(axis=1), 0.0,
-                                                                                    self.recent.min(axis=1))), self.rule_stat_max)
+        rule_now = np.where(np.isinf(self.recent).any(axis=1), 0.0, self.recent.min(axis=1))
+        self.rule_stat_max = np.where(live, np.maximum(self.rule_stat_max, rule_now), self.rule_stat_max)
+        self._split_max("rule", t, live, rule_now)
 
         # CUSUM: 겉보기 조류의 변화 누적
         c_fast = BASE["gain"] * rvec / self.dt
@@ -358,6 +381,7 @@ class Detector:
             self.g_ml = np.where(ok, np.maximum(0.0, self.g_ml + d - _ml.CUSUM_DELTA), self.g_ml)
             self.g_nav = np.where(ok, np.maximum(0.0, self.g_nav + d - NAV["anchor_delta"]), self.g_nav)
             self.cusum_stat_max = np.where(live, np.maximum(self.cusum_stat_max, self.g), self.cusum_stat_max)
+            self._split_max("cusum", t, live, self.g)
         cusum_trig = self.g > self.cusum_h
 
         plugin_trig = self._plugin_step(t, gps_in, ok, vel_meas, pred, np.where(ok[:, None], rvec, 0.0), c_prev,
@@ -377,6 +401,7 @@ class Detector:
             # 끊긴 동안의 빈 특징이 창에 남아 있으면(다시 잡힌 뒤 WINDOW 스텝 안) ML은 경보하지 않는다
             ml_trig = (zmin > self.ml_z) & ok & (self.since_gap >= _ml.WINDOW)
             self.ml_stat_max = np.where(live, np.maximum(self.ml_stat_max, zmin), self.ml_stat_max)
+            self._split_max("ml", t, live, zmin)
             self.ml_score = _ml.sigmoid(z) / _ml.sigmoid(self.ml_z)
 
         is_rule, is_cusum, is_ml = self.kind == 0, self.kind == 1, self.kind == 3
@@ -418,6 +443,7 @@ class Detector:
                 trig[rows] = np.isfinite(thr) & (held > thr)
                 self.plugin_stat_max[rows] = np.where(live[rows], np.maximum(self.plugin_stat_max[rows], held),
                                                       self.plugin_stat_max[rows])
+                self._split_max("plugin", t, live[rows], held, rows)
             norm = np.where(np.isfinite(thr) & (thr > 0), score / np.where(thr > 0, thr, 1.0), score)
             self.plugin_score[rows] = np.where(np.isfinite(norm), norm, 0.0)   # 기록과 화면용(-inf는 0으로)
         return trig

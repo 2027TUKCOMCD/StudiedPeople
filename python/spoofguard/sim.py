@@ -366,7 +366,7 @@ def _ghost_track(route, start, n):
 
 def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
               threshold=None, avoidance=False, record=False, detector=DEFAULT_DETECTOR, cusum_h=None,
-              features=False):
+              features=False, stat_split=False):
     """실행 여러 개를 한꺼번에 계산한다.
 
     rates, seed_idx, detector_on, threshold, avoidance, detector, cusum_h는 실행마다 값을 하나씩 갖는
@@ -376,6 +376,7 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
     seed_idx는 noise의 첫 번째 축 인덱스다. 실행 길이는 noise의 스텝 수로 정해진다(run_steps).
     record=True면 매 스텝의 상태와 실행별 사건 목록도 돌려준다.
     features=True면 ML 탐지기 특징(실행, 스텝, 특징)도 돌려준다(ml.py의 데이터셋용).
+    stat_split=True면 탐지 통계의 최댓값을 위조 시작 앞과 뒤로 나눠 "stat_pre", "stat_post"로 돌려준다(Detector.set_split).
 
     배가 항로 끝을 지나면(참 위치 기준) 그 실행의 평가가 끝난다. 배는 멈추고, 그 뒤의 거리·충돌·좌초·경보는 세지 않는다.
     """
@@ -423,6 +424,8 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
     # 임계값: 해역별로 다시 보정한 실제 해역은 그 값, 아니면 가상 시나리오 보정값(detectors.params_for)
     det = _det.Detector(r, detector, det_on, threshold, cusum_h, params=_det.params_for(scenario, profile=noise.get("profile")), dt=DT,
                         features=features, scenario=scenario)
+    if stat_split:
+        det.set_split(np.where(spoof_type == "none", np.nan, start))
     feat_rec = [] if features else None
     collision_t = np.full(r, np.nan)
     collision_target = np.full(r, -1)
@@ -712,6 +715,8 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
     }
     if features:
         out["features"] = np.stack(feat_rec, axis=1)
+    if stat_split:
+        out["stat_pre"], out["stat_post"] = det.stat_pre, det.stat_post
     if record:
         out["frames"] = {k: np.stack(v) for k, v in rec.items()}
         for rr in range(r):
