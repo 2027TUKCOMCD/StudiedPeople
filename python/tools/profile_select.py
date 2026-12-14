@@ -77,20 +77,29 @@ def policies(v):
     return out
 
 
-def collect(data_root, rates=RATES):
-    """항해마다 창의 시각, 해역 종류, 지속 조류 변화, 프로필과 탐지기마다의 창별 결과를 모은다."""
+def collect(data_root, rates=RATES, voyages=None):
+    """항해마다 창의 시각, 해역 종류, 지속 조류 변화, 프로필과 탐지기마다의 창별 결과를 모은다.
+
+    voyages를 주지 않으면 처음 다섯 항해(real_pool.DEFAULT)다. 창이 없는 항해는 뺀다.
+    """
     plug = {p: tb._use_plugin(p, data_root) for p in ("random", "channel")}
     out = []
-    for voyage in rp.DEFAULT:
+    for voyage in (rp.DEFAULT if voyages is None else voyages):
         gps, vel, meta = tb._real_windows(data_root, voyage, LENGTH, STRIDE)
+        if not meta:
+            continue
         res = {}
         for p in ("random", "channel"):
             params = detectors.params_for(None, profile=p)
             for k in list(rv.KINDS) + [plug[p]]:
                 e = rv.evaluate(gps, vel, [k], rates, params, seed=1, per_window=True)["kinds"][k]["_perWindow"]
                 res[(p, "kalman" if k == plug[p] else k)] = (e["falseAlarm"], e["detect"])
+        where = [rp.region_of(voyage, m["lat"], m["lon"]) for m in meta]
         out.append({"voyage": voyage, "t0": np.array([m["t0"] for m in meta]),
-                    "zone": np.array([rp.zone_of(voyage, m["lat"], m["lon"]) for m in meta]),
+                    "zone": np.array([z for _, z in where]), "region": [r for r, _ in where],
+                    "lat": np.array([m["lat"] for m in meta]), "lon": np.array([m["lon"] for m in meta]),
+                    "cr": np.array([m["curRange180"] for m in meta]), "scale": np.array([m["scale"] for m in meta]),
+                    "antenna": np.array([m.get("antenna", np.nan) for m in meta]),
                     "pc": tb.persistent_change(gps, vel), "res": res})
     return out
 
@@ -107,12 +116,12 @@ def summarise(voyages, rates=RATES):
             sel = np.ones(zone.size, dtype=bool) if z == "all" else zone == z
             if not sel.any():
                 continue
-            row = {"n": int(sel.sum()), "channelShare": round(float(m[sel].mean()), 4), "detectors": {}}
+            row = {"n": int(sel.sum()), "channelShare": round(float(m[sel].mean()), 6), "detectors": {}}
             for k in KINDS:
                 fa = np.where(m, *(np.concatenate([v["res"][(p, k)][0] for v in voyages]) for p in ("channel", "random")))
                 det = np.where(m[:, None], *(np.concatenate([v["res"][(p, k)][1] for v in voyages]) for p in ("channel", "random")))
-                row["detectors"][k] = {"fa": round(float(fa[sel].mean()), 4), "faK": int(fa[sel].sum()),
-                                       "detect": [round(float(x), 4) for x in det[sel].mean(axis=0)]}
+                row["detectors"][k] = {"fa": round(float(fa[sel].mean()), 6), "faK": int(fa[sel].sum()),
+                                       "detect": [round(float(x), 6) for x in det[sel].mean(axis=0)]}
             rows[z] = row
         out[name] = rows
     return out
