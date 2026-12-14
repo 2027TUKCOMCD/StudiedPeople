@@ -44,6 +44,23 @@ def test_filter_learns_constant_current_and_drift_raises_score():
     assert spoofed[450:].min() > 2.0 * clean[100:].max()
 
 
+def test_first_fix_only_initialises_the_filter():
+    """첫 측정은 위치를 측정값으로, 공분산을 측정 분산으로 둘 뿐 갱신하지 않는다."""
+    det = baselines.KalmanNis()
+    det.reset(2, 1.0, None)
+    vel = np.zeros((2, 2))
+    gps = np.array([[10.0, -5.0], [3.0, 4.0]])
+    ok = np.array([True, False])
+    det.step(_obs(0, gps, ok, vel))
+    np.testing.assert_allclose(det.pos[0], gps[0])
+    assert det.p00[0] == det.r                     # 갱신했다면 r/2가 된다
+    assert det.p01[0] == 0.0 and det.p11[0] == det.cur0 ** 2
+    assert not det.init[1]                         # 측정이 없던 실행은 아직 시작하지 않았다
+    det.step(_obs(1, gps, np.array([True, True]), vel))
+    assert det.p00[1] == det.r                      # 두 번째 스텝에서 처음 측정한 실행도 같다
+    assert det.p00[0] < det.r + det.q_pos + 1e-12   # 이미 시작한 실행은 예측 뒤 갱신했다
+
+
 def test_gate_caps_one_outlier_and_keeps_the_state():
     det = baselines.KalmanNis()
     s = _drive(det, 300, outlier=250)

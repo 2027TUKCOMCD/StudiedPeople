@@ -65,7 +65,7 @@ class KalmanNis(plugins.DetectorPlugin):
         ok = np.asarray(obs.gps_ok, dtype=bool)
         z = np.where(ok[:, None], obs.gps, 0.0)
         # 예측(처음 측정 전인 실행은 건너뛴다)
-        live = self.init
+        live = self.init.copy()          # 첫 측정은 초기화만 한다(갱신하지 않는다)
         self.pos = np.where(live[:, None], self.pos + (obs.vel_meas + self.cur) * dt, self.pos)
         p00 = self.p00 + 2.0 * dt * self.p01 + dt * dt * self.p11 + self.q_pos * dt
         p01 = self.p01 + dt * self.p11
