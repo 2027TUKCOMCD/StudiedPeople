@@ -383,6 +383,24 @@ def evaluate_shapes(gps, vel, kinds, shapes, params, seed=1, cap=CAP):
     return out, mag, start
 
 
+def long_block_rows(gps, vel, shapes, start, ang, cap, block, thr):
+    """위조 모양마다 긴 구간 지표가 임계값 thr를 넘는 비율. start, ang: (N, M). cap이 None이면 멈추지 않는다.
+
+    stopInside는 창 안에서 상한에 닿아 위조가 멈춘 창의 비율이다.
+    """
+    length = gps.shape[1]
+    tau = np.arange(length)[None, :] - start[:, :, None]                      # (N, M, L)
+    sdir = np.stack([np.sin(ang), np.cos(ang)], axis=-1)
+    rows = []
+    for j, (s, v) in enumerate(shapes):
+        mag = offsets(s, v, tau[:, j], cap)
+        pc = persistent_change(gps + mag[..., None] * sdir[:, j, None, :], vel, block)
+        stop = np.zeros(gps.shape[0], dtype=bool) if cap is None else mag[:, -1] >= cap - 1e-9
+        rows.append({"shape": s, "value": v, "detect": compare._prop(pc > thr),
+                     "median": round(float(np.median(pc)), 3), "stopInside": round(float(stop.mean()), 4)})
+    return rows
+
+
 def cmd_ramp(out_dir, data_root, length, stride):
     t0 = time.perf_counter()
     gs, vs, metas = [], [], []
@@ -411,18 +429,19 @@ def cmd_ramp(out_dir, data_root, length, stride):
     block = length // 3
     natural = persistent_change(gps, vel, block)
     thr = float(np.quantile(natural, 0.95))
-    long_rows = []
     ang = rv.spoof_plan(gps.shape[0], [v for _, v in RAMP_SHAPES], 1)[1]
-    sdir = np.stack([np.sin(ang), np.cos(ang)], axis=-1)
-    for j, (s, v) in enumerate(RAMP_SHAPES):
-        spoofed = gps + mag[:, j, :, None] * sdir[:, j, None, :]
-        pc = persistent_change(spoofed, vel, block)
-        long_rows.append({"shape": s, "value": v, "detect": compare._prop(pc > thr),
-                          "median": round(float(np.median(pc)), 3)})
+    # 세 가지로 잰다. 위조가 상한(300 m)에서 멈추면 그 멈춤도 이웃 구간 차로 잡힌다. 멈춤 효과를 떼어 보려고
+    # (1) 탐지기 시험과 같은 위조(시작 60~240 s, 상한에서 멈춤), (2) 같은 시작에 멈추지 않는 위조,
+    # (3) 창 가운데 1/3에서 시작하고 멈추지 않는 위조를 같은 창과 같은 임계값으로 잰다.
+    mid0 = np.round(np.random.default_rng(2).uniform(length / 3, 2 * length / 3, size=start.shape))
+    variants = {"rows": (start, CAP), "rowsNoStop": (start, None), "rowsMidNoStop": (mid0, None)}
+    lc = {"block": block, "threshold": round(thr, 4), "natural": _quantiles(natural),
+          "midStart": [round(length / 3), round(2 * length / 3)]}
+    for key, (st, cap) in variants.items():
+        lc[key] = long_block_rows(gps, vel, RAMP_SHAPES, st, ang, cap, block, thr)
     out = {"schema": SCHEMA, "kind": "ramp", "createdAt": _now(), "length": length, "stride": stride,
            "windows": len(metas), "voyages": sorted({m["voyage"] for m in metas}), "cap": CAP,
-           "shapes": [list(s) for s in RAMP_SHAPES], "detectors": res,
-           "longCheck": {"block": block, "threshold": round(thr, 4), "natural": _quantiles(natural), "rows": long_rows},
+           "shapes": [list(s) for s in RAMP_SHAPES], "detectors": res, "longCheck": lc,
            "seconds": round(time.perf_counter() - t0, 1)}
     _write(out_dir, "ramp.json", out)
     return out
@@ -508,9 +527,21 @@ def report_md(root):
             L.append(f"| {LABELS.get(k, k)} | {_pct(d['falseAlarm']['rate'])} | " + " | ".join(cells) + " |")
         lc = rm["longCheck"]
         L += ["", "칸마다 \"탐지율, 경보 때(없으면 창 끝) 옮겨 놓은 거리 중앙값, 경보 전에 상한까지 끈 비율\".", "",
-              f"긴 구간 지표(이웃한 두 {lc['block']} s 구간의 평균 겉보기 조류 차, 위조 없는 창의 95% 지점 {lc['threshold']:.3f} m/s를 넘으면 잡음): " +
-              ", ".join(f"{(str(v) + ' m/s') if s == 'step' else f'{v:.0e} m/s²'} {_pct(x['detect']['rate'])}"
-                        for (s, v), x in zip(rm["shapes"], lc["rows"])), ""]
+              f"긴 구간 지표(이웃한 두 {lc['block']} s 구간의 평균 겉보기 조류 차, 위조 없는 창의 95% 지점 "
+              f"{lc['threshold']:.3f} m/s를 넘으면 잡음). 칸마다 \"넘은 비율, 지표 중앙값\"이다.", "",
+              "| 위조 | " + " | ".join((f"{v:g} m/s" if s == "step" else f"{v:.0e} m/s²") for s, v in rm["shapes"]) + " |",
+              "|---|" + "---:|" * len(rm["shapes"])]
+        names = {"rows": "탐지기 시험과 같음(시작 60~240 s, 상한에서 멈춤)", "rowsNoStop": "같은 시작, 멈추지 않음"}
+        if "midStart" in lc:
+            names["rowsMidNoStop"] = f"시작 {lc['midStart'][0]}~{lc['midStart'][1]} s, 멈추지 않음"
+        for key, label in names.items():
+            if key in lc:
+                L.append(f"| {label} | " + " | ".join(f"{_pct(x['detect']['rate'])}, {x['median']:.3f}" for x in lc[key]) + " |")
+        if "rows" in lc and "stopInside" in lc["rows"][0]:
+            L += ["", "창 안에서 상한에 닿아 위조가 멈춘 비율(첫 줄): " +
+                  ", ".join(f"{(str(v) + ' m/s') if s == 'step' else f'{v:.0e} m/s²'} {_pct(x['stopInside'])}"
+                            for (s, v), x in zip(rm["shapes"], lc["rows"]))]
+        L.append("")
     return "\n".join(L)
 
 

@@ -1,3 +1,4 @@
+import math
 import os
 import sys
 
@@ -55,6 +56,22 @@ def test_persistent_change_measures_spoof_rate():
     assert tb.persistent_change(glitch, vel)[0] < 0.01
     with pytest.raises(ValueError):
         tb.persistent_change(gps[:, :300], vel[:, :300])
+
+
+def test_long_block_rows_separate_the_stop_from_the_drift():
+    """긴 구간 지표는 창 앞쪽에서 시작한 위조를 멈춤이 있을 때만 크게 잰다. 가운데서 시작하면 멈춤 없이도 잰다."""
+    gps, vel = tb.clean_inputs(1800)
+    gps, vel = np.repeat(gps, 3, axis=0), np.repeat(vel, 3, axis=0)
+    shapes = [("step", 0.3)]
+    ang = np.full((3, 1), math.pi / 2)                  # 동쪽
+    early = np.array([[100.0], [150.0], [200.0]])
+    mid = np.array([[800.0], [900.0], [1000.0]])
+    stop = tb.long_block_rows(gps, vel, shapes, early, ang, 300.0, 600, 0.2)[0]
+    free = tb.long_block_rows(gps, vel, shapes, early, ang, None, 600, 0.2)[0]
+    centre = tb.long_block_rows(gps, vel, shapes, mid, ang, None, 600, 0.2)[0]
+    assert stop["stopInside"] == 1.0 and stop["median"] == pytest.approx(0.3, abs=1e-6)
+    assert free["stopInside"] == 0.0 and free["median"] < 0.1 and free["detect"]["rate"] == 0.0
+    assert centre["median"] == pytest.approx(0.3, abs=1e-6) and centre["detect"]["rate"] == 1.0
 
 
 def test_offsets_cap():
