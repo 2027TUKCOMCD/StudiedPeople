@@ -553,6 +553,7 @@ cd python
 ../.venv/bin/python -I tools/frame_split.py -o ../results/frame-split # 변침 때의 오경보와 좌표 나누기, 열두 항해(약 30초, real-data.md §14)
 ../.venv/bin/python -I tools/manoeuvre_gate.py -o ../results/manoeuvre-gate # 변침 구간에서 쉬는 규칙과 변침에 맞춘 위조, 열두 항해(약 40초, real-data.md §15)
 ../.venv/bin/python -I tools/gate_check.py -o ../results/gate-check # 쉬는 동안의 위치 검사, 열두 항해(약 25초, real-data.md §16)
+../.venv/bin/python -I tools/spoof_replay.py --record ../results/jammertest25/raw/gps.csv -o ../results/spoof-replay # 실제 위조 기록을 얹기, 열두 항해(약 35초, real-data.md §17)
 ```
 
 `bound`는 민감도 분석 결과(`results/sensitivity/summary.csv`, [detector-design.md §14](detector-design.md))와
