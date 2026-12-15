@@ -554,6 +554,7 @@ cd python
 ../.venv/bin/python -I tools/manoeuvre_gate.py -o ../results/manoeuvre-gate # 변침 구간에서 쉬는 규칙과 변침에 맞춘 위조, 열두 항해(약 40초, real-data.md §15)
 ../.venv/bin/python -I tools/gate_check.py -o ../results/gate-check # 쉬는 동안의 위치 검사, 열두 항해(약 25초, real-data.md §16)
 ../.venv/bin/python -I tools/spoof_replay.py --record ../results/jammertest25/raw/gps.csv -o ../results/spoof-replay # 실제 위조 기록을 얹기, 열두 항해(약 35초, real-data.md §17)
+../.venv/bin/python -I tools/takeover_replay.py --record ../results/sayyaf24/data -o ../results/takeover-replay # 수신기가 뜀 없이 끌려간 구간을 얹기, 열두 항해(약 40초, real-data.md §18)
 ```
 
 `bound`는 민감도 분석 결과(`results/sensitivity/summary.csv`, [detector-design.md §14](detector-design.md))와
