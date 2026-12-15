@@ -145,3 +145,53 @@ def test_position_jumps_are_dropped():
     track = sn.to_track({"gga": [tuple(r) for r in g], "hdt": [(0.0, 0.0), (29.0, 0.0)], "vbw": [(0.0, 5.0, 0.0), (29.0, 5.0, 0.0)]})
     assert np.isnan(track["lat"][12]) or abs(track["lat"][12] - (48.0 + 12 * 5e-5)) < 1e-6   # 튄 값이 들어가지 않는다
     assert np.nanmax(np.abs(np.diff(track["lon"]))) < 1e-9
+
+
+def test_clock_offset_only_when_far_from_nominal():
+    sn = _tool()
+    recv = np.arange(0.0, 1800.0, 1.0)
+    lag = np.column_stack([recv, np.full(recv.size, 0.9)])
+    starts, corr = sn.clock_offset(lag)
+    assert starts.size == 3 and not np.any(corr)          # 0.9 s는 문장이 늦게 오는 보통의 시간이다
+    assert sn.fix_clock(recv, (starts, corr)) is not None and np.array_equal(sn.fix_clock(recv, (starts, corr)), recv)
+    lag[:600, 1] = -41.0                                   # 첫 10분은 기록 장치의 시계가 41 s 늦다
+    starts, corr = sn.clock_offset(lag)
+    assert np.allclose(corr, [-41.0 - sn.NOMINAL_LAG, 0.0, 0.0])
+    assert np.allclose(sn.fix_clock(np.array([10.0, 700.0]), (starts, corr)), [10.0 + 41.0 + sn.NOMINAL_LAG, 700.0])
+    assert sn.clock_offset([])[0].size == 0
+
+
+def test_slow_logger_clock_is_aligned_to_gnss_time(tmp_path):
+    """기록 장치의 시계가 40 s 늦으면 침로와 속력의 수신 시각을 GNSS 시각에 맞춘다(고든 건터호 0309233)."""
+    import calendar
+    import time
+
+    sn = _tool()
+    t0 = calendar.timegm((2025, 3, 2, 12, 0, 0))
+
+    def stamp(epoch):
+        return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(epoch)) + f".{int(round((epoch % 1) * 10)):d}Z"
+
+    gga, hdt, vbw = [], [], []
+    for k in range(120):
+        fix = t0 + k
+        hh = time.strftime("%H%M%S", time.gmtime(fix)) + ".00"
+        gga.append((stamp(fix - 40.0 + 0.8), _nmea(f"GPGGA,{hh},{4800 + k * 0.001:.4f},N,12300.0000,W,2,10,0.8,10.0,M,-20.0,M,,")))
+        hdt.append((stamp(fix - 40.0), _nmea(f"HEHDT,{k:.2f},T")))                    # 참 시각 fix의 침로는 k도다
+        vbw.append((stamp(fix - 40.0), _nmea(f"VMVBW,{10 + 0.1 * k:.2f},0.00,A,,,V,,V,,V")))
+    paths = []
+    for name, rows in (("GPGGA", gga), ("HEHDT", hdt), ("VMVBW", vbw)):
+        p = tmp_path / f"{name}.RAW.log"
+        _write(p, name, rows)
+        paths.append(str(p))
+    rec, _, _ = sn.read_scs(paths)
+    assert np.allclose(sn.clock_offset(rec["lag"])[1], -40.0, atol=0.11)
+    track = sn.to_track(rec)
+    k = np.arange(track["epoch"].size)
+    ok = np.isfinite(track["hdg"])
+    assert ok.sum() > 100
+    assert np.allclose(track["hdg"][ok], k[ok], atol=0.15)          # 고치지 않으면 40도 어긋난다
+    assert np.allclose(track["stw"][ok], (10 + 0.1 * k[ok]) * sn.KNOT, atol=0.01)
+    rec.pop("lag")                                                    # 시계 자료가 없으면 예전처럼 수신 시각을 그대로 쓴다
+    old = sn.to_track(rec)
+    assert np.nanmin(np.abs(old["hdg"] - np.arange(old["epoch"].size))) > 30.0

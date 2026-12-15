@@ -4,6 +4,10 @@ SCS 원자료는 센서 문장마다 파일이 따로 있고, 한 줄이 "수신
 - 위치: GGA 문장(예: $GPGGA). 시각은 문장 안의 UTC 시각을 쓴다. 수신 시각은 1 s 넘게 흔들린다.
   수신기를 하나만 넣는다(GPS와 POS MV를 같이 넣으면 같은 초에 두 값이 생긴다. 먼저 읽은 값을 쓴다).
 - 침로: HDT 문장(자이로, 예: $HEHDT). 수신 시각에 맞춰 1 Hz로 보간한다. 각도는 풀어서 보간한다.
+- 기록 장치의 시계: 수신 시각은 기록 장치의 시계이고 GGA 안의 시각은 GNSS의 시각이다. 둘의 차는 보통 0.8~1.2 s다
+  (문장이 늦게 오는 시간). 이보다 2 s 넘게 벗어난 구간은 기록 장치의 시계가 틀린 것으로 보고, 침로와 속력의 수신 시각을
+  그만큼 고친다(clock_offset). 고든 건터호 0309233은 시계가 41~42 s 늦고, 비글로호 0306558은 3.8 s 빠르다
+  (문장이 늦게 오는 0.8 s를 뺀 값). 다이슨호 0312104는 일부 구간에서 4 s 늦다(docs/real-data.md §20).
 - 대수 속력: VBW 문장(전자기 $VMVBW, 도플러 $VDVBW)의 선수 방향 대수 속도(노트). 대수 상태가 A일 때만 쓴다.
   옆 방향 대수 속도는 stw_tr 열(m/s, 우현 +)에 따로 적는다. real_validate는 쓰지 않는다.
 
@@ -34,6 +38,9 @@ KNOT = 1852.0 / 3600.0
 MAX_GAP = 2.0     # 보간할 때 앞뒤 값 사이의 최대 간격(s)
 JUMP_SPAN = 10.0  # 위치 튐을 볼 때 이웃으로 치는 시간(s)
 JUMP_LIMIT = 500.0   # 이웃 위치의 중앙값에서 이보다 멀면 버린다(m)
+NOMINAL_LAG = 0.8    # GGA 문장이 제 시각보다 늦게 기록되는 보통의 시간(s). 시계가 맞는 항해의 중앙값은 0.75~1.18 s다
+CLOCK_TOL = 2.0      # 수신 시각 − GGA 시각이 NOMINAL_LAG에서 이보다 크게 벗어나면 기록 장치의 시계를 고친다(s)
+CLOCK_BIN = 600.0    # 시계 오차를 재는 구간(s)
 _HDT_PLAIN = re.compile(r"\$[A-Z]{2}HDT,\d{1,3}(?:\.\d+)?,[A-Z]")   # 검사합 없이도 받는 문장의 모양
 
 
@@ -79,9 +86,9 @@ def _gga_epoch(hhmmss, recv):
 
 
 def read_scs(paths):
-    """원자료 파일들 → ({"gga": [(t, lat, lon)], "hdt": [(t, hdg)], "vbw": [(t, stw, stw_tr)]}, 버린 줄 수,
-    검사합이 없는 줄 수)."""
-    out = {"gga": [], "hdt": [], "vbw": []}
+    """원자료 파일들 → ({"gga": [(t, lat, lon)], "hdt": [(t, hdg)], "vbw": [(t, stw, stw_tr)],
+    "lag": [(수신 시각, 수신 시각 − GGA 시각)]}, 버린 줄 수, 검사합이 없는 줄 수)."""
+    out = {"gga": [], "hdt": [], "vbw": [], "lag": []}
     bad = 0
     unchecked = 0
     for path in paths:
@@ -102,8 +109,9 @@ def read_scs(paths):
                     if kind == "GGA":
                         if not fields[2] or not fields[6] or int(fields[6]) == 0:
                             continue
-                        out["gga"].append((_gga_epoch(fields[1], recv), _deg(fields[2], fields[3]),
-                                           _deg(fields[4], fields[5])))
+                        fix = _gga_epoch(fields[1], recv)
+                        out["gga"].append((fix, _deg(fields[2], fields[3]), _deg(fields[4], fields[5])))
+                        out["lag"].append((recv, recv - fix))
                     elif kind == "HDT":
                         if fields[1] and fields[2] == "T":
                             out["hdt"].append((recv, float(fields[1]) % 360.0))
@@ -170,14 +178,47 @@ def drop_position_jumps(g, span=JUMP_SPAN, limit=JUMP_LIMIT, k=5):
     return g[~jump], int(jump.sum())
 
 
+def clock_offset(lag, bin_s=CLOCK_BIN, nominal=NOMINAL_LAG, tol=CLOCK_TOL):
+    """기록 장치의 시계가 GNSS 시각보다 앞선 시간을 구간마다 잰다. 반환: (구간 시작 시각 배열, 고칠 시간 배열).
+
+    lag은 (수신 시각, 수신 시각 − GGA 시각) 행이다. bin_s마다 중앙값을 내고, nominal에서 tol 넘게 벗어난 구간만
+    (중앙값 − nominal)을 고칠 시간으로 둔다. 나머지 구간은 0이다(지금까지의 처리와 같다).
+    """
+    a = np.asarray(lag, dtype=float).reshape(-1, 2)
+    if a.shape[0] == 0:
+        return np.zeros(0), np.zeros(0)
+    key = np.floor(a[:, 0] / bin_s).astype(np.int64)
+    order = np.argsort(key, kind="stable")
+    key, val = key[order], a[order, 1]
+    uniq, start = np.unique(key, return_index=True)
+    med = np.array([np.median(v) for v in np.split(val, start[1:])])
+    return uniq * bin_s, np.where(np.abs(med - nominal) > tol, med - nominal, 0.0)
+
+
+def fix_clock(recv, clock):
+    """수신 시각을 GNSS 시각에 맞춘다. 각 시각이 든 구간(없으면 그 앞의 가장 가까운 구간)의 값을 뺀다."""
+    starts, corr = clock
+    recv = np.asarray(recv, dtype=float)
+    if starts.size == 0 or not np.any(corr):
+        return recv
+    k = np.clip(np.searchsorted(starts, recv, side="right") - 1, 0, starts.size - 1)
+    return recv - corr[k]
+
+
 def to_track(rec):
-    """읽은 문장 → 1 Hz 열 배열. 격자는 위치가 있는 첫 초부터 마지막 초까지다. 튄 위치는 뺀다(drop_position_jumps)."""
+    """읽은 문장 → 1 Hz 열 배열. 격자는 위치가 있는 첫 초부터 마지막 초까지다. 튄 위치는 뺀다(drop_position_jumps).
+
+    침로와 속력의 수신 시각은 기록 장치의 시계 오차만큼 고친다(clock_offset). "lag"이 없으면 고치지 않는다.
+    """
     if len(rec["gga"]) < 2:
         raise ValueError("GGA 위치가 두 개보다 적습니다")
     g, _ = drop_position_jumps(rec["gga"])
     grid = np.arange(math.ceil(g[:, 0].min()), math.floor(g[:, 0].max()) + 1, 1.0)
+    clock = clock_offset(rec.get("lag", []))
     h = np.asarray(rec["hdt"], dtype=float).reshape(-1, 2)
     b = np.asarray(rec["vbw"], dtype=float).reshape(-1, 3)
+    h = np.column_stack([fix_clock(h[:, 0], clock), h[:, 1]])
+    b = np.column_stack([fix_clock(b[:, 0], clock), b[:, 1:]])
     return {
         "epoch": grid,
         "lat": _interp(grid, g[:, 0], g[:, 1]),
@@ -211,6 +252,10 @@ def main(argv=None):
     track = to_track(rec)
     write_csv(track, args.out)
     n = track["epoch"].size
+    corr = clock_offset(rec["lag"])[1]
+    if np.any(corr):
+        print(f"기록 장치의 시계를 고쳤습니다: 10분 구간 {corr.size}개 가운데 {int(np.count_nonzero(corr))}개, "
+              f"{corr[corr != 0].min():+.2f}~{corr[corr != 0].max():+.2f} s", file=sys.stderr)
     cov = {k: float(np.isfinite(track[k]).mean()) for k in ("lat", "hdg", "stw")}
     print(f"{args.out}: {n} s ({n / 3600:.1f} h), GGA {len(rec['gga'])}, HDT {len(rec['hdt'])}, "
           f"VBW {len(rec['vbw'])}, 버린 줄 {bad}, 검사합 없는 줄 {unchecked}, 튄 위치 {jumps}, 채운 비율 위치 {cov['lat']:.1%}, 침로 {cov['hdg']:.1%}, "
