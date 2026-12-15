@@ -2949,6 +2949,91 @@ cd python
 
 약 40초 걸린다. `results/takeover-replay/takeover_replay.json`과 `report.md`를 쓴다. 시험은 `tests/test_takeover_replay.py`다. 시험은 만든 기록을 쓰고 내려받은 자료를 쓰지 않는다.
 
+## 19. Jammertest 2026의 0.1 m/s 위조 시험 (2026-12-15)
+
+Jammertest 2026은 0.1 m/s로 위치를 끄는 위조를 실제로 송신했다. §17의 기록(0.3 m/s)보다 느리다. 그 시험을 담은 수신기 기록으로 검증하려 했으나 공개된 기록이 없다. 그래서 송신 사실만 로그로 확인하고, 같은 속도를 실측 항해에 넣어 쟀다.
+
+결과는 넷이다.
+
+1. 시험 2.3.19는 실제로 송신됐다. 공식 로그에 따르면 2026-09-16 17:00:00~18:05:40 UTC와 18:11:27~20:00:00 UTC다. 로그의 시각은 CEST이고 여기서는 2시간을 뺐다.
+2. 처음 한 시간이 0.1 m/s다. 5분 서 있다가 55분 동안 끈다(330 m). 그 한 시간은 끊기지 않았다. 다만 로그는 첫 송신에 동기 문제가 있었다고 적는다.
+3. 그 시험을 담은 수신기 기록은 2026-12-15 현재 공개된 것을 찾지 못했다. 실제 기록으로는 검증하지 못했다.
+4. 같은 속도의 직선을 실측 항해의 긴 창 316개에 넣으면, 300 m에 닿기 전의 경보는 블록 비교 6.0%, CUSUM 5.1%다. 위조 없는 창의 경보(7.6%, 6.3%)보다 높지 않다. 이 탐지기들은 0.1 m/s를 잡지 못한다.
+
+### 시험의 정의와 로그
+
+- 카탈로그(NPRA/jammertest-plan의 `testcatalog.json`)의 2.3.19는 "Long period with circular position drift"다. GPS L1 C/A, L2C, L5와 Galileo E1, E5, E6을 위조한다. 재밍은 없다. 시작 위치는 69.277014014, 15.969328354, 높이 40 m다. 시작 시각은 실제 GPS 신호에 맞춘다.
+- 한 시간짜리 구간 셋이다. 구간마다 5분 서 있다가 0.1 m/s, 3 m/s, 30 m/s로 끈다. 구간이 바뀔 때 위치는 처음으로 돌아간다. 원의 반지름과 주기는 적혀 있지 않다.
+- 송신 계획(`transmission-plan-2026-09-16.json`)은 19:00~22:00, 출력 0.316 W, 같은 세 속도다.
+- 로그(`Jammertest 2026 - log.xlsx`)의 시트 "Site 1"(Bleik)에 두 줄이 있다. 위조 출력은 둘 다 25 dBm이다.
+  - 19:00:00~20:05:40 CEST: 설명은 동기에 기술 문제가 있어 시험이 예정 없이 멈췄고 주기가 조금 바뀌었다고 적는다.
+  - 20:11:27~22:00:00 CEST: 설명은 동기를 고쳤고(차이 100 ns 안쪽) 마지막 주기가 끝점에 닿기 전에 끝났다고 적는다.
+- 첫 송신은 둘째 구간의 5분 정지가 끝나고 40초 뒤에 멈춘 셈이다(계획대로 시작했다고 보고 셈한 값). 0.1 m/s 구간은 그 앞에 끝났다.
+- 로그가 말한 동기 문제가 0.1 m/s 구간에도 있었는지, 수신기가 뜀 없이 끌려갔는지는 로그로 알 수 없다.
+- 2026 로그에 2.3.17(2025년에 0.3 m/s 원을 그린 시험)은 없다.
+- 로그는 xlsx다. 엑셀 없이 안의 XML을 읽었다. 시각 칸의 일부는 문자열이고 일부는 하루의 분수다.
+
+### 공개된 수신기 기록 찾기
+
+2026-12-15에 본 곳이다.
+
+- jammertest.no의 지난 시험 쪽: 2026년 자료는 카탈로그(pdf, 88 MB), 송신 계획(pdf), 로그(xlsx) 셋이다. 수신기 기록은 없다.
+- Zenodo: "Jammertest 2026"으로 찾은 기록이 없다.
+- Hugging Face: SimulaMet의 Jammertest 자료는 2025년 것(`gnss-nmea-jammertest25`) 하나다.
+- GitHub `jmariuse2/jammertest2026`: 설명은 "Data from Jammertest 2026"이지만 README뿐이다. 2026-09-20 뒤로 바뀌지 않았다.
+- SimulaMet의 2026-10-01 소식: 여섯 실험의 자료를 분석하고 있고 첫 논문이 거의 끝났다고 한다. 자료를 공개할지는 적지 않았다.
+- 핀란드 FGI의 자료(Fairdata, doi:10.23729/fd-402e85c7-bad7-3ec6-b790-790307a3bab8, CC BY 4.0, 29.2 GB): Jammertest 2026 기록이 있으나 2026-09-15의 AWGN 재밍 480초를 담은 원시 I/Q다. 위조 시험이 아니다. 받지 않았다.
+
+### 같은 속도를 실측 항해에 넣기
+
+threat-model.md §5.2의 긴 창을 그대로 쓴다(5,400 s, 넓은 바다 316개, 일곱 항해, 감시는 1,830초부터, 위조 시작은 1,860~2,100초).
+
+- `tools/long_block.py`의 0.15 m/s 자리에 0.1 m/s를 넣어 돌렸다. 모양 수가 같아 위조 시작과 방향은 원래 실행의 0.15 m/s와 같다.
+- 나머지 열두 모양의 결과와 보정값은 원래 결과 파일(`results/long-block/long.json`)과 같다. 원래 결과 파일은 바꾸지 않았다.
+- 직선으로 끈다. 원은 반지름을 몰라 넣지 않았다.
+- 임계값은 다른 항해의 위조 없는 창에서 정했다(목표 5%).
+- 0.1 m/s는 3,000초에 300 m에 닿는다. 모든 창이 창 안에서 닿는다.
+- 칸은 300 m에 닿기 전의 첫 경보다. 괄호는 6시간 블록을 다시 뽑은 95% 구간이다. 지연과 오차는 그 경보들의 중앙값이다.
+
+| 주입 | 블록 비교(600 s) | 지연, 오차 | CUSUM | 지연, 오차 |
+|---|---|---|---|---|
+| 위조 없음 | 7.6% (24/316) (4.8~10.4) | | 6.3% (20/316) (3.9~8.9) | |
+| 0.1 m/s | 6.0% (19/316) (3.6~8.8) | 1,347 s, 135 m | 5.1% (16/316) (2.8~7.6) | 1,630 s, 163 m |
+| 0.15 m/s | 5.7% (18/316) (3.5~8.0) | 536 s, 80 m | 3.8% (12/316) (2.0~5.8) | 619 s, 93 m |
+| 0.2 m/s | 13.6% (43/316) (11.0~16.3) | 538 s, 108 m | 4.4% (14/316) (2.3~7.0) | 266 s, 53 m |
+| 0.3 m/s | 54.1% (171/316) (50.0~58.1) | 521 s, 156 m | 18.4% (58/316) (13.7~23.3) | 210 s, 63 m |
+
+- 위조 없음의 줄은 감시한 구간 전체의 경보다. 아래 줄은 위조 시작부터 300 m에 닿을 때까지의 첫 경보다. 세는 구간이 다르다.
+- 0.1 m/s에서 블록 비교는 289개 창, CUSUM은 297개 창에서 경보 없이 300 m에 닿았다. 위조 시작보다 앞선 경보는 6개와 1개다.
+- 0.15 m/s 아래로는 두 탐지기 모두 위조 없는 창보다 경보가 많지 않다. 블록 비교가 오르기 시작하는 것은 0.2 m/s다.
+
+### 뜻
+
+- 실제 시험이 고른 가장 느린 속도는 이 탐지기들이 잡지 못하는 속도다. 0.1 m/s로 50분이면 300 m를 끈다.
+- 원고가 적은 값(CUSUM은 시뮬레이션 0.4 m/s와 실측 넓은 바다 0.5 m/s에서 90%, 긴 구간 지표는 0.3 m/s에서 54%)보다 훨씬 아래다. 원고의 서술과 어긋나지 않는다.
+- 실제 수신기가 0.1 m/s에서 어떻게 끌려갔는지는 모른다. §17에서 0.3 m/s 기록은 직선과 1.4 %p 안쪽으로 같게 잡혔다. 0.1 m/s에서도 그럴 것이라는 것은 추정이다.
+- 수신기 기록이 공개되면 `tools/spoof_replay.py`의 방식으로 얹을 수 있다. 볼 구간은 2026-09-16 17:05~18:00 UTC, Site 1(Bleik)이다.
+
+### 한계
+
+- 실제 기록이 아니라 직선 주입이다. 이 절은 실제 위조 기록의 검증이 아니다.
+- 넓은 바다의 긴 창만 봤다. 항만 접근과 좁은 수로는 보지 않았다.
+- 원의 반지름과 주기를 모른다.
+- 로그의 동기 문제가 수신기에 준 영향을 모른다.
+- 공개 여부는 2026-12-15에 찾아본 결과다. 그 뒤에 올라온 자료는 모른다.
+
+### 재현
+
+로그를 `results/jammertest26/raw/`에 받는다(출처의 주소, 802,115바이트, sha256 `4de820e5b698ef14c7f515390615933955857e77f715a2a879b1edd4619de173`). 로그는 송신 시각을 확인하는 데만 쓴다. 아래 실행은 로그를 읽지 않는다.
+
+```bash
+cd python
+mkdir -p ../results/long-block-jt26
+../.venv/bin/python -I -c "import sys, json; sys.path[:0] = ['tools', '.']; import long_block as lb; r = lb.run('../results', lb.B, shapes=(('step', 0.1),) + tuple(lb.SHAPES[1:])); json.dump(r, open('../results/long-block-jt26/long.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)"
+```
+
+약 35초 걸린다. `shapes`의 첫 항목이 0.1 m/s다.
+
 ## 출처
 
 - NOAA MarineCadastre AIS: https://marinecadastre.gov/ais , 일별 파일 https://coast.noaa.gov/htdata/CMSP/AISDataHandler/2023/ , 2024 GeoParquet 안내 https://github.com/ocm-marinecadastre/ais-vessel-traffic
@@ -2962,3 +3047,4 @@ cd python
 - SimulaMet gnss-nmea-jammertest25(§17): https://huggingface.co/datasets/SimulaMet/gnss-nmea-jammertest25 (CC BY 4.0, 판 5d85e0416cb661c27dd931ea84f094a8dcb6b6f4). Mekrache, A., Evang, J. M., Gomola, A.와 Cicic, T. (2026). GNSS Jamming and Spoofing Detection Using NMEA Data. ICL-GNSS 2026. 코드 https://github.com/simula/icl-gnss26
 - Jammertest 2025의 공식 로그와 시험 목록(§17): https://www.jammertest.no/previous-jammertests/ , 계획 파일 https://github.com/NPRA/jammertest-plan (MIT)
 - JammerTest 2024의 수신기 기록(§18): Sayyaf, M. I., Ortiz, M.와 Renaudin, V. (2025). GNSS Dataset Under Jamming, Spoofing, and Meaconing Conditions (JammerTest 2024). Zenodo. https://doi.org/10.5281/zenodo.15911589 (GPL-3.0-or-later). 자료가 인용을 청한 논문: Renaudin, V., Sayyaf, M. I., Le Bourhis, F.와 Ortiz, M. (2025). GNSS Positioning Under Threat: The Rising Risk to Existing Systems and the Role of Alternative Indoor and Seamless Navigation Technologies. IEEE Journal of Indoor and Seamless Positioning and Navigation, 3, 246-259. https://doi.org/10.1109/JISPIN.2025.3629705
+- Jammertest 2026의 공식 자료(§19): https://www.jammertest.no/previous-jammertests/ (로그 https://www.jammertest.no/content/files/2026/12/Jammertest-2026---log.xlsx), 카탈로그와 송신 계획 https://github.com/NPRA/jammertest-plan . FGI의 2026 재밍 기록: https://doi.org/10.23729/fd-402e85c7-bad7-3ec6-b790-790307a3bab8 . SimulaMet의 소식: https://www.simula.no/about/news/simulamet-researchers-expedition-jammertest-2026
