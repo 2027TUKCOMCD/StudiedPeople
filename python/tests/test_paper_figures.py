@@ -45,7 +45,8 @@ def balanced(tex):
 def test_number_is_rounded_once_and_trimmed():
     assert pf._n(90.40004) == "90.4"
     assert pf._n(5.0) == "5"
-    assert pf._n(-0.00001) in ("0", "-0")
+    assert pf._n(-0.00001) == "0"
+    assert pf._n(0.03125) == "0.0313" and pf._n(31.25) == "31.25"   # 가운데 값은 올린다
 
 
 def test_coords_write_asymmetric_error_bars():
@@ -114,7 +115,39 @@ def test_fig3_marks_the_small_voyages_and_fig4_counts_points_outside():
     assert "(0,3.5)" in three                                # 큰 항해 셋 아래의 가름선
     assert "Oscar Dyson, 1 Mar 2025 (663)" in three
     panels = {1: (np.array([[0.0, 0.0], [900.0, 5.0]]), np.array([[10.0, 0.0], [20.0, 5.0]]))}
-    assert "1 of 2 first-hour points lie outside" in pf.fig4(panels)
+    four = pf.fig4(panels)
+    assert "1 of 2 first-hour points lie outside" in four and "later points lie outside" not in four
+    assert "Fixed threshold (random profile)" in three
+    assert "First hour (every 1 s), Second and third hours (every 6 s), Position before transmission (origin)}" in four
+    assert pf.CREDIT_LINE in four
+
+
+def test_fig4_invents_no_point_and_counts_clipped_later_points():
+    far = np.array([[900.0, 5.0], [950.0, 5.0]])
+    later = np.concatenate([np.tile([[10.0, 0.0], [20.0, 5.0]], (300, 1)), [[5000.0, 0.0]]])
+    four = pf.fig4({1: (far, later)})
+    assert "2 of 2 first-hour points lie outside" in four and "1 of 601 later points lie outside" in four
+    assert four.count("coordinates {(0,0)}") == 1            # 송신 앞의 위치 표식 하나뿐이다
+    assert r"\addlegendimage{only marks, mark=*, mark size=0.55pt, color=black!38, mark size=1.5pt}" in four
+    assert balanced(four)
+
+
+def test_main_warns_about_a_pdf_it_did_not_rebuild(tmp_path, capsys):
+    import json
+    res = tmp_path / "results"
+    for sub, name, data in (("resample", "sim.json", sim_json()), ("threat", "bound.json", bound_json()),
+                            ("onboard-cal", "onboard.json", onboard_json())):
+        (res / sub).mkdir(parents=True)
+        (res / sub / name).write_text(json.dumps(data), encoding="utf-8")
+    out = tmp_path / "figures"
+    out.mkdir()
+    (out / "fig2.pdf").write_bytes(b"old")
+    (out / "fig4.pdf").write_bytes(b"old")
+    assert pf.main(["--results", str(res), "-o", str(out), "--no-build"]) == 0
+    said = capsys.readouterr().out
+    assert "fig2.pdf는 다시 만들지 않았습니다" in said and "fig1.pdf는 다시 만들지 않았습니다" not in said
+    assert "fig4.tex와 fig4.pdf는 그대로 두었습니다" in said
+    assert (out / "fig1.tex").exists() and not (out / "fig4.tex").exists()
 
 
 def test_header_names_the_tool_and_credits_the_recorded_data():

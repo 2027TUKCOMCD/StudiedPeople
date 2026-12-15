@@ -10,8 +10,9 @@
 입력
   results/resample/sim.json          그림 1. 모의 탐지율과 시드 재표집 구간
   results/threat/bound.json          그림 2. 실측 창의 해역별 탐지율
-  results/onboard-cal/onboard.json   그림 3. 항해마다의 오경보율
+  results/onboard-cal/onboard.json   그림 3. 항해마다의 오경보율(고정 임계값은 random 프로필의 것)
   --record gps.csv                   그림 4. 기록된 위조 궤적(spoof_replay.py가 읽는 기록). 없으면 건너뛴다.
+                                     원점은 송신 앞 조용한 구간의 중앙값이다. 결과 파일은 읽지 않는다.
 
 탐지기의 색과 표식은 그림이 달라도 같다. 색의 순서는 색각 이상 구분 검사를 통과한 것이다
 (파랑, 주황, 보라, 초록, 빨강). 흑백 인쇄에서는 표식으로 가른다.
@@ -54,10 +55,12 @@ VOYAGE_LABEL = {                 # 원고 표 5의 배와 첫날
 }
 TARGET = 5.0                     # %, 오경보 목표
 MIN_WINDOWS = 80                 # onboard_cal.py가 항해별 범위에 넣는 항해의 창 수
-FIRST_HOUR = 3600                # s, 송신 시작부터 고른 구간 앞까지
+FIRST_HOUR = 3600                # s, 분석 원점(17:00:00)부터 한 시간. 그림은 이 구간을 옅게 그린다
+STEP_FIRST, STEP_LATER = 1, 6    # s, 그림 4에 찍는 점의 간격(첫 시간, 그 뒤)
 REF_LABEL = r"\node[anchor=south west, font=\scriptsize, black!60, inner sep=1.5pt] at (axis cs:<<x>>,90) {90\%};"
 
 CREDIT = {"fig4": "Data: Mekrache et al. (2026), SimulaMet gnss-nmea-jammertest25 gps.csv, CC BY 4.0."}
+CREDIT_LINE = "Data: Mekrache et al. (2026), CC BY 4.0"   # 그림 4 안에 보이는 줄
 
 PREAMBLE = r"""\documentclass[border=1pt]{standalone}
 \usepackage[T1]{fontenc}
@@ -91,8 +94,8 @@ def preamble():
 
 
 def _n(x):
-    """좌표에 쓰는 수. 반올림은 한 번만 한다."""
-    return f"{float(x):.4f}".rstrip("0").rstrip(".")
+    """좌표에 쓰는 수. 소수 넷째 자리로 한 번만 반올림한다(가운데 값은 올린다)."""
+    return numfmt.short(x, 4)
 
 
 def series_style(sid, mark):
@@ -226,7 +229,7 @@ def fig3(onboard):
         L.append(rf"\addplot[black!35, line width=0.8pt, forget plot] coordinates {{({_n(a)},{i}) ({_n(b)},{i})}};")
     L += [rf"\addplot[only marks, color=cusum, mark=o, mark size=2pt, line width=0.8pt] coordinates "
           rf"{{{' '.join(f'({_n(a)},{i})' for i, (_, _, a, _) in enumerate(rows, start=1))}}};",
-          r"\addlegendentry{Fixed simulator threshold}",
+          r"\addlegendentry{Fixed threshold (random profile)}",
           rf"\addplot[only marks, color=cusum, mark=*, mark size=2pt, mark options={{fill=cusum}}] coordinates "
           rf"{{{' '.join(f'({_n(b)},{i})' for i, (_, _, _, b) in enumerate(rows, start=1))}}};",
           r"\addlegendentry{Trailing 6 h threshold}",
@@ -254,36 +257,57 @@ def track_panels(rec, quiet, onset, first_hour=FIRST_HOUR, step_first=1, step_la
 
 
 def view_box(panels, pad=30.0, grid=20.0):
-    """그 뒤의 점을 모두 담는 정사각형에 가까운 범위(동의 처음과 끝, 북의 처음과 끝)."""
+    """그 뒤의 점의 0.5%~99.5%에 여백을 둔 범위(동의 처음과 끝, 북의 처음과 끝). 원점도 담는다.
+
+    동떨어진 점 몇 개가 범위를 키우지 않게 백분위수를 쓴다. 범위 밖에 남은 점의 수는 fig4가 그림에 적는다.
+    """
     pts = np.concatenate([p[1] for p in panels.values()] + [np.zeros((1, 2))])
     lo = np.floor((np.percentile(pts, 0.5, axis=0) - pad) / grid) * grid
     hi = np.ceil((np.percentile(pts, 99.5, axis=0) + pad) / grid) * grid
     return float(lo[0]), float(hi[0]), float(lo[1]), float(hi[1])
 
 
-def fig4(panels):
-    x0, x1, y0, y1 = view_box(panels)
+def outside(pts, box):
+    """범위 밖에 있는 점을 가리는 참거짓 열."""
+    x0, x1, y0, y1 = box
+    return ~((pts[:, 0] >= x0) & (pts[:, 0] <= x1) & (pts[:, 1] >= y0) & (pts[:, 1] <= y1))
+
+
+def fig4(panels, step_first=1, step_later=6):
+    box = x0, x1, y0, y1 = view_box(panels)
+    grey = "only marks, mark=*, mark size=0.55pt, color=black!38"
     L = [preamble(), r"\begin{tikzpicture}",
          rf"\begin{{groupplot}}[paper, group style={{group size=2 by 1, horizontal sep=5mm, ylabels at=edge left, "
          rf"yticklabels at=edge left}}, width=67mm, axis equal image, xmin={_n(x0)}, xmax={_n(x1)}, ymin={_n(y0)}, ymax={_n(y1)}, "
          r"xtick distance=100, ytick distance=100, xlabel={East (m)}, ylabel={North (m)}]"]
     for k, m in enumerate(sorted(panels)):
         first, later = panels[m]
-        inside = (first[:, 0] >= x0) & (first[:, 0] <= x1) & (first[:, 1] >= y0) & (first[:, 1] <= y1)
+        inside, lost = ~outside(first, box), outside(later, box)
         legend = ", legend to name=figfourlegend, legend columns=3" if k == len(panels) - 1 else ""
         L.append(rf"\nextgroupplot[title={{({'ab'[k]}) Module {m}}}{legend}]")
-        L.append(r"\addplot[only marks, mark=*, mark size=0.55pt, color=black!38, legend image post style={mark size=1.5pt}] coordinates "
-                 rf"{{{' '.join(f'({_n(a)},{_n(b)})' for a, b in first[inside]) or '(0,0)'}}};")
+        if inside.any():
+            L.append(rf"\addplot[{grey}, legend image post style={{mark size=1.5pt}}] coordinates "
+                     rf"{{{' '.join(f'({_n(a)},{_n(b)})' for a, b in first[inside])}}};")
+        else:                                                # 그릴 점이 없으면 범례의 자리만 둔다
+            L.append(rf"\addlegendimage{{{grey}, mark size=1.5pt}}")
         L.append(r"\addplot[only marks, mark=*, mark size=0.55pt, color=black, legend image post style={mark size=1.5pt}] coordinates "
                  rf"{{{' '.join(f'({_n(a)},{_n(b)})' for a, b in later)}}};")
         L.append(r"\addplot[only marks, mark=+, mark size=3.2pt, line width=1pt, color=rule] coordinates {(0,0)};")
         if k == len(panels) - 1:
-            L.append(r"\legend{First hour, Second and third hours, Position before transmission}")
+            L.append(rf"\legend{{First hour (every {step_first} s), Second and third hours (every {step_later} s), "
+                     r"Position before transmission (origin)}")
+        notes = []
         if not inside.all():
-            L.append(rf"\node[anchor=south west, font=\scriptsize, black!60, inner sep=2pt] at (rel axis cs:0.02,0.01) "
-                     rf"{{{int((~inside).sum())} of {int(inside.size)} first-hour points lie outside}};")
+            notes.append(f"{int((~inside).sum())} of {int(inside.size)} first-hour points lie outside")
+        if lost.any():
+            notes.append(f"{int(lost.sum())} of {int(lost.size)} later points lie outside")
+        if notes:
+            L.append(rf"\node[anchor=south west, align=left, font=\scriptsize, black!60, inner sep=2pt] at (rel axis cs:0.02,0.01) "
+                     rf"{{{(chr(92) * 2).join(notes)}}};")
     L += [r"\end{groupplot}",
           legend_node("figfourlegend", r"$(group c1r1.south)!0.5!(group c2r1.south)+(0,-9.5mm)$"),
+          r"\node[anchor=north, font=\scriptsize, black!60] at ($(group c1r1.south)!0.5!(group c2r1.south)+(0,-14.5mm)$) "
+          rf"{{{CREDIT_LINE}}};",
           r"\end{tikzpicture}", r"\end{document}", ""]
     return "\n".join(L)
 
@@ -301,6 +325,11 @@ def header(name):
     if name in CREDIT:
         lines.append("% " + CREDIT[name])
     return "\n".join(lines) + "\n"
+
+
+def stale_pdf(out_dir, name):
+    """다시 만들지 않은 figN.pdf가 폴더에 남아 있는가."""
+    return os.path.exists(os.path.join(out_dir, name + ".pdf"))
 
 
 def build(out_dir, name, tectonic):
@@ -327,15 +356,20 @@ def main(argv=None):
     if a.record:
         import spoof_replay as sr
         rec = sr.load_record(a.record)
-        figs["fig4"] = fig4(track_panels(rec, sr.QUIET, sr.ONSET))
+        figs["fig4"] = fig4(track_panels(rec, sr.QUIET, sr.ONSET, step_first=STEP_FIRST, step_later=STEP_LATER),
+                            step_first=STEP_FIRST, step_later=STEP_LATER)
     tectonic = None if a.no_build else (shutil.which("tectonic") or ("/opt/homebrew/bin/tectonic" if os.path.exists("/opt/homebrew/bin/tectonic") else None))
     for name, tex in figs.items():
         with open(os.path.join(a.out, name + ".tex"), "w", encoding="ascii") as f:
             f.write(header(name) + tex)
         built = build(a.out, name, tectonic)
         print(f"{name}: {'tex와 pdf' if built else 'tex'}를 썼습니다")
+        if not built and stale_pdf(a.out, name):
+            print(f"  경고: {name}.pdf는 다시 만들지 않았습니다. 폴더의 PDF는 예전 것일 수 있습니다")
     if not a.record:
         print("fig4: --record가 없어 건너뛰었습니다")
+        if stale_pdf(a.out, "fig4"):
+            print("  경고: fig4.tex와 fig4.pdf는 그대로 두었습니다. 예전 것일 수 있습니다")
     return 0
 
 
