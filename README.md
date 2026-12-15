@@ -142,7 +142,7 @@ SPOOFGUARD_E2E_API=http://127.0.0.1:8791 npx playwright test api.spec   # + 떠 
 | `python/tools/manoeuvre_gate.py` | 변침과 변속 구간을 따로 다루는 규칙을 실측 열두 항해로 잰다: 자이로와 속력계로 만든 변침 표시, 그동안 누적을 멈추거나 끝날 때 탐지기를 다시 시작하는 규칙, 오경보 수를 맞춘 비교와 다른 항해로 고른 임계값, 변침에 맞춰 시작하는 위조 |
 | `python/tools/gate_check.py` | 변침 구간에서 탐지기가 쉬는 동안의 위치 검사를 실측 열두 항해로 잰다: 표시가 켜진 동안 GNSS 이동을 추측항법과 견주는 검사, 재획득 검사의 허용값과 다른 항해로 고른 허용 속도, 변침에 맞춰 시작하는 위조 |
 | `python/tools/spoof_replay.py` | 실제로 송신된 느린 위조(Jammertest 2025)를 받은 수신기의 위치 기록을 실측 열두 항해에 얹어 직선 드리프트 모형과 견준다: 기록의 속도와 잡음, 굽은 궤적과 수신기 거동의 효과, 위조가 시작되는 순간, 탐지기 넷 |
-| `python/tools/takeover_replay.py` | 실제 위조 시험(JammerTest 2024)에서 서 있는 수신기가 뜀 없이 끌려간 구간 셋을 재고 실측 열두 항해에 얹는다: 끌린 길이와 속도, 같은 평균 속도의 직선과 떨림을 뺀 꺾은선과의 비교, 끌려가는 동안의 탐지율, 탐지기 넷 |
+| `python/tools/takeover_replay.py` | 실제 위조 시험(JammerTest 2024)에서 서 있는 수신기가 뜀 없이 끌려간 구간 셋을 재고 실측 열두 항해에 얹는다: 끌린 길이와 속도, 끝점이 같은 직선과 떨림을 뺀 꺾은선과의 비교, 끌려가는 동안의 탐지율, 탐지기 넷 |
 | `python/tools/paper_figures.py` | 원고의 그림 네 개를 결과 파일에서 만든다: 모의 탐지율 곡선, 해역별 실측 탐지율, 항해별 오경보율, 기록된 위조 궤적. pgfplots 소스를 `paper/figures/`에 쓰고 tectonic으로 PDF를 만든다 |
 | `python/tools/scs_nav.py`, `real_validate.py`, `real_pool.py` | 실측 항해 기록: NOAA SCS 원자료를 1 Hz 트랙으로 바꾸고, 실측 창의 오경보와 합성 위조 탐지율을 재고, 해역 종류별로 모은다 |
 | `python/spoofguard/ml.py`, `ml_model.json` | ML 탐지기: 60 s 창 특징, 데이터셋, numpy 로지스틱 회귀 학습·추론, 가중치 JSON(서버 DB에 버전으로 등록) |

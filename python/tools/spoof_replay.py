@@ -81,7 +81,7 @@ ONSET = 3600                     # 17:00:00
 STEADY = {1: (8250, 14400), 2: (7260, 14400)}   # 18:17:30~20:00, 18:01:00~20:00
 MAX_FILL = 5                     # s, 이보다 긴 빈 값은 메우지 않는다
 OFFSET_SEED = 20261215           # 기록에서 시작 초를 뽑는 씨앗
-STEP_FLOOR = 20.0                # m, 이보다 큰 1초 변위를 뜀으로 센다
+STEP_FLOOR = 20.0                # m, 이 값 이상인 1초 변위를 뜀으로 센다
 SHAPES = ("ramp", "arc", "rec1", "rec2", "onset")
 KINDS = ("rule", "cusum", "fused", "ml")
 PROFILES = ("random", "channel")
@@ -506,7 +506,7 @@ def report_md(res):
     if all("onsetStep" in res["kinds"][k] for k in KINDS):
         floor = res["kinds"][KINDS[0]]["onsetStep"]["floor"]
         L += [f"### 시작 구간의 뜀과 경보\n",
-              f"뜀은 {_f(floor, 0)} m를 넘는 1초 변위다. 뒤의 세 칸은 뜀이 끝난 뒤의 경보를 센다.\n",
+              f"뜀은 {_f(floor, 0)} m 이상인 1초 변위다. 뒤의 세 칸은 뜀이 끝난 초와 그 뒤의 경보를 센다.\n",
               "| 탐지기 | 뜀이 든 창 | 탐지 | 그 가운데 뜀이 든 창 | 뜀 뒤의 경보 | 뜀 뒤 10초 안 | 뜀부터 경보까지(s, 중앙값) |",
               "|---|---|---|---|---|---|---|"]
         for k in KINDS:

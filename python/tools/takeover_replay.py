@@ -12,12 +12,16 @@
   1. 구간의 거동을 잰다: 끌린 길이와 속도, 가장 큰 1초 변위, 수신기가 보고한 정확도, 위성 수.
   2. 기록된 위치와 속도 0을 탐지기 넷에 그대로 준다(서 있는 수신기).
   3. 구간의 변위를 실측 열두 항해의 창에 얹는다. 창, 위조 시작, 방향은 spoof_replay.py와 같다.
-     세 모양을 견준다. 탐지는 끌린 구간이 끝나기 전의 경보만 센다.
-       line   같은 평균 속도의 직선 드리프트(지금의 주입 모형)
-       knots  기록을 30초마다 짚어 곧게 이은 꺾은선(속도 변화는 남고 1초 떨림은 없다)
+     세 모양을 견준다. 탐지는 끌린 구간이 끝나기 전의 경보만 센다(창이 먼저 끝나면 창 끝까지).
+       line   끝점이 같은 직선 드리프트(지금의 주입 모형)
+       knots  기록을 30초마다 짚어 곧게 이은 꺾은선(30초보다 느린 속도와 방향의 변화는 남고 1초 떨림은 없다)
        rec    기록 그대로
 
 끌린 구간의 끝(span)은 첫 뜀이나 위치를 잃은 때보다 앞에서 변위가 가장 큰 초다.
+
+변위의 기준은 둘이다. 수신기의 오차(net, perMinute, 경보 때의 변위)는 시작 앞 QUIET초의 중앙값에서 잰다.
+항해에 얹는 변위는 시작 초의 위치에서 잰다(replayNet, replaySpeed, replayBearing). 위조가 시작될 때 얹는 변위가
+0이어야 하기 때문이다. 직선의 속도와 방향, 기록을 돌리는 각은 뒤의 것을 쓴다.
 """
 import argparse
 import csv
@@ -44,7 +48,7 @@ SCHEMA = "spoofguard.takeover-replay/1"
 LENGTH = sr.LENGTH
 LEAD = 300                       # s, 서 있는 기록에서 위조 앞에 두는 조용한 구간. 기록이 짧으면 있는 만큼만 쓴다
 QUIET = 60                       # s, 참 위치를 재는 구간(위조 바로 앞)
-STEP_FLOOR = sr.STEP_FLOOR       # m, 이보다 큰 1초 변위를 뜀으로 센다
+STEP_FLOOR = sr.STEP_FLOOR       # m, 이 값 이상인 1초 변위를 뜀으로 센다
 MAX_FILL = sr.MAX_FILL           # s, 이보다 긴 끊김은 잇지 않는다
 KNOT = 30                        # s, 떨림을 뺀 꺾은선의 마디 간격
 KNOT_HALF = 2                    # s, 마디의 값은 앞뒤 이만큼의 중앙값이다(처음과 끝의 마디는 그 초의 값)
@@ -52,13 +56,15 @@ SHAPES = ("line", "knots", "rec")
 KINDS = sr.KINDS
 PROFILES = sr.PROFILES
 # 시각은 파일의 real_time이다(수신기의 GPS 시각). 구간의 시작은 위성 수가 줄고 보고 정확도가 나빠지기 시작한 때다.
+# 재밍: 2.3.15와 2.3.10은 scenario.json의 설명이 재밍이 없다고 적고, 같은 파일의 시험 로그는 그 구간을
+# "Initial jamming"이라고 적는다. 어느 쪽이 맞는지 확인하지 못했다. 2.1.1은 설명과 로그가 모두 재밍을 적는다.
 SEGMENTS = (
     {"id": "heli", "test": "2.3.15", "folder": "2.3.15,2.3.12", "onset": "14:57:35",
-     "what": "가상 비행, GPS와 Galileo의 모든 대역, 방해 전파 없음"},
+     "what": "가상 비행, GPS와 Galileo의 모든 대역, 재밍 여부는 설명과 로그가 다름"},
     {"id": "drive", "test": "2.3.10", "folder": "2.3.10,2.3.11", "onset": "13:55:35",
-     "what": "가상 주행, GPS와 Galileo의 모든 대역, 방해 전파 없음"},
+     "what": "가상 주행, GPS와 Galileo의 모든 대역, 재밍 여부는 설명과 로그가 다름"},
     {"id": "ramp", "test": "2.1.1", "folder": "2.1.1", "onset": "07:31:05",
-     "what": "큰 위치와 시각 뜀, 출력을 서서히 올림"},
+     "what": "큰 위치와 시각 뜀, 약한 재밍과 함께 출력을 서서히 올림"},
 )
 
 
@@ -166,6 +172,8 @@ def find_span(seg, floor=STEP_FLOOR):
     """(끌린 구간의 길이 초, 끝난 까닭, 끝의 초). 끝은 첫 뜀이나 위치를 잃은 때다(없으면 기록의 끝)."""
     lead = seg["lead"]
     (e, n), valid = held(seg), seg["valid"][lead:]
+    if not valid[0]:
+        raise SystemExit("시작 초에 위치가 없습니다. 얹는 변위의 기준이 없어 구간을 쓸 수 없습니다")
     step = np.hypot(np.diff(e), np.diff(n))
     jump = np.flatnonzero(step >= floor)
     lost = np.flatnonzero(~valid[1:])
@@ -173,8 +181,10 @@ def find_span(seg, floor=STEP_FLOOR):
     end_lost = int(lost[0]) + 1 if lost.size else e.size
     end = min(end_jump, end_lost)
     why = None if end == e.size else ("lost" if end_lost <= end_jump else "jump")
-    d = np.hypot(e[:end], n[:end])
-    return int(np.argmax(d)), why, end
+    span = int(np.argmax(np.hypot(e[:end], n[:end])))
+    if span == 0:
+        raise SystemExit("끌린 구간의 길이가 0입니다. 시작 시각을 다시 고르십시오")
+    return span, why, end
 
 
 def describe_segment(seg, floor=STEP_FLOOR):
@@ -185,10 +195,13 @@ def describe_segment(seg, floor=STEP_FLOOR):
     step = np.hypot(np.diff(e[:span + 1]), np.diff(n[:span + 1]))
     last = min(60, span)
     after = np.hypot(e[min(end + 30, e.size - 1)], n[min(end + 30, e.size - 1)]) if why else None
+    re, rn = e[span] - e[0], n[span] - n[0]                  # 얹는 변위: 시작 초의 위치에서 잰다
     return {"lead": lead, "span": span, "endWhy": why, "end": None if why is None else end,
-            "net": float(d[span]), "meanSpeed": float(d[span] / span) if span else None,
-            "path": float(step.sum()), "lastMinuteSpeed": float((d[span] - d[span - last]) / last) if last else None,
+            "net": float(d[span]), "meanSpeed": float(d[span] / span),
+            "path": float(step.sum()), "lastMinuteRate": float((d[span] - d[span - last]) / last),
             "bearing": float(np.degrees(np.arctan2(e[span], n[span])) % 360.0),
+            "replayNet": float(np.hypot(re, rn)), "replaySpeed": float(np.hypot(re, rn) / span),
+            "replayBearing": float(np.degrees(np.arctan2(re, rn)) % 360.0),
             "maxStep": float(step.max()) if step.size else 0.0,
             "afterEnd": None if after is None else float(after),
             "haccBefore": float(np.nanmedian(seg["hacc"][lead - QUIET:lead])), "haccMax": float(np.nanmax(seg["hacc"][lead:lead + span + 1])),
@@ -211,7 +224,10 @@ def static_run(seg, profile):
 # --- 실측 항해에 얹기 --------------------------------------------------------------------------------------
 
 def knot_path(e, n, span, knot=KNOT, half=KNOT_HALF):
-    """끌린 구간을 knot초마다 짚어 곧게 이은 변위. span 뒤는 기록 그대로다. 시작은 0이다."""
+    """끌린 구간을 knot초마다 짚어 곧게 이은 변위. span 뒤는 기록 그대로다. 시작은 0이다.
+
+    가운데 마디의 값은 그 초 앞뒤 half초의 좌표별 중앙값이다. 처음과 끝의 마디는 그 초의 값이다.
+    """
     ks = sorted(set(range(0, span, knot)) | {span})
     def at(v, k):
         h = min(half, k, span - k)                           # 양쪽이 같은 창. 처음과 끝의 마디는 그 초의 값이다
@@ -224,15 +240,15 @@ def knot_path(e, n, span, knot=KNOT, half=KNOT_HALF):
 
 
 def shapes(length, start, ang, segs, desc):
-    """구간마다 세 모양(SHAPES). 반환: 이름 → (N, L, 2)."""
+    """구간마다 세 모양(SHAPES). 반환: 이름 → (N, L, 2). 직선과 기록은 위조 시작 뒤 span초에 같은 점에 있다(300 m 한도 안에서)."""
     tau = np.maximum(np.arange(length)[None, :] - start[:, None], 0)
     unit = np.stack([np.sin(ang), np.cos(ang)], axis=-1)[:, None, :]
     zero = np.zeros(start.size, dtype=int)
     out = {}
     for sid, seg in segs.items():
         e, n = seg["e"][seg["lead"]:], seg["n"][seg["lead"]:]
-        brg = np.radians(desc[sid]["bearing"])
-        out[f"line:{sid}"] = np.minimum(rv.CAP, desc[sid]["meanSpeed"] * tau)[..., None] * unit
+        brg = np.radians(desc[sid]["replayBearing"])
+        out[f"line:{sid}"] = np.minimum(rv.CAP, desc[sid]["replaySpeed"] * tau)[..., None] * unit
         out[f"knots:{sid}"] = sr.replay_shape(length, start, *knot_path(e, n, desc[sid]["span"]), zero, ang - brg)
         out[f"rec:{sid}"] = sr.replay_shape(length, start, e, n, zero, ang - brg)
     return out
@@ -324,17 +340,20 @@ def report_md(res):
          f"- 만든 때: {res['created']} ({res['seconds']:.0f} s)",
          "- 자료: Sayyaf, Ortiz, Renaudin, JammerTest 2024(Zenodo 10.5281/zenodo.15911589), 서 있는 u-blox 수신기의 NAV-PVT",
          f"- 창: {res['length']} s, {res['stride']} s마다. " + ", ".join(f"{ZN[z]} {n}개" for z, n in res["windows"].items()),
-         f"- 뜀: {_f(res['stepFloor'], 0)} m를 넘는 1초 변위. 재표집: {res['bootstrap']}번\n",
+         f"- 뜀: {_f(res['stepFloor'], 0)} m 이상인 1초 변위. 재표집: {res['bootstrap']}번\n",
          "## 1. 끌린 구간\n",
          "시작은 파일의 시각이다. 끌린 구간은 시작부터, 첫 뜀이나 위치를 잃은 때보다 앞에서 변위가 가장 큰 초까지다. "
          f"{MAX_FILL}초 이하의 끊김은 앞뒤 값으로 잇고, 더 긴 끊김은 탐지기에 GNSS가 끊긴 것으로 준다.\n",
-         "| 구간 | 시험 | 시작 | 길이(s) | 끝난 까닭 | 변위(m) | 평균 속도(m/s) | 마지막 1분의 속도(m/s) | 가장 큰 1초 변위(m) | 보고 정확도(m, 앞 → 최대) | 위성 수(앞 → 최소) | 끝난 뒤 30초의 변위(m) |",
-         "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+         "| 구간 | 시험 | 시작 | 길이(s) | 끝난 까닭 | 변위(m) | 평균 속도(m/s) | 마지막 1분의 변위 증가(m/s) | 지나간 길이(m) | 가장 큰 1초 변위(m) | 보고 정확도(m, 앞 → 최대) | 위성 수(앞 → 최소) | 끝난 뒤 30초의 변위(m) |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for s in segs:
         L.append(f"| {s['id']} | {s['test']} ({s['what']}) | {s['onset']} | {s['span']} | {WHY[s['endWhy']]} | {_f(s['net'], 1)} | "
-                 f"{_f(s['meanSpeed'], 3)} | {_f(s['lastMinuteSpeed'], 3)} | {_f(s['maxStep'], 1)} | "
+                 f"{_f(s['meanSpeed'], 3)} | {_f(s['lastMinuteRate'], 3)} | {_f(s['path'], 1)} | {_f(s['maxStep'], 2)} | "
                  f"{_f(s['haccBefore'])} → {_f(s['haccMax'])} | {_f(s['nsvBefore'], 0)} → {_f(s['nsvMin'], 0)} | {_f(s['afterEnd'], 0)} |")
     L += ["", "1분마다의 변위(m): " + ". ".join(f"{s['id']} " + ", ".join(_f(v, 0) for v in s["perMinute"]) for s in segs) + ".\n",
+          "위의 변위는 시작 앞 60초의 중앙값에서 잰다. 항해에 얹는 변위는 시작 초의 위치에서 잰다: "
+          + ". ".join(f"{s['id']} {_f(s['replayNet'], 2)} m({_f(s['replaySpeed'], 3)} m/s, 방위 {_f(s['replayBearing'], 1)}도)" for s in segs)
+          + ". 직선의 속도와 방향은 이 값이다.\n",
           "## 2. 서 있는 기록에 그대로 돌리기\n",
           "칸은 첫 경보(시작부터의 초)와 그때의 변위(m)다. 음수는 시작보다 앞선 경보다.\n",
           "| 프로필 | 구간 | 앞의 조용한 구간(s) | 끌린 길이(s) | " + " | ".join(KN[k] for k in KINDS) + " |",
@@ -348,8 +367,12 @@ def report_md(res):
                              else f"{c['alarm']} s, {_f(c['error'], 0)} m" + (" (재획득 검사)" if c["reacq"] else ""))
             L.append(f"| {p} | {s['id']} | {s['lead']} | {s['span']} | " + " | ".join(cells) + " |")
     L += ["", "## 3. 열두 항해에 얹기\n",
-          "제때 탐지는 위조가 시작된 뒤 끌린 길이 안에 난 첫 경보다. 직선은 같은 평균 속도의 직선 드리프트다. "
-          f"꺾은선은 기록을 {res['knot']}초마다 짚어 곧게 이은 것이다. 괄호는 직선과의 차(%p)의 95% 구간이다.\n"]
+          "제때 탐지는 위조 시작부터 끌린 길이 안에 난 첫 경보다. 창이 먼저 끝나면 창 끝까지다. "
+          "끌린 길이가 창 안에 다 들어온 창: "
+          + ", ".join(f"{s['id']} {res['replay'][KINDS[0]]['segments'][s['id']]['all']['spanInside']}개" for s in segs)
+          + f"(전체 {res['windows']['all']}개). 직선은 끌린 구간의 끝에서 기록과 같은 점에 있는 직선 드리프트다. "
+          f"꺾은선은 기록을 {res['knot']}초마다 짚어 곧게 이은 것이다(가운데 마디는 앞뒤 {KNOT_HALF}초의 좌표별 중앙값). "
+          "괄호는 직선과의 차(%p)의 95% 구간이다.\n"]
     for z in ("all", "open", "harbor", "channel"):
         L += [f"### {ZN[z]}\n", "| 구간 | 모양 | " + " | ".join(KN[k] for k in KINDS) + " |", "|---|---|" + "---|" * len(KINDS),
               "| | 오경보(위조 없음) | " + " | ".join(fs._pcn(res["replay"][k]["falseAlarm"][z]) for k in KINDS) + " |"]
@@ -362,7 +385,7 @@ def report_md(res):
                 for name in ("knots", "record"):
                     row[name].append(fs._pcn(c[name]) + (f" ({fs._ci(c[name]['diffCi'])})" if c[name].get("diffCi") else ""))
                 row["recordAny"].append(fs._pcn(c["recordAny"]))
-            L += [f"| {sid} | 직선 {_f(s['meanSpeed'], 2)} m/s, 제때 | " + " | ".join(row["line"]) + " |",
+            L += [f"| {sid} | 직선 {_f(s['replaySpeed'], 2)} m/s, 제때 | " + " | ".join(row["line"]) + " |",
                   f"| {sid} | 꺾은선, 제때 | " + " | ".join(row["knots"]) + " |",
                   f"| {sid} | 기록, 제때 | " + " | ".join(row["record"]) + " |",
                   f"| {sid} | 기록, 창 끝까지 | " + " | ".join(row["recordAny"]) + " |"]

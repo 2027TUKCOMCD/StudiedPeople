@@ -142,6 +142,8 @@ def test_span_ends_before_the_first_jump():
     assert d["span"] == 199 and d["endWhy"] == "jump" and d["end"] == 200
     assert d["net"] == pytest.approx(99.5) and d["meanSpeed"] == pytest.approx(0.5)
     assert d["bearing"] == pytest.approx(90.0) and d["maxStep"] == pytest.approx(0.5)
+    assert d["replayNet"] == pytest.approx(99.5) and d["replaySpeed"] == pytest.approx(0.5)
+    assert d["lastMinuteRate"] == pytest.approx(0.5) and d["path"] == pytest.approx(99.5)
     assert d["afterEnd"] > 500.0 and d["perMinute"] == pytest.approx([30.0, 60.0, 90.0])
 
 
@@ -156,6 +158,36 @@ def test_span_ends_when_the_fix_is_lost_or_at_the_largest_displacement():
     back["e"][lead + 180:] = np.linspace(36.0, 0.0, L - 180)   # 되돌아온다
     d = tr.describe_segment(back)
     assert d["endWhy"] is None and d["end"] is None and d["span"] == 180 and d["afterEnd"] is None
+
+
+def test_an_onset_away_from_the_quiet_median_does_not_shift_the_replay():
+    """시작 초의 위치가 앞 60초의 중앙값과 다르면 두 기준의 변위가 다르다. 얹는 모양은 시작 초에서 잰다."""
+    seg = segment(speed=0.2, jump_at=200)
+    lead = seg["lead"]
+    seg["e"][lead - 3:] += 3.0                               # 시작 직전에 동쪽으로 3 m
+    seg["n"][lead - 3:] -= 4.0                               # 남쪽으로 4 m
+    d = tr.describe_segment(seg)
+    span = d["span"]
+    assert span == 199 and d["net"] == pytest.approx(np.hypot(0.2 * 199 + 3.0, 4.0))
+    assert d["replayNet"] == pytest.approx(0.2 * 199) and d["replayBearing"] == pytest.approx(90.0)
+    assert d["bearing"] != pytest.approx(90.0, abs=1.0)
+    start, ang = np.array([100, 150]), np.radians([30.0, 200.0])
+    disp = tr.shapes(L, start, ang, {"x": seg}, {"x": d})
+    for i in range(2):
+        np.testing.assert_allclose(disp["rec:x"][i, start[i]], 0.0, atol=1e-12)
+        np.testing.assert_allclose(disp["rec:x"][i, start[i] + span], disp["line:x"][i, start[i] + span], atol=1e-9)
+        np.testing.assert_allclose(disp["knots:x"][i, start[i] + span], disp["line:x"][i, start[i] + span], atol=1e-9)
+
+
+def test_a_missing_fix_at_the_onset_or_a_zero_span_is_refused():
+    seg = segment(speed=0.2)
+    seg["valid"][seg["lead"]] = False
+    seg["e"][seg["lead"]] = np.nan
+    with pytest.raises(SystemExit):
+        tr.find_span(seg)
+    flat = segment(speed=0.0)
+    with pytest.raises(SystemExit):
+        tr.find_span(flat)
 
 
 def test_knot_path_keeps_the_speed_profile_and_drops_the_jitter():
@@ -220,7 +252,8 @@ def test_report_has_the_three_tables():
     seg = segment(speed=1.0, jump_at=250, noise=0.1, seed=1)
     desc = tr.describe_segment(seg)
     share = {"n": 4, "k": 2, "rate": 0.5, "ci": [0.25, 0.75], "diffCi": [-0.1, 0.3]}
-    zones = {z: {"line": share, "knots": share, "record": share, "recordAny": share} for z in ("all", "open", "harbor", "channel")}
+    zones = {z: {"line": share, "knots": share, "record": share, "recordAny": share, "spanInside": 3}
+             for z in ("all", "open", "harbor", "channel")}
     res = {"created": "now", "seconds": 1.0, "length": L, "stride": 270, "stepFloor": 20.0, "knot": 30, "bootstrap": 20,
            "windows": {"all": 4, "open": 2, "harbor": 1, "channel": 1},
            "segments": [{"id": "heli", "test": "2.3.15", "onset": "14:57:35", "what": "가상 비행", **desc}],
@@ -228,6 +261,8 @@ def test_report_has_the_three_tables():
            "replay": {k: {"falseAlarm": {z: share for z in zones}, "segments": {"heli": zones}} for k in tr.KINDS}}
     md = tr.report_md(res)
     assert "## 1. 끌린 구간" in md and "## 2. 서 있는 기록에 그대로 돌리기" in md and "## 3. 열두 항해에 얹기" in md
+    assert "20 m 이상인 1초 변위" in md and "끌린 길이가 창 안에 다 들어온 창: heli 3개(전체 4개)" in md
+    assert "항해에 얹는 변위는 시작 초의 위치에서 잰다: heli " in md
     assert "| heli | 2.3.15 (가상 비행) | 14:57:35 | 249 | 뜀 |" in md
     assert md.count("185 s, 66 m") == 8 and md.count("| heli | 꺾은선, 제때 |") == 4
     for z in ("전체", "넓은 바다", "항만 접근", "좁은 수로"):
