@@ -64,6 +64,14 @@
 - PR 본문에 관련 이슈를 태그합니다. (예: `#1`)
 - 이슈와 PR의 Assignees에 본인을 지정합니다.
 
+### `develop`에서 `main`으로 올리기
+
+- 팀장이 중간 시연 전 등 확인된 버전이 필요할 때 올립니다.
+- 올리기 전에 `develop`을 pull받아 실행하고 문제가 없는지 확인합니다.
+- `base: main`, `compare: develop`으로 PR을 만들어 merge합니다.
+- merge 방식은 `Create a merge commit`을 사용합니다.
+- merge한 후에도 `develop`은 삭제하지 않고 계속 사용합니다.
+
 ## 6. 주의 사항
 
 - `.env`, API 키, 비밀번호는 커밋하지 않습니다.
