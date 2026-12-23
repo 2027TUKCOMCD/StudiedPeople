@@ -1,0 +1,253 @@
+{
+ "schema": "spoofguard.log/2",
+ "meta": {
+  "scenario": "edge",
+  "scenarioLabel": "따옴표, 쉼표 \"검사\"",
+  "dt": 1,
+  "duration": 2,
+  "targets": [
+   {
+    "id": "A,\"1\"",
+    "name": "이상한 id"
+   }
+  ]
+ },
+ "runs": {
+  "off": {
+   "frames": [
+    {
+     "t": 0.0,
+     "own": {
+      "x": 0.0,
+      "y": 0.0,
+      "hdg": 359.99,
+      "sog": 9007199254740992.0
+     },
+     "gps": {
+      "x": 0.0,
+      "y": 0.0
+     },
+     "est": {
+      "x": 0.0,
+      "y": 0.0
+     },
+     "targets": [
+      {
+       "id": "A,\"1\"",
+       "x": 5.0,
+       "y": 5.0,
+       "hdg": 0.0,
+       "sog": 0.0,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 1e-07,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "m": {
+      "range": 7.07,
+      "nearestId": "A,\"1\"",
+      "xte": -0.0
+     },
+     "after": false
+    },
+    {
+     "t": 1.0,
+     "own": {
+      "x": 0.0,
+      "y": 1.0,
+      "hdg": 359.99,
+      "sog": 9007199254740992.0
+     },
+     "gps": {
+      "x": 0.0,
+      "y": 1.0
+     },
+     "est": {
+      "x": 0.0,
+      "y": 1.0
+     },
+     "targets": [
+      {
+       "id": "A,\"1\"",
+       "x": 5.0,
+       "y": 5.0,
+       "hdg": 0.0,
+       "sog": 0.0,
+       "valid": false
+      }
+     ],
+     "det": {
+      "residual": 1.2345678901234568e+20,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "m": {
+      "range": null,
+      "nearestId": null,
+      "xte": 1e-06
+     },
+     "after": false
+    },
+    {
+     "t": 2.0,
+     "own": {
+      "x": 0.0,
+      "y": 2.0,
+      "hdg": 359.99,
+      "sog": 9007199254740992.0
+     },
+     "gps": {
+      "x": 0.0,
+      "y": 2.0
+     },
+     "est": {
+      "x": 0.0,
+      "y": 2.0
+     },
+     "targets": [
+      {
+       "id": "A,\"1\"",
+       "x": 5.0,
+       "y": 5.0,
+       "hdg": 0.0,
+       "sog": 0.0,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 1e+21,
+      "alarm": true,
+      "nav": "dr"
+     },
+     "m": {
+      "range": 7.07,
+      "nearestId": "A,\"1\"",
+      "xte": 12.0
+     },
+     "after": false
+    }
+   ]
+  },
+  "on": {
+   "frames": [
+    {
+     "t": 0.0,
+     "own": {
+      "x": 0.0,
+      "y": 0.0,
+      "hdg": 359.99,
+      "sog": 9007199254740992.0
+     },
+     "gps": {
+      "x": 0.0,
+      "y": 0.0
+     },
+     "est": {
+      "x": 0.0,
+      "y": 0.0
+     },
+     "targets": [
+      {
+       "id": "A,\"1\"",
+       "x": 5.0,
+       "y": 5.0,
+       "hdg": 0.0,
+       "sog": 0.0,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 1e-07,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "m": {
+      "range": 7.07,
+      "nearestId": "A,\"1\"",
+      "xte": -0.0
+     },
+     "after": false
+    },
+    {
+     "t": 1.0,
+     "own": {
+      "x": 0.0,
+      "y": 1.0,
+      "hdg": 359.99,
+      "sog": 9007199254740992.0
+     },
+     "gps": {
+      "x": 0.0,
+      "y": 1.0
+     },
+     "est": {
+      "x": 0.0,
+      "y": 1.0
+     },
+     "targets": [
+      {
+       "id": "A,\"1\"",
+       "x": 5.0,
+       "y": 5.0,
+       "hdg": 0.0,
+       "sog": 0.0,
+       "valid": false
+      }
+     ],
+     "det": {
+      "residual": 1.2345678901234568e+20,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "m": {
+      "range": null,
+      "nearestId": null,
+      "xte": 1e-06
+     },
+     "after": false
+    },
+    {
+     "t": 2.0,
+     "own": {
+      "x": 0.0,
+      "y": 2.0,
+      "hdg": 359.99,
+      "sog": 9007199254740992.0
+     },
+     "gps": {
+      "x": 0.0,
+      "y": 2.0
+     },
+     "est": {
+      "x": 0.0,
+      "y": 2.0
+     },
+     "targets": [
+      {
+       "id": "A,\"1\"",
+       "x": 5.0,
+       "y": 5.0,
+       "hdg": 0.0,
+       "sog": 0.0,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 1e+21,
+      "alarm": true,
+      "nav": "dr"
+     },
+     "m": {
+      "range": 7.07,
+      "nearestId": "A,\"1\"",
+      "xte": 12.0
+     },
+     "after": false
+    }
+   ]
+  }
+ }
+}

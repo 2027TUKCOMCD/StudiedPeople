@@ -1,0 +1,24 @@
+# 이미지에 넣지 않는 것: 개발 환경, 테스트 결과, 문서
+.venv
+node_modules
+**/__pycache__
+**/*.pyc
+.pytest_cache
+python/.pytest_cache
+tests
+docs
+python/tests
+python/experiments
+results
+*.md
+package.json
+package-lock.json
+playwright.config.mjs
+.claude
+.git
+relay
+secrets
+scripts
+compose*.yaml
+# DMA 원자료로 만든 샘플: 이용 조건이 확인될 때까지 이미지에 넣지 않는다
+python/spoofguard/samples/oresund_*.csv

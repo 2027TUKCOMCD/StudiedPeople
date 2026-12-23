@@ -1,0 +1,1075 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SpoofGuard Sim 리플레이</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
+<style>
+  /* Layout: 두 개의 선교(브리지) 콘솔을 나란히 두고, 아래에 항해기록장치(VDR) 재생 막대를 고정 */
+  :root {
+    --bg: #eef2f3;
+    --surface: #fbfcfc;
+    --sea: #e2ebee;
+    --sky: #f2f5f6;
+    --grid: #cbd8dd;
+    --grid-major: #afc0c7;
+    --ink: #0f1b21;
+    --ink-2: #47575f;
+    --muted: #6f7f86;
+    --line: rgba(15, 27, 33, 0.12);
+    --wash: rgba(15, 27, 33, 0.05);
+    --own: #2a78d6;
+    --gps: #eb6834;
+    --est: #1baf7a;
+    --target: #47575f;
+    --route: #889aa2;
+    --thr-lo: #86b6ef;
+    --thr-hi: #104281;
+    --base: #8d9aa0;
+    --crit: #d03b3b;
+    --crit-ink: #b02e2e;
+    --warn: #fab219;
+    --warn-ink: #855700;
+    --good: #0ca30c;
+    --good-ink: #006300;
+    --avoid: #8457d1;
+    --avoid-ink: #6a3db8;
+    /* 해도(ECDIS 주간): 깊을수록 바탕(--sea)에 가깝고 얕을수록 진한 파랑, 육지는 황토색 */
+    --depth-mid: #d4e5ed;
+    --depth-shallow: #b3d3e4;
+    --depth-danger: #84b6d3;
+    --contour: #8eb0bf;
+    --land: #e5d6ac;
+    --land-edge: #a89464;
+    --rock: #5b5750;
+    --current: #2f8ca1;
+    --hazard: #8f5a24;
+    --font-ui: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+    --font-data: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #081015;
+      --surface: #0f181e;
+      --sea: #0c1a22;
+      --sky: #091318;
+      --grid: #173039;
+      --grid-major: #23434f;
+      --ink: #e4ecef;
+      --ink-2: #a5b4bb;
+      --muted: #73858d;
+      --line: rgba(228, 236, 239, 0.11);
+      --wash: rgba(228, 236, 239, 0.05);
+      --own: #3987e5;
+      --gps: #d95926;
+      --est: #199e70;
+      --target: #a5b4bb;
+      --route: #5f747d;
+      --thr-lo: #1c5cab;
+      --thr-hi: #9ec5f4;
+      --base: #7a8a91;
+      --crit: #d03b3b;
+      --crit-ink: #f08080;
+      --warn: #fab219;
+      --warn-ink: #fab219;
+      --good: #0ca30c;
+      --good-ink: #2fc02f;
+      --avoid: #9a78e6;
+      --avoid-ink: #bba4f3;
+      /* 해도(ECDIS 야간): 깊은 곳은 어둡게, 얕은 곳은 짙은 청록 */
+      --depth-mid: #0f2530;
+      --depth-shallow: #153547;
+      --depth-danger: #1f4d66;
+      --contour: #2a5163;
+      --land: #3b3628;
+      --land-edge: #6e654a;
+      --rock: #8b867b;
+      --current: #4eaabf;
+      --hazard: #d9a167;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #081015;
+    --surface: #0f181e;
+    --sea: #0c1a22;
+    --sky: #091318;
+    --grid: #173039;
+    --grid-major: #23434f;
+    --ink: #e4ecef;
+    --ink-2: #a5b4bb;
+    --muted: #73858d;
+    --line: rgba(228, 236, 239, 0.11);
+    --wash: rgba(228, 236, 239, 0.05);
+    --own: #3987e5;
+    --gps: #d95926;
+    --est: #199e70;
+    --target: #a5b4bb;
+    --route: #5f747d;
+    --thr-lo: #1c5cab;
+    --thr-hi: #9ec5f4;
+    --base: #7a8a91;
+    --crit: #d03b3b;
+    --crit-ink: #f08080;
+    --warn: #fab219;
+    --warn-ink: #fab219;
+    --good: #0ca30c;
+    --good-ink: #2fc02f;
+    --avoid: #9a78e6;
+    --avoid-ink: #bba4f3;
+    /* 해도(ECDIS 야간): 깊은 곳은 어둡게, 얕은 곳은 짙은 청록 */
+    --depth-mid: #0f2530;
+    --depth-shallow: #153547;
+    --depth-danger: #1f4d66;
+    --contour: #2a5163;
+    --land: #3b3628;
+    --land-edge: #6e654a;
+    --rock: #8b867b;
+    --current: #4eaabf;
+    --hazard: #d9a167;
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-ui);
+    font-size: 14px;
+    line-height: 1.5;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 20px 0;
+  }
+  .app { max-width: 1480px; margin: 0 auto; display: grid; gap: 16px; }
+  .num { font-family: var(--font-data); font-variant-numeric: tabular-nums; }
+
+  /* 머리글 */
+  .masthead { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; }
+  .masthead h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
+  .masthead h1 span { color: var(--muted); font-weight: 400; }
+  .masthead > div:first-child { flex: 1 1 320px; min-width: 0; }
+  .masthead p { margin: 2px 0 0; color: var(--ink-2); }
+  .source { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--line); color: var(--ink-2); font-size: 12px; background: var(--surface);
+  }
+  .badge b { font-weight: 500; color: var(--ink); }
+
+  button, .filebtn, select {
+    font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 12px; cursor: pointer; min-height: 32px;
+  }
+  button:hover, .filebtn:hover, select:hover { border-color: var(--muted); }
+  button:focus-visible, .filebtn:focus-within, select:focus-visible, input:focus-visible {
+    outline: 2px solid var(--own); outline-offset: 2px;
+  }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  .filebtn { display: inline-flex; align-items: center; position: relative; }
+  .filebtn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+
+  /* 조작부 */
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: flex-end;
+    padding: 14px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+  }
+  .field { display: grid; gap: 6px; min-width: 0; }
+  .field > .label { font-size: 11px; letter-spacing: 0.06em; color: var(--muted); font-weight: 500; }
+  .field .hint { font-size: 12px; color: var(--muted); }
+  .seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 7px; padding: 2px; gap: 2px; }
+  .seg label { position: relative; }
+  .seg input { position: absolute; opacity: 0; pointer-events: none; }
+  .seg span {
+    display: block; padding: 4px 12px; border-radius: 5px; cursor: pointer; color: var(--ink-2); white-space: nowrap;
+  }
+  .seg input:checked + span { background: var(--ink); color: var(--surface); }
+  .seg input:focus-visible + span { outline: 2px solid var(--own); outline-offset: 1px; }
+  .seg input:disabled + span { opacity: 0.45; cursor: not-allowed; }
+  .rate { display: flex; align-items: center; gap: 10px; }
+  .rate input { width: 150px; accent-color: var(--ink); }
+  .seed { display: flex; align-items: center; gap: 8px; }
+
+  /* 회피 토글 */
+  .switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; min-height: 32px; color: var(--ink-2); }
+  .switch input {
+    appearance: none; -webkit-appearance: none; flex: none; margin: 0; width: 36px; height: 20px; border-radius: 999px;
+    background: var(--grid-major); position: relative; cursor: pointer; transition: background 0.15s;
+  }
+  .switch input::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+    background: var(--surface); transition: transform 0.15s;
+  }
+  .switch input:checked { background: var(--avoid); }
+  .switch input:checked::after { transform: translateX(16px); }
+  .switch input:disabled { opacity: 0.45; cursor: not-allowed; }
+  @media (prefers-reduced-motion: reduce) { .switch input, .switch input::after { transition: none; } }
+
+  /* 실시간 연결 */
+  .live { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+  .live input {
+    font: 12px/1.4 var(--font-data); color: var(--ink); background: var(--surface); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 8px; min-height: 32px; width: 196px; max-width: 100%;
+  }
+  .live input:disabled { opacity: 0.55; }
+  .live-status { font-size: 12px; color: var(--muted); max-width: 34ch; }
+  .live-status[data-state="open"] { color: var(--good-ink); }
+  .live-status[data-state="error"] { color: var(--crit-ink); }
+  .optional { font-weight: 400; color: var(--muted); letter-spacing: 0; margin-left: 4px; }
+  .live-help { font-size: 12px; color: var(--ink-2); max-width: 62ch; }
+  .live-help summary { cursor: pointer; color: var(--muted); }
+  .live-help summary:hover { color: var(--ink-2); }
+  .live-help-body { display: grid; gap: 6px; margin-top: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+  .live-help-body p { margin: 0; line-height: 1.55; }
+  .live-help-body b { color: var(--ink); font-weight: 600; margin-right: 4px; }
+  .live-help-body pre { margin: 0; overflow-x: auto; }
+  .live-help-body code { font-family: var(--font-data); font-size: 11.5px; color: var(--ink); user-select: all; }
+
+  /* 내보내기 메뉴 */
+  .menu { position: relative; font-size: 14px; }
+  .menu > summary {
+    list-style: none; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 5px 12px;
+    border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); cursor: pointer;
+  }
+  .menu > summary::-webkit-details-marker { display: none; }
+  .menu > summary::after {
+    content: ""; width: 6px; height: 6px; margin: 0 2px 3px 2px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted);
+    transform: rotate(45deg);
+  }
+  .menu[open] > summary::after { transform: translateY(3px) rotate(-135deg); }
+  .menu > summary:hover, .menu[open] > summary { border-color: var(--muted); }
+  .menu > summary:focus-visible { outline: 2px solid var(--own); outline-offset: 2px; }
+  .menu-panel {
+    position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: 300px; display: grid; gap: 2px; padding: 6px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+    box-shadow: 0 10px 28px color-mix(in srgb, var(--ink) 14%, transparent);
+  }
+  .menu-panel button { display: grid; gap: 0; text-align: left; border-color: transparent; padding: 6px 10px; }
+  .menu-panel button small { color: var(--muted); font-size: 12px; }
+  .menu-panel button:hover:not(:disabled) { background: var(--wash); border-color: var(--line); }
+  .menu-note { margin: 4px 6px 2px; font-size: 12px; color: var(--ink-2); }
+  .menu-note:empty { display: none; }
+
+  /* 공격자 의도 */
+  .attack-card {
+    display: grid; gap: 8px; padding: 12px 16px; background: var(--surface); border: 1px solid var(--line);
+    border-left: 3px solid var(--gps); border-radius: 10px;
+  }
+  .attack-card[data-vector="ais"] { border-left-color: var(--avoid); }
+  .attack-card[data-vector="jam"] { border-left-color: var(--warn); }
+  .attack-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+  .attack-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  .attack-sub { color: var(--muted); font-size: 13px; }
+  .attack-story { margin: 0; color: var(--ink-2); max-width: 110ch; }
+  .attack-story:empty { display: none; }
+  .attack-facts { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 24px; }
+  @media (max-width: 760px) { .attack-facts { grid-template-columns: minmax(0, 1fr); } }
+  .attack-facts div { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px; font-size: 13px; }
+  .attack-facts dt { color: var(--muted); }
+  .attack-facts dd { margin: 0; color: var(--ink); }
+  .attack-facts dd:empty::before { content: "–"; color: var(--muted); }
+  #attackPreset { max-width: 260px; }
+  .tag.ghost { border-style: dashed; color: var(--avoid-ink); }
+
+  /* 결과 요약 */
+  .summary { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .summary-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+  .summary-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  .summary-head span { color: var(--muted); font-size: 13px; }
+  .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+  table { border-collapse: collapse; width: 100%; min-width: 520px; font: inherit; color: inherit; }
+  th, td { text-align: left; padding: 8px 16px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  tr:last-child td, tr:last-child th { border-bottom: 0; }
+  thead th { font-size: 12px; color: var(--muted); font-weight: 500; letter-spacing: 0.04em; }
+  tbody th { font-weight: 400; color: var(--ink-2); width: 22%; }
+  td small { color: var(--muted); font-size: 12px; margin-left: 6px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px 2px 8px; border-radius: 999px;
+    font-size: 13px; font-weight: 500; border: 1px solid currentColor;
+  }
+  .pill::before { content: attr(data-icon); font-family: var(--font-data); font-weight: 500; }
+  .pill.crit { color: var(--crit-ink); background: color-mix(in srgb, var(--crit) 10%, transparent); }
+  .pill.warn { color: var(--warn-ink); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+  .pill.good { color: var(--good-ink); background: color-mix(in srgb, var(--good) 10%, transparent); }
+  .pill.info { color: var(--ink-2); background: var(--wash); }
+  .pill.avoid { color: var(--avoid-ink); background: color-mix(in srgb, var(--avoid) 12%, transparent); }
+
+  /* 패널 */
+  .panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  @media (max-width: 900px) { .panels { grid-template-columns: minmax(0, 1fr); } }
+  .panel { display: grid; gap: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; min-width: 0; }
+  .panel-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .panel-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
+  .panel-head h3 small { font-weight: 400; color: var(--muted); font-size: 13px; margin-left: 6px; }
+  .head-right { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 8px; }
+  .jump {
+    font-size: 12px; min-height: 28px; padding: 2px 10px; color: var(--crit-ink);
+    border-color: color-mix(in srgb, var(--crit) 45%, transparent);
+  }
+  .jump:hover { border-color: var(--crit); }
+  .viewport { position: relative; height: clamp(280px, 46vh, 520px); background: var(--sky); touch-action: none; }
+  .viewport canvas { display: block; width: 100%; height: 100%; }
+  /* CSS2DRenderer가 라벨마다 z-index를 매기므로, 쌓임 맥락을 따로 만들어 HUD·나침반 아래에 가둔다 */
+  .labels { position: absolute; inset: 0; pointer-events: none; z-index: 0; }
+  .tag {
+    display: inline-flex; align-items: center; gap: 5px; padding: 1px 7px 1px 5px; border-radius: 4px;
+    font: 500 11px/1.5 var(--font-ui); color: var(--ink); background: color-mix(in srgb, var(--surface) 86%, transparent);
+    border: 1px solid var(--line); white-space: nowrap;
+  }
+  .tag.up { transform: translateY(-16px); }
+  .tag.left { transform: translateX(calc(-50% - 14px)); }
+  .tag.right { transform: translateX(calc(50% + 14px)); }
+  .tag i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .tag.event { color: var(--crit-ink); border-color: currentColor; }
+  .tag.near { border-color: var(--ink-2); font-weight: 600; }
+  .tag.hazard { color: var(--hazard); border-color: color-mix(in srgb, var(--hazard) 45%, transparent); }
+  .tag.land { color: var(--ink-2); background: transparent; border-color: transparent; font-weight: 400; }
+  .tag.threat { color: var(--avoid-ink); border-color: currentColor; box-shadow: inset 0 0 0 1px currentColor; }
+  .tag.hit { color: var(--crit-ink); border-color: currentColor; }
+  .tag.avoid { color: var(--avoid-ink); border-color: currentColor; }
+  .tag.impact { flex-direction: column; align-items: flex-start; gap: 0; padding: 3px 8px; }
+  .tag.impact.up { transform: translateY(calc(-50% - 12px)); }
+  .tag.impact b { font-weight: 600; }
+  .tag.impact span { color: var(--ink); font-weight: 400; }
+  .hud {
+    position: absolute; left: 10px; bottom: 10px; display: grid; grid-template-columns: auto auto; gap: 1px 12px;
+    padding: 7px 10px; border-radius: 6px; background: color-mix(in srgb, var(--surface) 88%, transparent);
+    border: 1px solid var(--line); font-size: 11px; line-height: 1.4; pointer-events: none; z-index: 1;
+  }
+  .hud dt { color: var(--muted); }
+  .hud dd { margin: 0; text-align: right; font-family: var(--font-data); font-variant-numeric: tabular-nums; }
+  .compass {
+    position: absolute; right: 10px; top: 10px; width: 38px; height: 38px; border-radius: 50%;
+    border: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 88%, transparent);
+    display: grid; place-items: center; pointer-events: none; z-index: 1;
+  }
+  .compass svg { width: 26px; height: 26px; }
+  .wind {
+    position: absolute; right: 10px; top: 54px; width: 38px; padding: 4px 0 3px; border-radius: 19px;
+    border: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 88%, transparent);
+    display: flex; flex-direction: column; align-items: center; gap: 1px; pointer-events: none;
+    font: 500 10px/1.2 var(--font-data); color: var(--ink-2); z-index: 1;
+  }
+  .wind svg { width: 24px; height: 24px; }
+  .wind[hidden] { display: none; }
+
+  .charts { display: grid; gap: 2px; padding: 8px 12px 10px; border-top: 1px solid var(--line); }
+  .chart-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; }
+  .chart-head .title { color: var(--ink-2); }
+  .chart-head .title small { color: var(--muted); margin-left: 4px; }
+  .chart-head .readout { font-family: var(--font-data); font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
+  .chart-head .readout span { color: var(--muted); margin-right: 6px; }
+  .chart { width: 100%; display: block; cursor: crosshair; touch-action: none; }
+  .chart.residual { height: 96px; }
+  .chart.range { height: 112px; }
+
+  /* 사건 기록 */
+  .events { display: grid; gap: 4px; padding: 6px 12px 12px; border-top: 1px solid var(--line); }
+  .events .chart-head { flex-wrap: wrap; }
+  .event-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; max-height: 172px; overflow-y: auto; font-size: 12px; }
+  .event-list li { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 0 10px; align-items: baseline; padding: 1px 0; }
+  .event-list .time {
+    font: 12px/1.4 var(--font-data); font-variant-numeric: tabular-nums; min-height: 24px; padding: 1px 6px;
+    border-radius: 4px; text-align: right;
+  }
+  .event-list .what { color: var(--ink); min-width: 0; }
+  .event-list .what i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; background: var(--muted); vertical-align: 1px; }
+  .event-list .what small { color: var(--muted); font-size: 12px; margin-left: 6px; }
+  .event-list li.future .what { color: var(--muted); }
+  .event-list li.now .time { border-color: var(--ink); }
+  .event-list [data-kind="crit"] .what i { background: var(--crit); }
+  .event-list [data-kind="crit"]:not(.future) .what b { color: var(--crit-ink); }
+  .event-list [data-kind="warn"] .what i { background: var(--warn); }
+  .event-list [data-kind="avoid"] .what i { background: var(--avoid); }
+  .event-list [data-kind="gps"] .what i { background: var(--gps); }
+  .event-list b { font-weight: 500; }
+  .event-list .empty { color: var(--muted); padding: 2px 0; display: block; }
+
+  /* 범례 */
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12px; color: var(--ink-2); align-items: center; }
+  .legend .key { display: inline-flex; align-items: center; gap: 6px; }
+  .legend svg { width: 22px; height: 10px; flex: none; }
+  .legend .note { color: var(--muted); }
+
+  /* 재생 막대 */
+  .player {
+    position: sticky; bottom: 0; z-index: 5; margin-inline: calc(-1 * max(16px, env(safe-area-inset-left, 0px))) calc(-1 * max(16px, env(safe-area-inset-right, 0px)));
+    padding: 10px max(16px, env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+    background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(6px);
+    border-top: 1px solid var(--line);
+  }
+  .player-inner { max-width: 1480px; margin: 0 auto; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .player .play { min-width: 76px; background: var(--ink); color: var(--surface); border-color: var(--ink); font-weight: 500; }
+  .clock { font-family: var(--font-data); font-variant-numeric: tabular-nums; font-size: 13px; min-width: 128px; }
+  .clock span { color: var(--muted); }
+  .scrub { position: relative; flex: 1 1 260px; min-width: 0; height: 32px; display: flex; align-items: center; }
+  .scrub input { width: 100%; margin: 0; accent-color: var(--ink); position: relative; z-index: 1; }
+  .ticks { position: absolute; left: 8px; right: 8px; top: 0; bottom: 0; pointer-events: none; }
+  .ticks i { position: absolute; top: 3px; width: 2px; height: 7px; border-radius: 1px; transform: translateX(-1px); }
+  .ticks i.bottom { top: auto; bottom: 3px; }
+  .speed { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  .error { color: var(--crit-ink); font-size: 13px; }
+  footer { color: var(--muted); font-size: 12px; padding-bottom: 8px; }
+
+  /* 엔진 상태 */
+  .badge .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+  .badge[data-state="ready"] .dot { background: var(--good); }
+  .badge[data-state="loading"] .dot { background: var(--warn); }
+  .badge[data-state="fallback"] .dot { background: var(--muted); }
+
+  /* 탐지 한계 곡선 */
+  .curve { display: grid; gap: 8px; }
+  .curve-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 24px; }
+  .fact { display: grid; gap: 2px; min-width: 0; }
+  .fact .label { font-size: 12px; color: var(--muted); }
+  .fact .value { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
+  .fact .value small { font-size: 13px; font-weight: 400; color: var(--ink-2); margin-left: 6px; }
+  .fact .sub { font-size: 12px; color: var(--ink-2); }
+  .curve-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; }
+  @media (max-width: 900px) { .curve-grid { grid-template-columns: minmax(0, 1fr); } }
+  .curve-grid figure { margin: 0; display: grid; gap: 4px; min-width: 0; }
+  .curve-grid .chart-head .title { color: var(--ink); font-weight: 500; }
+  .rate-chart { width: 100%; height: 200px; display: block; cursor: pointer; }
+  .curve-grid .chart-head { flex-wrap: wrap; }
+  .curve-grid .readout { white-space: normal; }
+  .keys { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--ink-2); }
+  .keys span { display: inline-flex; align-items: center; gap: 6px; }
+  .keys i { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+  .curve-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font-size: 12px; color: var(--muted); }
+  .curve-foot label { display: inline-flex; align-items: center; gap: 6px; }
+  details { font-size: 13px; }
+  details summary { cursor: pointer; color: var(--ink-2); }
+  details .table-wrap { margin-top: 8px; }
+  details td, details th { padding: 6px 12px; font-family: var(--font-data); font-variant-numeric: tabular-nums; font-size: 12px; text-align: right; }
+  details th:first-child, details td:first-child { text-align: left; }
+
+  /* 서버 실험과 통계 (src/lab.js) */
+  .lab { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
+  .lab[hidden], .lab [hidden] { display: none !important; }
+  .lab-lead { margin: -4px 0 0; color: var(--ink-2); max-width: 110ch; }
+  .lab-grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 12px 16px; align-items: start; }
+  @media (max-width: 1000px) { .lab-grid { grid-template-columns: minmax(0, 1fr); } }
+  .lab-card {
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start; min-width: 0;
+    padding: 14px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+  }
+  .lab-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+  .lab-card h3 { margin: 0; font-size: 15px; font-weight: 600; }
+  .lab-card h3 small { font-weight: 400; color: var(--muted); font-size: 13px; margin-left: 8px; }
+  .lab-subhead { margin: 4px 0 -4px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+  .lab-hint { margin: 0; font-size: 12px; color: var(--ink-2); max-width: 90ch; }
+  .lab-muted { color: var(--muted); }
+  p.lab-muted { margin: 0; font-size: 13px; }
+  .lab-warn { color: var(--crit-ink); font-weight: 500; }
+  .lab a { color: var(--own); text-underline-offset: 2px; }
+  .lab-inline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13px; color: var(--ink-2); min-width: 0; max-width: 100%; }
+  .lab select { max-width: 100%; min-width: 0; }
+  .lab input[type="text"], .lab input[type="number"] {
+    font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+    padding: 5px 8px; min-height: 32px; min-width: 0; max-width: 100%;
+  }
+  .lab input[type="number"] { width: 104px; font-family: var(--font-data); font-variant-numeric: tabular-nums; }
+  .lab input[type="text"]:disabled { opacity: 0.5; }
+  .lab input[aria-invalid="true"] { border-color: var(--crit); }
+  #labRates { width: 140px; font-family: var(--font-data); }
+  #labExpName { width: 160px; }
+  .lab-small { min-height: 28px; padding: 2px 10px; font-size: 12px; }
+  .lab-primary { background: var(--ink); color: var(--surface); border-color: var(--ink); font-weight: 500; }
+  .lab-primary:hover:not(:disabled) { border-color: var(--ink); opacity: 0.88; }
+
+  /* 새 작업 */
+  .lab-form-wrap { display: grid; gap: 10px; margin: 0; }
+  .lab-form { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: flex-start; }
+  .lab-form > .lab-hint, .lab-form > .lab-full { flex-basis: 100%; }
+  .lab-grow { flex: 1 1 200px; }
+  .lab-grow input { width: 100%; }
+  .lab-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .lab-chips label { position: relative; }
+  .lab-chips input { position: absolute; opacity: 0; pointer-events: none; }
+  .lab-chips span {
+    display: inline-flex; align-items: center; gap: 7px; padding: 3px 11px 3px 9px; min-height: 30px; border-radius: 999px;
+    border: 1px solid var(--line); color: var(--ink-2); cursor: pointer; font-size: 13px; white-space: nowrap;
+  }
+  .lab-chips span::before {
+    content: ""; flex: none; width: 10px; height: 10px; border-radius: 3px; border: 1.5px solid var(--muted);
+  }
+  .lab-chips span:hover { border-color: var(--muted); }
+  .lab-chips input:checked + span { color: var(--ink); border-color: var(--own); background: color-mix(in srgb, var(--own) 10%, transparent); }
+  .lab-chips input:checked + span::before { background: var(--own); border-color: var(--own); box-shadow: inset 0 0 0 2px var(--surface); }
+  .lab-chips input:focus-visible + span { outline: 2px solid var(--own); outline-offset: 2px; }
+  .lab-submit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding-top: 2px; }
+  .lab-estimate { font-size: 13px; color: var(--ink-2); min-width: 0; }
+  .lab-estimate b { font-weight: 600; color: var(--ink); }
+  .lab-estimate[data-tone="error"], .lab-estimate[data-tone="error"] b { color: var(--crit-ink); }
+  .lab-status { margin: 0; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+  .lab-status:empty { display: none; }
+  .lab-status[data-tone="error"], .lab-note[data-tone="error"] { color: var(--crit-ink); }
+  .lab-status[data-tone="warn"] { color: var(--warn-ink); }
+  .lab-status[data-tone="good"] { color: var(--good-ink); }
+  .lab-note { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--wash); border: 1px solid var(--line); font-size: 13px; color: var(--ink-2); }
+  .lab-note[data-tone="warn"] { border-color: color-mix(in srgb, var(--warn) 50%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--ink); }
+
+  /* 작업 목록 */
+  .lab-jobs { list-style: none; margin: 0; padding: 0; display: grid; border: 1px solid var(--line); border-radius: 8px; max-height: 560px; overflow-y: auto; }
+  .lab-jobs li { display: grid; gap: 4px; padding: 9px 12px; border-bottom: 1px solid var(--line); min-width: 0; transition: background 0.6s; }
+  .lab-jobs li:last-child { border-bottom: 0; }
+  .lab-jobs li.lab-flash { background: color-mix(in srgb, var(--own) 9%, transparent); }
+  .lab-jobs .lab-empty { color: var(--muted); font-size: 13px; }
+  .lab-job-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; }
+  .lab-job-label { font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
+  .lab-job-meta { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .lab-state { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; white-space: nowrap; color: var(--muted); }
+  .lab-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .lab-state[data-status="running"] { color: var(--own); }
+  .lab-state[data-status="done"] { color: var(--good-ink); }
+  .lab-state[data-status="failed"] { color: var(--crit-ink); }
+  .lab-progress { height: 4px; border-radius: 2px; background: var(--wash); overflow: hidden; margin-top: 2px; }
+  .lab-progress i { display: block; height: 100%; width: 0; background: var(--own); border-radius: 2px; transition: width 0.3s; }
+  .lab-job-msg { font: 12px/1.45 var(--font-data); color: var(--ink-2); overflow-wrap: anywhere; }
+  .lab-job-msg[data-tone="error"] { font-family: var(--font-ui); color: var(--crit-ink); }
+  .lab-job-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 2px; }
+  .lab-files { display: inline-flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; font-family: var(--font-data); }
+  .lab-files .lab-main-link { font-family: var(--font-ui); font-weight: 500; }
+  @media (prefers-reduced-motion: reduce) { .lab-jobs li, .lab-progress i { transition: none; } }
+
+  /* 실험 결과 */
+  .lab-exp-info { display: grid; gap: 6px; min-width: 0; }
+  .lab-exp-info:empty { display: none; }
+  .lab-exp-meta { margin: 0; font-size: 12px; color: var(--muted); }
+  .lab-exp-desc { margin: 0; color: var(--ink-2); font-size: 13px; }
+  .lab-highlights { margin: 2px 0 0; padding-left: 18px; display: grid; gap: 3px; font-size: 13px; color: var(--ink); max-width: 120ch; }
+  .lab-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; font-size: 13px; }
+  .lab-links a:not(.lab-main-link) { font-family: var(--font-data); font-size: 12px; }
+  .lab-links .lab-main-link { font-weight: 500; }
+  .lab-cond-box { display: grid; gap: 8px; min-width: 0; }
+  .lab-cond-box:empty { display: none; }
+  .lab-cap { margin: -2px 0 0; font-size: 12px; }
+  .lab-explain { margin: 0; font-size: 12px; line-height: 1.6; color: var(--ink-2); max-width: 120ch; }
+
+  /* 실험 표 공통 */
+  .lab-table { font-size: 13px; }
+  .lab-table th, .lab-table td { padding: 6px 10px; }
+  .lab-table tbody th { width: auto; color: var(--ink); font-weight: 500; white-space: nowrap; }
+  .lab-table thead th { vertical-align: bottom; line-height: 1.35; }
+  .lab-table thead th small { display: block; margin: 1px 0 0; font-size: 11px; color: var(--muted); font-weight: 400; letter-spacing: 0; }
+  .lab-table td small, .lab-table th small { color: var(--muted); font-size: 11px; margin-left: 5px; font-weight: 400; }
+  .lab-table .n { text-align: right; white-space: nowrap; font-family: var(--font-data); font-variant-numeric: tabular-nums; }
+  .lab-table thead .n { font-family: var(--font-ui); }
+  .lab-table thead .lab-grp { text-align: center; border-bottom: 1px solid var(--line); }
+  .lab-table td[title], .lab-table td span[title] { cursor: help; }
+  .lab-cond { min-width: 1080px; }
+  .lab-cond tbody tr.lab-group:not(:first-child) > * { border-top: 1px solid var(--grid-major); }
+  .lab-cond td:nth-child(2), .lab-cond td:nth-child(3) { white-space: nowrap; }
+  .lab-good { color: var(--good-ink); font-weight: 600; }
+  .lab-bad { color: var(--crit-ink); }
+  .lab-sig { font-weight: 600; color: var(--ink); }
+  .lab-play { white-space: nowrap; }
+  .lab-play button + button { margin-left: 6px; }
+  .lab-cmp { min-width: 640px; }
+  .lab-cmp tbody th { font-weight: 400; color: var(--ink-2); }
+  .lab-cmp-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+  .lab-cmp-controls select { width: 300px; }
+  .lab-pair { margin: 0; display: grid; gap: 2px; font-size: 13px; }
+  .lab-pair div { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 8px; }
+  .lab-pair dt { color: var(--muted); }
+  .lab-pair dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+  #labCmpResult { display: grid; gap: 8px; min-width: 0; }
+  #labCmpResult:empty { display: none; }
+
+  /* 모델과 탐지기 매개변수 */
+  .lab-ver { min-width: 720px; }
+  .lab-ver tbody th small { display: block; margin: 0; font-size: 11px; }
+  .lab-ver td small { display: block; margin: 0; }
+  .lab-ver td.n small { text-align: right; }
+  .lab-lines span { display: block; white-space: nowrap; font-family: var(--font-data); font-size: 12px; }
+  .lab-lines .lab-region { margin-top: 4px; font-family: inherit; color: var(--muted); }
+  .lab-active { color: var(--good-ink); border-color: currentColor; font-weight: 500; }
+  .lab-active-row > * { background: color-mix(in srgb, var(--good) 5%, transparent); }
+
+  @media (max-width: 560px) {
+    .lab-card { padding: 12px; }
+    .lab-cmp-controls .lab-inline, .lab-cmp-controls select { width: 100%; }
+    .lab-card-head .lab-inline, .lab-card-head .lab-inline select { width: 100%; }
+    .lab-form { gap: 12px 14px; }
+  }
+
+  @media (max-width: 560px) {
+    .menu[open] { flex-basis: 100%; }
+    .menu-panel { position: static; width: auto; margin-top: 6px; box-shadow: none; }
+    .live input { width: 100%; }
+    .event-list li { grid-template-columns: 66px minmax(0, 1fr); }
+    .controls { padding: 12px; gap: 12px 18px; }
+    .rate input { width: 120px; }
+    .clock { min-width: 0; }
+    .player-inner { gap: 8px 10px; }
+    .scrub { order: 5; flex-basis: 100%; }
+    .speed { margin-left: auto; }
+  }
+</style>
+
+<div class="app">
+  <header class="masthead">
+    <div>
+      <h1>SpoofGuard Sim <span>리플레이</span></h1>
+      <p>같은 위조 GPS 신호를 받은 무인선박 두 척을 나란히 재생합니다. 왼쪽은 탐지기 없이, 오른쪽은 고른 탐지기를 켜고 항해합니다.</p>
+    </div>
+    <div class="source">
+      <span class="badge" id="engineBadge" data-state="loading" title=""><span class="dot"></span><span id="engineText">서버 계산 확인 중</span></span>
+      <span class="badge" id="sourceBadge">가상 데이터</span>
+      <button type="button" id="backToSynthetic" hidden>가상 시나리오로 돌아가기</button>
+      <label class="filebtn" title="OFF/ON 실행이 담긴 JSON 또는 NDJSON 로그(v1·v2)를 재생합니다">로그 불러오기<input type="file" id="logFile" accept=".json,.ndjson,.jsonl,application/json,application/x-ndjson"></label>
+      <details class="menu" id="exportMenu">
+        <summary>내보내기</summary>
+        <div class="menu-panel" role="group" aria-label="내보내기 형식">
+          <button type="button" id="exportJson">로그 JSON<small>지금 보는 OFF·ON 실행 (spoofguard.log/2)</small></button>
+          <button type="button" id="exportNdjson">로그 NDJSON<small>한 줄에 한 스텝 · 실시간 스트림과 같은 형식</small></button>
+          <button type="button" id="exportCsv">프레임 CSV<small>실행마다 한 파일 (OFF, ON)</small></button>
+          <button type="button" id="exportCurveCsv">탐지 한계 곡선 CSV<small>위조 속도별 탐지율과 근접 위험 비율</small></button>
+          <p class="menu-note" id="exportStatus" role="status"></p>
+        </div>
+      </details>
+    </div>
+  </header>
+  <p class="error" id="loadError" hidden></p>
+
+  <section class="controls" aria-label="시나리오 설정">
+    <div class="field">
+      <span class="label">조우 상황</span>
+      <div class="seg" role="radiogroup" id="scenarioSeg">
+        <label><input type="radio" name="scenario" id="sc-headon" value="headon" checked><span>정면 조우</span></label>
+        <label><input type="radio" name="scenario" id="sc-crossing" value="crossing"><span>횡단</span></label>
+        <label><input type="radio" name="scenario" id="sc-overtaking" value="overtaking"><span>추월</span></label>
+        <label><input type="radio" name="scenario" id="sc-multi" value="multi"><span>다중 선박 (AIS)</span></label>
+        <label><input type="radio" name="scenario" id="sc-reef" value="reef"><span>암초 유도</span></label>
+        <label><input type="radio" name="scenario" id="sc-nyc" value="nyc"><span>뉴욕항 (실제)</span></label>
+        <label><input type="radio" name="scenario" id="sc-sf" value="sf"><span>금문교 (실제)</span></label>
+      </div>
+    </div>
+    <div class="field">
+      <label class="label" for="attackPreset">공격 시나리오</label>
+      <select id="attackPreset" aria-describedby="attackPresetHint">
+        <option value="">직접 고르기</option>
+      </select>
+      <span class="hint" id="attackPresetHint">공격자의 의도를 담은 조합(해역 · 공격 방식)</span>
+    </div>
+    <div class="field">
+      <span class="label">공격 방식</span>
+      <div class="seg" role="radiogroup" id="spoofSeg">
+        <label><input type="radio" name="spoof" id="sp-drift" value="drift" checked><span>서서히 틀기</span></label>
+        <label><input type="radio" name="spoof" id="sp-jump" value="jump"><span>점프</span></label>
+        <label><input type="radio" name="spoof" id="sp-accel" value="accel"><span>가속 틀기</span></label>
+        <label><input type="radio" name="spoof" id="sp-sine" value="sine"><span>흔들기</span></label>
+        <label><input type="radio" name="spoof" id="sp-stealth" value="stealth"><span>탐지 회피</span></label>
+        <label><input type="radio" name="spoof" id="sp-jam" value="jam"><span>재밍</span></label>
+        <label><input type="radio" name="spoof" id="sp-jam_spoof" value="jam_spoof"><span>재밍 후 위조</span></label>
+        <label><input type="radio" name="spoof" id="sp-ais_ghost" value="ais_ghost"><span>유령 선박 (AIS)</span></label>
+        <label><input type="radio" name="spoof" id="sp-none" value="none"><span>없음 (자연 교란만)</span></label>
+      </div>
+    </div>
+    <div class="field">
+      <label class="label" for="rate">위조 속도</label>
+      <div class="rate">
+        <input type="range" id="rate" min="0.2" max="3" step="0.1" value="1.5">
+        <span class="num" id="rateOut">1.5 m/s</span>
+      </div>
+    </div>
+    <div class="field">
+      <span class="label">센서 잡음</span>
+      <div class="seed">
+        <button type="button" id="reseed">다른 잡음으로</button>
+        <span class="num hint" id="seedOut">seed 3</span>
+      </div>
+    </div>
+    <div class="field">
+      <span class="label">시점</span>
+      <div class="seg" role="radiogroup" id="viewSeg">
+        <label><input type="radio" name="view" id="vw-oblique" value="oblique" checked><span>비스듬히</span></label>
+        <label><input type="radio" name="view" id="vw-top" value="top"><span>탑뷰</span></label>
+        <label><input type="radio" name="view" id="vw-follow" value="follow"><span>자선 추적</span></label>
+      </div>
+    </div>
+    <div class="field">
+      <span class="label">충돌 회피</span>
+      <label class="switch" for="avoidToggle"><input type="checkbox" id="avoidToggle" role="switch" checked><span id="avoidText">켬 · 위험하면 우현으로 변침</span></label>
+    </div>
+    <div class="field">
+      <span class="label">탐지기 (ON 쪽)</span>
+      <div class="seg" role="radiogroup" id="detectorSeg" aria-describedby="detectorHint">
+        <label><input type="radio" name="detector" id="dt-fused" value="fused" checked><span>결합</span></label>
+        <label><input type="radio" name="detector" id="dt-rule" value="rule"><span>규칙</span></label>
+        <label><input type="radio" name="detector" id="dt-cusum" value="cusum"><span>CUSUM</span></label>
+        <label><input type="radio" name="detector" id="dt-ml" value="ml"><span>ML</span></label>
+      </div>
+      <span class="hint" id="detectorHint">오경보 예산으로 보정한 임계값 · ML은 최근 60초 특징의 로지스틱 회귀</span>
+    </div>
+    <div class="field live-field">
+      <label class="label" for="liveUrl">실시간 연결 <span class="optional">선택 사항</span></label>
+      <div class="live">
+        <input type="url" id="liveUrl" value="ws://127.0.0.1:8766" spellcheck="false" autocomplete="off" aria-describedby="liveStatus liveHelpSummary">
+        <button type="button" id="liveConnect">연결</button>
+        <span class="live-status" id="liveStatus" role="status">연결 안 됨</span>
+      </div>
+      <details class="live-help" id="liveHelp">
+        <summary id="liveHelpSummary">언제 필요한가요? 외부 프로그램의 실행을 볼 때만</summary>
+        <div class="live-help-body">
+          <p><b>필요한 경우</b> 브라우저 밖의 프로그램(팀이 만든 외부 시뮬레이터, 실험 장비·기록 장치 등)이 실행 결과를 NDJSON 파일에 계속 써 나가고, 그걸 이 화면에서 생중계로 보고 싶을 때.</p>
+          <p><b>필요 없는 경우</b> 조우 상황·위조 방식·탐지기를 바꿔 보는 가상 시나리오와 탐지 한계 곡선은 서버 api가 계산하므로 연결 없이 됩니다. 저장된 로그 파일은 위의 <b>로그 불러오기</b>로 엽니다.</p>
+          <p><b>쓰는 법</b> 중계 서버를 켜고 위 주소로 연결합니다. 서버는 파일을 처음부터 보낸 뒤 새로 붙는 줄을 이어서 보냅니다.</p>
+          <pre><code>python -m spoofguard serve --follow run.ndjson</code></pre>
+          <p>Docker로 띄웠다면 api가 같은 서버의 <code>/ws</code>에서 <code>relay/run.ndjson</code>을 중계합니다(따로 켤 것 없음). 시험해 보려면 저장된 로그를 실시간처럼 덧붙여 쓰는 <code>python -m spoofguard log play 로그.json -o relay/run.ndjson</code>을 실행하세요.</p>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <section class="attack-card" id="attackCard" aria-labelledby="attackTitle" hidden>
+    <div class="attack-head">
+      <h2 id="attackTitle"></h2>
+      <span class="badge" id="attackVector"></span>
+      <span class="attack-sub" id="attackSub"></span>
+    </div>
+    <p class="attack-story" id="attackStory"></p>
+    <dl class="attack-facts">
+      <div><dt>의도</dt><dd id="attackIntent"></dd></div>
+      <div><dt>수단</dt><dd id="attackHow"></dd></div>
+      <div><dt>노리는 효과</dt><dd id="attackEffect"></dd></div>
+      <div><dt>방어 쪽 단서</dt><dd id="attackClue"></dd></div>
+    </dl>
+  </section>
+
+  <section class="summary" aria-labelledby="summaryTitle">
+    <div class="summary-head">
+      <h2 id="summaryTitle">시나리오 결과</h2>
+      <span id="summaryCaption"></span>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">항목</th><th scope="col">탐지기 OFF</th><th scope="col">탐지기 ON</th></tr></thead>
+        <tbody id="summaryBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panels">
+    <article class="panel" id="panel-off">
+      <div class="panel-head">
+        <h3>탐지기 OFF<small>GPS를 그대로 믿고 항해</small></h3>
+        <div class="head-right">
+          <button type="button" class="jump" id="jumpCollision-off" hidden>충돌 20초 전부터 보기</button>
+          <span class="pill info" data-icon="·" id="status-off">정상 항해</span>
+        </div>
+      </div>
+      <div class="viewport" id="view-off">
+        <div class="compass" aria-hidden="true"><svg viewBox="-13 -13 26 26"><g id="compass-off"><path d="M0 -11 L4 2 L0 0 L-4 2 Z" fill="var(--crit)"/><path d="M0 11 L4 -2 L0 0 L-4 -2 Z" fill="var(--muted)"/></g></svg></div>
+        <div class="wind" id="wind-off" hidden title="바람: 화살표는 바람이 불어 가는 쪽"><svg viewBox="-12 -12 24 24" aria-hidden="true"><circle r="10.5" fill="none" stroke="var(--line)"/><g id="windArrow-off"><path d="M0 9 V-4 M-3.5 -2.5 L0 -8 L3.5 -2.5" fill="none" stroke="var(--current)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g></svg><span id="windText-off">–</span></div>
+        <dl class="hud" id="hud-off"></dl>
+      </div>
+      <div class="charts">
+        <div class="chart-head"><span class="title">탐지 점수<small>1 이상이면 경보 · 탐지기 꺼짐, 참고용 계산값</small></span><span class="readout" id="ro-res-off"></span></div>
+        <canvas class="chart residual" id="ch-res-off" aria-label="탐지기 OFF 실행의 탐지 점수 시계열(참고용)"></canvas>
+        <div class="chart-head"><span class="title">최근접 타선 거리<small>로그 눈금 · 옅은 선은 타선별 · 갈색 점선은 위험물</small></span><span class="readout" id="ro-rng-off"></span></div>
+        <canvas class="chart range" id="ch-rng-off" aria-label="탐지기 OFF 실행의 최근접 타선 거리 시계열"></canvas>
+      </div>
+      <div class="events">
+        <div class="chart-head"><span class="title">사건 기록<small>시각을 누르면 그 장면으로</small></span><span class="readout" id="evc-off"></span></div>
+        <ol class="event-list" id="eventLog-off" aria-label="탐지기 OFF 실행의 사건 기록"></ol>
+      </div>
+    </article>
+    <article class="panel" id="panel-on">
+      <div class="panel-head">
+        <h3>탐지기 ON<small>경보가 나면 추측항법으로 전환</small></h3>
+        <div class="head-right">
+          <button type="button" class="jump" id="jumpCollision-on" hidden>충돌 20초 전부터 보기</button>
+          <span class="pill info" data-icon="·" id="status-on">정상 항해</span>
+        </div>
+      </div>
+      <div class="viewport" id="view-on">
+        <div class="compass" aria-hidden="true"><svg viewBox="-13 -13 26 26"><g id="compass-on"><path d="M0 -11 L4 2 L0 0 L-4 2 Z" fill="var(--crit)"/><path d="M0 11 L4 -2 L0 0 L-4 -2 Z" fill="var(--muted)"/></g></svg></div>
+        <div class="wind" id="wind-on" hidden title="바람: 화살표는 바람이 불어 가는 쪽"><svg viewBox="-12 -12 24 24" aria-hidden="true"><circle r="10.5" fill="none" stroke="var(--line)"/><g id="windArrow-on"><path d="M0 9 V-4 M-3.5 -2.5 L0 -8 L3.5 -2.5" fill="none" stroke="var(--current)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g></svg><span id="windText-on">–</span></div>
+        <dl class="hud" id="hud-on"></dl>
+      </div>
+      <div class="charts">
+        <div class="chart-head"><span class="title">탐지 점수<small>1 이상이면 경보 · 점선은 규칙·CUSUM 부분 점수</small></span><span class="readout" id="ro-res-on"></span></div>
+        <canvas class="chart residual" id="ch-res-on" aria-label="탐지기 ON 실행의 탐지 점수 시계열"></canvas>
+        <div class="chart-head"><span class="title">최근접 타선 거리<small>로그 눈금 · 옅은 선은 타선별 · 갈색 점선은 위험물</small></span><span class="readout" id="ro-rng-on"></span></div>
+        <canvas class="chart range" id="ch-rng-on" aria-label="탐지기 ON 실행의 최근접 타선 거리 시계열"></canvas>
+      </div>
+      <div class="events">
+        <div class="chart-head"><span class="title">사건 기록<small>시각을 누르면 그 장면으로</small></span><span class="readout" id="evc-on"></span></div>
+        <ol class="event-list" id="eventLog-on" aria-label="탐지기 ON 실행의 사건 기록"></ol>
+      </div>
+    </article>
+  </section>
+
+  <div class="legend" aria-label="범례">
+    <span class="key"><svg viewBox="0 0 22 10"><line x1="1" y1="5" x2="21" y2="5" stroke="var(--own)" stroke-width="3" stroke-linecap="round"/></svg>자선 실제 위치</span>
+    <span class="key"><svg viewBox="0 0 22 10"><line x1="1" y1="5" x2="21" y2="5" stroke="var(--gps)" stroke-width="2" stroke-dasharray="4 3"/></svg>GPS가 보고한 위치</span>
+    <span class="key"><svg viewBox="0 0 22 10"><path d="M11 1 L15 5 L11 9 L7 5 Z" fill="var(--est)"/></svg>추측항법 추정 (ON)</span>
+    <span class="key"><svg viewBox="0 0 22 10"><line x1="1" y1="5" x2="21" y2="5" stroke="var(--target)" stroke-width="2" stroke-linecap="round"/></svg>타선 · 굵은 라벨은 가장 가까운 배</span>
+    <span class="key"><svg viewBox="0 0 22 10"><line x1="1" y1="5" x2="21" y2="5" stroke="var(--route)" stroke-width="1.5" stroke-dasharray="6 4"/></svg>계획 항로</span>
+    <span class="key"><svg viewBox="0 0 22 10"><circle cx="11" cy="5" r="4" fill="none" stroke="var(--warn)" stroke-width="1.5"/></svg>근접 경계 200 m</span>
+    <span class="key"><svg viewBox="0 0 22 10"><path d="M2 4 H13 V1.5 L20 5 L13 8.5 V6 H2 Z" fill="var(--avoid)"/></svg>회피 침로 · 회피 구간</span>
+    <span class="key"><svg viewBox="0 0 22 10"><path d="M7 1 H15 L11 8 Z" fill="var(--warn-ink)"/></svg>COLREG 위반</span>
+    <span class="key"><svg viewBox="0 0 22 10"><circle cx="11" cy="5" r="4" fill="none" stroke="var(--crit)" stroke-width="1.5"/><path d="M1 5 H4 M18 5 H21" stroke="var(--crit)" stroke-width="1.5"/></svg>충돌 지점 · 충돌 이후(붉은 구간, 기운 선체, 점선 표류)</span>
+    <span class="key"><svg viewBox="0 0 22 10"><rect x="1" y="1" width="20" height="8" rx="1" fill="var(--depth-shallow)"/><path d="M1 6 Q6 2 11 5 T21 4" fill="none" stroke="var(--contour)" stroke-width="1.2"/></svg>수심 음영 · 수심선 5·10·20 m</span>
+    <span class="key"><svg viewBox="0 0 22 10"><rect x="1" y="1" width="20" height="8" rx="1" fill="var(--land)" stroke="var(--land-edge)"/></svg>육지</span>
+    <span class="key"><svg viewBox="0 0 22 10"><circle cx="11" cy="5" r="4.2" fill="var(--depth-danger)"/><circle cx="10" cy="5" r="1.6" fill="var(--rock)"/><circle cx="13" cy="4" r="1.2" fill="var(--rock)"/></svg>암초 · 침몰선 (흘수 3 m보다 얕은 곳)</span>
+    <span class="key"><svg viewBox="0 0 22 10"><rect x="3" y="2" width="4" height="7" fill="#2f9e4f"/><path d="M15 9 V4 L17 1 L19 4 V9 Z" fill="#d23c3c"/></svg>부표 (IALA B: 좌현 녹색, 우현 적색)</span>
+    <span class="key"><svg viewBox="0 0 22 10"><path d="M2 5 H15 M12 2 L17 5 L12 8" fill="none" stroke="var(--current)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>조류 (길수록 빠름)</span>
+    <span class="key"><svg viewBox="0 0 22 10"><path d="M3 8 L11 3 L19 8" fill="none" stroke="var(--crit)" stroke-width="1.6"/><circle cx="11" cy="5" r="4" fill="none" stroke="var(--crit)" stroke-width="1"/></svg>좌초 지점 · 좌초 이후</span>
+    <span class="note">선박·부표는 보기 쉽게 키워 표시 · 격자 250 m</span>
+  </div>
+
+  <section class="curve" aria-labelledby="curveTitle">
+    <div class="summary-head">
+      <h2 id="curveTitle">탐지 한계 곡선</h2>
+      <span id="curveCaption"></span>
+    </div>
+    <div class="curve-card">
+      <div class="facts" id="curveFacts"></div>
+      <div class="curve-grid">
+        <figure>
+          <div class="chart-head"><span class="title">탐지율<small>위조 시작 뒤 경보가 난 시드 비율</small></span><span class="readout" id="ro-detect"></span></div>
+          <div class="keys" id="keys-detect"></div>
+          <canvas class="rate-chart" id="cv-detect" aria-label="위조 속도별 탐지율, 임계값마다 한 줄"></canvas>
+        </figure>
+        <figure>
+          <div class="chart-head"><span class="title">근접 위험 이상 비율<small>타선 200 m 이내, 충돌 포함</small></span><span class="readout" id="ro-risk"></span></div>
+          <div class="keys" id="keys-risk"></div>
+          <canvas class="rate-chart" id="cv-risk" aria-label="위조 속도별 근접 위험 비율, 탐지기 OFF와 ON"></canvas>
+        </figure>
+      </div>
+      <div class="curve-foot">
+        <label for="seedCount">잡음 시드
+          <select id="seedCount">
+            <option value="20">20개</option>
+            <option value="40" selected>40개</option>
+            <option value="100">100개</option>
+            <option value="200">200개 (서버 작업)</option>
+          </select>
+        </label>
+        <span id="curveStatus"></span>
+        <span>곡선을 클릭하면 그 위조 속도로 위 리플레이를 다시 계산합니다.</span>
+      </div>
+      <details>
+        <summary>표로 보기</summary>
+        <div class="table-wrap"><table id="curveTable"></table></div>
+      </details>
+    </div>
+  </section>
+
+  <section class="lab" id="lab" aria-labelledby="labTitle" hidden>
+    <div class="summary-head">
+      <h2 id="labTitle">서버 실험과 통계</h2>
+      <span id="labCaption"></span>
+    </div>
+    <p class="lab-lead">시드를 여러 개 돌리는 실험, 탐지기 비교, 학습과 보정은 서버 worker가 차례로 실행합니다. 결과는 DB에 남아 언제든 다시 열 수 있습니다.</p>
+
+    <div class="lab-grid">
+      <article class="lab-card" id="labNewCard" aria-labelledby="labNewTitle">
+        <div class="lab-card-head"><h3 id="labNewTitle">새 작업</h3></div>
+        <div class="field">
+          <span class="label" id="labKindLabel">작업 종류</span>
+          <div class="seg" role="radiogroup" aria-labelledby="labKindLabel" id="labKindSeg">
+            <label><input type="radio" name="labKind" value="experiment" checked><span>실험</span></label>
+            <label><input type="radio" name="labKind" value="compare"><span>탐지기 비교</span></label>
+            <label><input type="radio" name="labKind" value="attacks"><span>공격 평가</span></label>
+            <label><input type="radio" name="labKind" value="ml_train"><span>ML 학습</span></label>
+            <label><input type="radio" name="labKind" value="calibrate"><span>탐지기 보정</span></label>
+          </div>
+        </div>
+        <form id="labForm" class="lab-form-wrap" novalidate>
+          <div class="lab-form" data-kind="experiment">
+            <p class="lab-hint">고른 조건마다 ① 위조 없음, ② 위조·탐지기 없음, ③ 위조·탐지기 있음을 같은 시드로 돌려 충돌률을 비교합니다.</p>
+            <div class="field">
+              <label class="label" for="labExpName">이름</label>
+              <input type="text" id="labExpName" value="demo" maxlength="60" spellcheck="false" autocomplete="off">
+            </div>
+            <div class="field lab-grow">
+              <label class="label" for="labExpDesc">설명 <span class="optional">선택 사항</span></label>
+              <input type="text" id="labExpDesc" maxlength="200" autocomplete="off">
+            </div>
+            <div class="field lab-full">
+              <span class="label" id="labScnLabel">시나리오</span>
+              <div class="lab-chips" id="labScenarios" role="group" aria-labelledby="labScnLabel"></div>
+            </div>
+            <div class="field lab-full">
+              <span class="label" id="labSpoofLabel">위조 방식</span>
+              <div class="lab-chips" id="labSpoofs" role="group" aria-labelledby="labSpoofLabel" aria-describedby="labSpoofHint"></div>
+              <span class="hint" id="labSpoofHint">없음(자연 교란만)은 비교 기준 ①입니다.</span>
+            </div>
+            <div class="field">
+              <label class="label" for="labRates">위조 속도 (m/s)</label>
+              <input type="text" id="labRates" value="0.5, 1.5" inputmode="decimal" spellcheck="false" autocomplete="off" aria-describedby="labRatesHint">
+              <span class="hint" id="labRatesHint">서서히·가속 틀기, 흔들기, 탐지 회피, 재밍 후 위조에 씁니다 · 쉼표로 여러 개</span>
+            </div>
+            <div class="field">
+              <label class="label" for="labSeeds">시드 수</label>
+              <input type="number" id="labSeeds" value="20" min="1" max="500" step="1" inputmode="numeric">
+            </div>
+            <div class="field">
+              <span class="label" id="labAvoidLabel">충돌 회피</span>
+              <div class="seg" role="radiogroup" aria-labelledby="labAvoidLabel">
+                <label><input type="radio" name="labAvoid" value="off"><span>끔</span></label>
+                <label><input type="radio" name="labAvoid" value="on"><span>켬</span></label>
+                <label><input type="radio" name="labAvoid" value="both" checked><span>둘 다</span></label>
+              </div>
+            </div>
+            <div class="field">
+              <label class="label" for="labDetector">탐지기 (③ 쪽)</label>
+              <select id="labDetector"></select>
+            </div>
+            <div class="field">
+              <label class="label" for="labProfile">자연 교란</label>
+              <select id="labProfile"></select>
+            </div>
+          </div>
+
+          <div class="lab-form" data-kind="compare" hidden>
+            <p class="lab-hint">기본 시나리오 다섯 개에서 탐지기 변형(보정 전 규칙, 규칙, CUSUM, 결합, ML)을 같은 시드로 돌려 위조 속도별 탐지율과 오경보율을 비교합니다. 결과는 보고서로 받습니다.</p>
+            <div class="field">
+              <label class="label" for="labJobCmpSeeds">시드 수</label>
+              <input type="number" id="labJobCmpSeeds" value="40" min="1" max="1000" step="1" inputmode="numeric">
+            </div>
+            <div class="field">
+              <span class="label">충돌 회피</span>
+              <label class="switch" for="labJobCmpAvoid"><input type="checkbox" id="labJobCmpAvoid" role="switch" checked><span>켬</span></label>
+            </div>
+          </div>
+
+          <div class="lab-form" data-kind="attacks" hidden>
+            <p class="lab-hint">공격 방식(서서히 틀기, 점프, 가속 틀기, 흔들기, 탐지 회피, 재밍 등)마다 탐지기별 탐지율·탐지 지연·피해를 같은 시드로 잽니다. 평가용 무작위 교란에 회피를 켜고 돌립니다.</p>
+            <div class="field">
+              <label class="label" for="labJobAtkSeeds">시드 수</label>
+              <input type="number" id="labJobAtkSeeds" value="20" min="1" max="500" step="1" inputmode="numeric">
+            </div>
+          </div>
+
+          <div class="lab-form" data-kind="ml_train" hidden>
+            <p class="lab-hint">기본 시나리오에서 데이터셋을 만들어 ML 탐지기(로지스틱 회귀)를 학습하고, 시나리오 하나 빼기 교차 검증을 합니다. 새 모델은 아래 목록에서 사용을 눌러야 적용됩니다.</p>
+            <div class="field">
+              <label class="label" for="labJobMlSeeds">시나리오마다 시드 수</label>
+              <input type="number" id="labJobMlSeeds" value="60" min="8" max="400" step="1" inputmode="numeric">
+            </div>
+            <div class="field">
+              <label class="label" for="labJobMlBudget">오경보 예산</label>
+              <input type="number" id="labJobMlBudget" value="0.05" min="0.001" max="0.5" step="0.01" inputmode="decimal" aria-describedby="labJobMlBudgetHint">
+              <span class="hint" id="labJobMlBudgetHint">0.05 = 위조 없는 실행의 5%</span>
+            </div>
+          </div>
+
+          <div class="lab-form" data-kind="calibrate" hidden>
+            <p class="lab-hint">위조 없는 실행으로 오경보 예산에 맞춰 탐지기 경보 기준(임계값)을 다시 정하고, 따로 뽑은 검증 시드로 오경보율을 확인합니다. 새 매개변수는 아래 목록에서 사용을 눌러야 적용됩니다.</p>
+            <div class="field">
+              <label class="label" for="labJobCalBudget">오경보 예산</label>
+              <input type="number" id="labJobCalBudget" value="0.05" min="0.001" max="0.5" step="0.01" inputmode="decimal" aria-describedby="labJobCalBudgetHint">
+              <span class="hint" id="labJobCalBudgetHint">0.05 = 위조 없는 실행의 5%</span>
+            </div>
+            <div class="field">
+              <label class="label" for="labJobCalSeeds">보정 시드 수</label>
+              <input type="number" id="labJobCalSeeds" value="200" min="20" max="2000" step="1" inputmode="numeric">
+            </div>
+            <div class="field">
+              <label class="label" for="labJobCalVal">검증 시드 수</label>
+              <input type="number" id="labJobCalVal" value="100" min="20" max="2000" step="1" inputmode="numeric">
+            </div>
+          </div>
+
+          <div class="lab-submit">
+            <button type="submit" class="lab-primary" id="labSubmit">작업 등록</button>
+            <span class="lab-estimate" id="labEstimate" aria-live="polite"></span>
+          </div>
+          <p class="lab-status" id="labEstimateNote"></p>
+          <p class="lab-status" id="labNewStatus" role="status"></p>
+        </form>
+      </article>
+
+      <article class="lab-card" id="labJobsCard" aria-labelledby="labJobsTitle">
+        <div class="lab-card-head">
+          <h3 id="labJobsTitle">작업 목록<small>최근 20개</small></h3>
+          <button type="button" class="lab-small" id="labJobsRefresh">새로 고침</button>
+        </div>
+        <p class="lab-status" id="labJobsStatus" role="status"></p>
+        <ol class="lab-jobs" id="labJobs"></ol>
+      </article>
+    </div>
+
+    <article class="lab-card" id="labExpCard" aria-labelledby="labExpTitle">
+      <div class="lab-card-head">
+        <h3 id="labExpTitle">실험 결과</h3>
+        <label class="lab-inline" for="labExpSelect">실험
+          <select id="labExpSelect"><option value="">불러오는 중…</option></select>
+        </label>
+      </div>
+      <p class="lab-status" id="labExpListStatus" role="status"></p>
+      <div id="labExpInfo" class="lab-exp-info"></div>
+      <div id="labCond" class="lab-cond-box"></div>
+    </article>
+
+    <article class="lab-card" id="labCmpCard" aria-labelledby="labCmpTitle">
+      <div class="lab-card-head"><h3 id="labCmpTitle">탐지기 비교<small>두 실험의 탐지기 ON 실행을 짝지어 비교</small></h3></div>
+      <p class="lab-hint">탐지기 종류만 다르고 나머지 설정(시나리오·위조·속도·회피·시드)이 같은 실험 두 개를 돌린 뒤 비교하세요. 같은 조건·같은 시드끼리 짝을 지어 McNemar 정확 검정을 하고, 조건이 여러 개라 Holm 방법으로 p값을 보정합니다. 위조 없음 조건은 오경보율, 나머지는 탐지율을 비교합니다.</p>
+      <div class="lab-cmp-controls">
+        <label class="lab-inline" for="labCmpA">A <select id="labCmpA"><option value="">불러오는 중…</option></select></label>
+        <label class="lab-inline" for="labCmpB">B <select id="labCmpB"><option value="">불러오는 중…</option></select></label>
+        <button type="button" id="labCmpRun" disabled>비교</button>
+      </div>
+      <p class="lab-status" id="labCmpStatus" role="status"></p>
+      <div id="labCmpResult"></div>
+    </article>
+
+    <article class="lab-card" id="labVerCard" aria-labelledby="labVerTitle">
+      <div class="lab-card-head"><h3 id="labVerTitle">모델과 탐지기 매개변수<small>활성 버전은 이 서버의 모든 계산에 쓰입니다</small></h3></div>
+      <p class="lab-status" id="labVerStatus" role="status"></p>
+      <h4 class="lab-subhead">ML 모델</h4>
+      <div id="labModels"></div>
+      <p class="lab-hint">새 모델을 쓰면 ML 탐지기 경보 기준(z)은 보정(탐지기 보정 작업)으로 다시 맞추세요.</p>
+      <h4 class="lab-subhead">탐지기 매개변수</h4>
+      <div id="labParams"></div>
+      <p class="lab-hint">ML 학습·탐지기 보정 작업이 만든 버전은 사용을 눌러야 적용됩니다. 칸에 마우스를 올리면 검증 실행 수와 신뢰구간이 나옵니다.</p>
+    </article>
+  </section>
+
+  <footer>
+    시뮬레이터는 python/spoofguard 패키지(numpy)입니다. 같은 코드를 명령줄에서도, 이 페이지 뒤의 서버 api·worker에서도 실행합니다(브라우저는 Python을 돌리지 않습니다).
+    자선은 자동조타기 → 타(±35°) → Nomoto 1차 선회로 움직이고, 바람에 압류되며 조류에 떠밀립니다. 기본 시나리오의 해도는 가상 항만 접근 수로(육지·암초·침몰선·양식장·부표)이고,
+    뉴욕항·금문교는 NOAA 전자해도(ENC, 항해용 아님)와 2023-06-01 NOAA AIS 실제 기록으로 만든 실제 해역입니다(조류는 근사값).
+    흘수 3 m보다 얕거나 장애물 안에 들어가면 좌초합니다. 탐지기는 규칙·CUSUM·결합·ML(로지스틱 회귀) 중 고를 수 있고, 충돌은 두 선박 거리 50 m 이내로 판정합니다.
+    충돌·위험물 회피는 자선이 믿는 위치(GPS 또는 추측항법)로 판단하므로, GPS가 위조되면 회피 판단도 틀릴 수 있습니다. COLREG 판정은 실제 위치 기준입니다.
+    충돌·좌초 뒤 선박은 감속해 멈춥니다(충돌한 배는 조류에 떠밀림).
+    서버 api에 닿지 못하면 미리 계산한 결과(위조 속도 1.5 m/s, seed 3)만 보여 줍니다.
+  </footer>
+
+  <div class="player" role="group" aria-label="재생">
+    <div class="player-inner">
+      <button type="button" id="rewind" title="처음으로">⏮</button>
+      <button type="button" class="play" id="play">재생</button>
+      <div class="clock" id="clock">T+0 s <span>/ 540 s</span></div>
+      <div class="scrub">
+        <div class="ticks" id="ticks"></div>
+        <input type="range" id="scrub" min="0" max="540" step="0.1" value="0" aria-label="재생 위치">
+      </div>
+      <label class="speed" for="speed">배속
+        <select id="speed">
+          <option value="1">1×</option>
+          <option value="4">4×</option>
+          <option value="8" selected>8×</option>
+          <option value="16">16×</option>
+        </select>
+      </label>
+    </div>
+  </div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+<script type="module" src="src/main.js"></script>

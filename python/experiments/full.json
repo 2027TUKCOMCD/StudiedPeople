@@ -1,0 +1,35 @@
+{
+  "name": "full",
+  "description": "전체 실험: 모든 시나리오와 위조 유형, 서서히 틀기 속도 13개(탐지 한계 곡선과 같은 격자), 시드 100개, 회피 켬/끔, 탐지기 OFF/ON(결합 탐지기, 보정 임계값), 평가용 무작위 교란.",
+  "scenarios": "all",
+  "spoof_types": "all",
+  "rates": [
+    0.1,
+    0.2,
+    0.3,
+    0.4,
+    0.5,
+    0.6,
+    0.8,
+    1.0,
+    1.2,
+    1.5,
+    2.0,
+    2.5,
+    3.0
+  ],
+  "seeds": {
+    "start": 1,
+    "count": 100
+  },
+  "avoidance": [
+    false,
+    true
+  ],
+  "detector": [
+    false,
+    true
+  ],
+  "detector_type": "fused",
+  "profile": "random"
+}
