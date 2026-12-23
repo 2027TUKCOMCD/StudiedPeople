@@ -9,11 +9,10 @@
 ## 전체 흐름
 
 ```mermaid
-flowchart LR
-  V["브라우저<br/>src/main.js, src/lab.js"] -->|"바로 계산"| A["API 서버<br/>api/app.py"]
-  V -->|"오래 걸리는 실험"| A
-  A --> S["시뮬레이터<br/>sim.py"]
-  A -->|"작업 등록"| D[("PostgreSQL")]
+flowchart TD
+  V["브라우저<br/>src/main.js, src/lab.js"] --> A["API 서버<br/>api/app.py"]
+  A -->|"바로 계산"| S["시뮬레이터<br/>sim.py"]
+  A -->|"오래 걸리는 작업 등록"| D[("PostgreSQL")]
   D --> W["작업 처리<br/>worker.py"]
   W --> E["실험, 비교<br/>experiments.py, compare.py"]
   E --> S
