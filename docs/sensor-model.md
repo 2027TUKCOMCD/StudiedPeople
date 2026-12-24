@@ -12,7 +12,7 @@
 | --- | --- | --- | --- | --- |
 | GPS | 편향 | 초기 0, 이전 편향 × 0.995 + 표준정규 난수 × 0.15 m | `_make_noise_random()`의 `bias` (328, 334줄) | 334~335줄 |
 | GPS | 잡음 | 축별 표준편차 1.5~4.0 m 사이에서 시드마다 선택 | `RANDOM_PROFILE["gps_sigma"]` (89줄), `gps_sigma` (320줄) | 335줄 |
-| GPS | 위치 튐 | 540초당 평균 1회, 지속 2~8초, 크기 10~40 m | `RANDOM_PROFILE["glitch_rate"]`, `["glitch_len"]`, `["glitch_mag"]` (90~92줄) | 314~319, 335줄 |
+| GPS | 위치 튐 | 540초당 평균 1회, 지속 2-8초, 크기 10-40 m | `RANDOM_PROFILE["glitch_rate"]`, `["glitch_len"]`, `["glitch_mag"]` (90~92줄) | 314~319, 335줄 |
 | 자이로 | 편향 | 시드마다 -1~+1° 균등분포 | `RANDOM_PROFILE["gyro_bias"]` (93줄), `gyro_bias` (321줄) | 340줄 |
 | 자이로 | 잡음 | 표준편차 0.3° | `RANDOM_PROFILE["gyro_noise"]` (94줄) | 340줄 |
 | 속력계 | 눈금(스케일) 오차 | 시드마다 -3~+3%, 기준 속력 6 m/s에 적용(±0.18 m/s) | `RANDOM_PROFILE["log_scale"]` (95줄), `log_err` (322줄), `OWN_SPEED` (34줄) | 341줄 |
