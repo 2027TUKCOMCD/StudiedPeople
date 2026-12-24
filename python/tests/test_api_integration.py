@@ -156,6 +156,32 @@ def test_experiment_job_matches_cli(client, env, tmp_path):
     assert stale.status_code == 409 and stale.json()["error"]["code"] == "stale_code"
 
 
+def test_sensor_spoof_experiment_replays_the_same_run(client, env):
+    """센서 위조를 켠 실험: 저장된 실행을 다시 만들 때도 센서 위조가 들어가 경보 시각이 같다."""
+    cfg = small_config(name="pytest-sensor")
+    cfg.update(scenarios=["headon"], spoof_types=["drift", "none"],
+               sensor_spoof={"gyro": {"mode": "drift", "offset": 10, "rate": 0.5}})
+    job_id = client.post("/api/jobs", json={"kind": "experiment", "params": cfg}).json()["jobId"]
+    drain(env)
+    job = client.get(f"/api/jobs/{job_id}").json()
+    assert job["status"] == "done", job
+    exp_id = job["result"]["experimentId"]
+
+    runs = client.get(f"/api/experiments/{exp_id}/runs").json()["runs"]
+    run = next(r for r in runs if r["spoof_type"] == "none" and r["detector"])
+    assert run["detected"] is True
+    log = client.get(f"/api/runs/{run['id']}/log").json()
+    assert log["meta"]["sensorSpoof"]["gyro"]["offset"] == 10
+    assert log["runs"]["on"]["events"]["alarmT"] == run["alarm_t"]
+
+    # 위조 없는 실행이 없으므로 세 조건 비교의 기준으로 쓰지 않는다
+    cond = client.get(f"/api/experiments/{exp_id}/conditions").json()
+    assert cond["missing"] == ["위조 없음(센서 위조를 켠 실험)"]
+    assert all(row["collision"]["none"] is None and row["falseAlarm"] is None for row in cond["rows"])
+    same = client.get("/api/compare", params={"a": exp_id, "b": exp_id}).json()
+    assert {row["measure"] for row in same["rows"]} == {"detected"}
+
+
 def test_cancel_queued_job(client):
     r = client.post("/api/jobs", json={"kind": "experiment", "params": small_config(count=3, name="pytest-cancel")})
     assert r.status_code == 202

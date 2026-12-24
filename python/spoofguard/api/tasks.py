@@ -119,16 +119,17 @@ def _scenario_list(body, key, default, allow_local):
 
 # ---------------------------------------------------------------- 짧은 계산
 
-SIMULATE_KEYS = ("scenario", "spoof_type", "rate", "seed", "threshold", "avoidance", "detector", "profile")
+SIMULATE_KEYS = ("scenario", "spoof_type", "rate", "seed", "threshold", "avoidance", "detector", "profile",
+                 "sensor_spoof")
 CURVE_KEYS = ("scenario", "seeds", "avoidance", "profile")
 
 
 def validate_simulate(body, allow_local=False) -> dict:
-    from .. import detectors, sim
+    from .. import detectors, sensor_spoof, sim
 
     body = _obj(body)
     _unknown(body, SIMULATE_KEYS, "simulate 매개변수")
-    return {
+    out = {
         "scenario": _scenario(body, "scenario", "headon", allow_local),
         "spoof_type": _choice(body, "spoof_type", "drift", list(sim.SPOOF_TYPES)),
         "rate": _num(body, "rate", 1.5, 0.0, 10.0),
@@ -138,6 +139,12 @@ def validate_simulate(body, allow_local=False) -> dict:
         "detector": _choice(body, "detector", sim.DEFAULT_DETECTOR, list(detectors.TYPES)),
         "profile": _choice(body, "profile", "fixed", list(sim.PROFILES)),
     }
+    if body.get("sensor_spoof") is not None:   # 끈 요청의 캐시 키는 그대로 둔다
+        try:
+            out["sensor_spoof"] = sensor_spoof.normalize(body["sensor_spoof"], duration=sim.run_steps(out["scenario"]) * sim.DT)
+        except ValueError as e:
+            raise ValidationError(str(e)) from None
+    return out
 
 
 def validate_curve(body, allow_local=False, max_seeds=2000) -> dict:

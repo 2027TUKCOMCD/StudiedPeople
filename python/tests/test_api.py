@@ -52,6 +52,20 @@ def test_validate_simulate_defaults_and_errors():
         tasks.validate_simulate({"scenario": "nowhere"})
 
 
+def test_validate_simulate_sensor_spoof():
+    spec = {"gyro": {"mode": "jump", "offset": 10}}
+    p = tasks.validate_simulate({"sensor_spoof": spec})
+    assert p["sensor_spoof"] == {"gyro": {"mode": "jump", "start": None, "offset": 10.0}}
+    assert tasks.validate_simulate({"sensor_spoof": None}) == tasks.validate_simulate({})   # 끈 요청은 캐시 키가 같다
+    with pytest.raises(tasks.ValidationError, match="offset"):
+        tasks.validate_simulate({"sensor_spoof": {"gyro": {"mode": "jump", "offset": 0}}})
+    with pytest.raises(tasks.ValidationError, match="실행 길이"):
+        tasks.validate_simulate({"sensor_spoof": {"gyro": {"mode": "jump", "offset": 10, "start": 540}}})
+    with pytest.raises(tasks.ValidationError, match="실험 설정 오류.*알 수 없는 센서"):
+        tasks.validate_job("experiment", {"scenarios": ["headon"], "spoof_types": ["none"], "seeds": [1],
+                                          "sensor_spoof": {"radar": {}}})
+
+
 def test_local_scenario_is_refused_on_server():
     from spoofguard import sim
 

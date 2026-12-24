@@ -28,13 +28,14 @@ flowchart TD
 | 모듈 | 받는 것 | 내놓는 것 | 가져다 쓰는 모듈 |
 |---|---|---|---|
 | `scenarios.py`, `environment.py` | AIS 표본, 해도 파일 | 항로, 타선 항적, 수심, 조류 | `ais.py` |
-| `sim.py` | 시나리오, 위조 방식, 시드, 탐지기 이름 | `run_batch`: 실행별 결과, `simulate`: 리플레이 로그 | `detectors`, `ml`, `scenarios`, `environment`, `dynamics`, `avoidance`, `colreg` |
+| `sim.py` | 시나리오, 위조 방식, 시드, 탐지기 이름 | `run_batch`: 실행별 결과, `simulate`: 리플레이 로그 | `detectors`, `ml`, `scenarios`, `environment`, `dynamics`, `avoidance`, `colreg`, `sensor_spoof` |
+| `sensor_spoof.py` | 자이로와 속력계 위조 설정 | 검사한 설정, 위조된 방향과 속력 | 없음 |
 | `detectors.py` | 매 초 `gps`, `vel_meas`(자이로와 속력계로 만든 속도) | 추정 위치, 점수, 경보 시각 | `ml`, `plugins` |
 | `ml.py` | 잔차, 겉보기 조류, `vel_meas` | 특징 10개, 경보 확률, `ml_model.json` | 학습할 때만 `sim`, `scenarios` |
 | `calibrate.py` | 위조 없는 실행의 통계 최댓값 | `detector_params.json` | `sim`, `detectors`, `ml`, `scenarios` |
 | `sweep.py` | 탐지기 변형 목록 `VARIANTS`, 위조 속도 | 탐지 한계 곡선 | `sim`, `detectors`, `calibrate` |
 | `compare.py` | `VARIANTS`, 시드 수 | 비교표, 짝 비교, `report.md` | `sweep`, `sim`, `detectors`, `calibrate`, `ml`, `scenarios`, `numfmt` |
-| `experiments.py` | `python/experiments/*.json` 설정 | 실험 결과 CSV, JSON, 보고서 | `sim`, `detectors`, `scenarios` |
+| `experiments.py` | `python/experiments/*.json` 설정 | 실험 결과 CSV, JSON, 보고서 | `sim`, `detectors`, `scenarios`, `sensor_spoof` |
 | `api/`, `worker.py` | 화면의 요청 | 로그와 결과(JSON), DB 기록 | 위의 계산 모듈 |
 | `src/main.js` | 로그, 곡선, 비교 결과 | 리플레이 화면, 실험 화면 | `scene.js`, `charts.js`, `engine.js`, `log.js`, 필요할 때 `lab.js`(실험 화면) |
 
@@ -42,7 +43,7 @@ flowchart TD
 
 | 넣을 것 | 넣는 곳 | 함께 바꿀 곳 |
 |---|---|---|
-| 자이로, 속력계 위조 | `sim.py`의 `run_batch` 끝, `hm`과 `um`을 만든 바로 뒤 | `attacks.py`(설명), `experiments.py`의 `ALLOWED_KEYS`, `api/tasks.py`의 `SIMULATE_KEYS` |
+| 센서 위조의 새 방식(자이로, 속력계 위조는 이미 있다) | `sensor_spoof.py`의 `MODES`, `amount` | `attacks.py`의 `SENSOR_TYPES`, [attacks.md](attacks.md)의 설정 형식 |
 | 자이로 편향의 시간 변화 | `sim.py`의 `_make_noise_random`, `hdg` 배열 | `RANDOM_PROFILE` |
 | 새 센서(레이더, 측심기) | `sim.py`의 `run_batch`, `gps`를 만드는 줄 옆 | `Detector.update`의 인자, `plugins.py`의 `Observation` |
 | 새 잔차, 잔차별 CUSUM | `detectors.py`의 `Detector.update` | `TYPES`, `_FALLBACK`, `thresholds_for`, `update`의 두 `np.select` |

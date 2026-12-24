@@ -16,6 +16,7 @@ import numpy as np
 from . import detectors as _det
 from . import ml as _ml
 from . import environment as _env
+from . import sensor_spoof as _sensor
 from .dynamics import ShipDynamics
 from .scenarios import ROUTE, SCENARIOS, scenario_targets
 
@@ -364,9 +365,14 @@ def _ghost_track(route, start, n):
     return x, y, (fr["bearing"] + 180.0) % 360.0, t[None, :] >= start[:, None]
 
 
+def _spoof_t0(sc, noise, seed_idx):
+    """실행마다의 위조 시작 시각(s). 고정 프로필은 시나리오 값, 무작위 프로필은 시드마다 뽑은 값."""
+    return noise["spoof_t0"][seed_idx] if "spoof_t0" in noise else np.full(len(seed_idx), float(sc["spoof_start"]))
+
+
 def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
               threshold=None, avoidance=False, record=False, detector=DEFAULT_DETECTOR, cusum_h=None,
-              features=False, stat_split=False):
+              features=False, stat_split=False, sensor_spoof=None):
     """실행 여러 개를 한꺼번에 계산한다.
 
     rates, seed_idx, detector_on, threshold, avoidance, detector, cusum_h는 실행마다 값을 하나씩 갖는
@@ -377,6 +383,7 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
     record=True면 매 스텝의 상태와 실행별 사건 목록도 돌려준다.
     features=True면 ML 탐지기 특징(실행, 스텝, 특징)도 돌려준다(ml.py의 데이터셋용).
     stat_split=True면 탐지 통계의 최댓값을 위조 시작 앞과 뒤로 나눠 "stat_pre", "stat_post"로 돌려준다(Detector.set_split).
+    sensor_spoof는 자이로와 속력계 위조 설정이다(형식은 sensor_spoof.py). None이면 위조하지 않는다. 모든 실행에 똑같이 넣는다.
 
     배가 항로 끝을 지나면(참 위치 기준) 그 실행의 평가가 끝난다. 배는 멈추고, 그 뒤의 거리·충돌·좌초·경보는 세지 않는다.
     """
@@ -399,7 +406,7 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
     aim = trk["aim"]
     cap = aim["cap"]
     # 위조 시작과 방향: 고정 프로필은 시나리오 값(옆으로 끌거나 항로 앞뒤로 민다), 무작위 프로필은 시드마다 뽑은 값.
-    start = noise["spoof_t0"][seed_idx] if "spoof_t0" in noise else np.full(r, float(sc["spoof_start"]))
+    start = _spoof_t0(sc, noise, seed_idx)
     sdir = (_unit(np.degrees(noise["spoof_ang"][seed_idx])) if "spoof_ang" in noise
             else np.tile(aim.get("along", 0.0) * _unit(bearing) - aim["side"] * right, (r, 1)))
     stealth_mag = np.zeros(r)
@@ -408,6 +415,10 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
     if ghost:
         g_x, g_y, g_hdg, g_valid = _ghost_track(route, start, n)
     nt_all = nt + 1 if ghost else nt
+    # 자이로와 속력계 위조. spoof_start는 GPS나 AIS 위조의 시작이고, 센서 위조의 시작은 sensor_spoof_start로 따로 돌려준다
+    sensor_spoof = _sensor.normalize(sensor_spoof, duration=n * DT)
+    spoof_start = np.where(spoof_type == "none", np.nan, start)
+    sensor_start = np.full(r, np.nan) if sensor_spoof is None else _sensor.first_start(sensor_spoof, start)
 
     p = np.tile(np.array(route[0], dtype=float), (r, 1))
     ship = ShipDynamics(r, bearing, {"u_cmd": OWN_SPEED})
@@ -425,7 +436,7 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
     det = _det.Detector(r, detector, det_on, threshold, cusum_h, params=_det.params_for(scenario, profile=noise.get("profile")), dt=DT,
                         features=features, scenario=scenario)
     if stat_split:
-        det.set_split(np.where(spoof_type == "none", np.nan, start))
+        det.set_split(np.fmin(spoof_start, sensor_start))   # 둘 다 켜면 먼저 시작한 쪽
     feat_rec = [] if features else None
     collision_t = np.full(r, np.nan)
     collision_target = np.full(r, -1)
@@ -679,12 +690,15 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
         # 속력계·자이로 측정값(대수 속력이라 조류도, 바람 압류도 모른다)
         hm = ship.hdg + noise["hdg"][seed_idx, i]
         um = ship.u + np.where(ship.u > 0.05, noise["spd"][seed_idx, i], 0.0)
+        if sensor_spoof is not None:   # 이 값은 다음 스텝(t + DT)에 쓰인다
+            hm, um = _sensor.apply(sensor_spoof, t + DT, start, hm, um)
         vel_meas = um[:, None] * _unit(hm)
 
     out = {
         "alarm_t": det.alarm_t,
         "exceed_t": det.exceed_t,
-        "spoof_start": np.where(spoof_type == "none", np.nan, start),
+        "spoof_start": spoof_start,
+        "sensor_spoof_start": sensor_start,
         "rule_stat_max": det.rule_stat_max,
         "cusum_stat_max": det.cusum_stat_max,
         "ml_stat_max": det.ml_stat_max,
@@ -756,8 +770,11 @@ def _attack_meta(spoof_type, start, rate):
 
 
 def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=None, avoidance=True,
-             detector=DEFAULT_DETECTOR, profile="fixed"):
-    """리플레이용 로그(스키마 v2)를 만든다. 실행 0 = 탐지기 OFF, 실행 1 = 탐지기 ON."""
+             detector=DEFAULT_DETECTOR, profile="fixed", sensor_spoof=None):
+    """리플레이용 로그(스키마 v2)를 만든다. 실행 0 = 탐지기 OFF, 실행 1 = 탐지기 ON.
+
+    sensor_spoof(자이로와 속력계 위조, sensor_spoof.py)를 켜면 실제로 쓴 설정을 meta.sensorSpoof에 남긴다.
+    """
     sc = SCENARIOS[scenario]
     n_steps = run_steps(scenario)
     trk = scenario_targets(scenario, DT, n_steps * DT)
@@ -770,9 +787,11 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
     if profile not in PROFILES:
         raise ValueError(f"알 수 없는 교란 프로필: {profile} (fixed, random 중 하나)")
     noise = make_noise([seed], n_steps, profile)
+    sensor_spoof = _sensor.normalize(sensor_spoof, duration=n_steps * DT)
     avoidance = bool(avoidance)
     res = run_batch(scenario, spoof_type, [rate, rate], [0, 0], [False, True], noise,
-                    threshold=threshold, avoidance=avoidance, record=True, detector=detector)
+                    threshold=threshold, avoidance=avoidance, record=True, detector=detector,
+                    sensor_spoof=sensor_spoof)
     thr, h = float(res["rule_threshold"][1]), float(res["cusum_h"][1])
     f = res["frames"]
     # 어느 쪽이든 항로 끝에 닿았으면 두 실행이 모두 끝난 때(도착 또는 사고)에서 로그를 맺는다
@@ -906,6 +925,8 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
             "spoof": {"type": spoof_type, "label": SPOOF_TYPES[spoof_type], "rate": rate,
                       "start": spoof_start, "targetId": trk["aim"]["target"], "hazardId": trk["aim"].get("hazard"),
                       **_attack_meta(spoof_type, spoof_start, rate)},
+            **({} if sensor_spoof is None else
+               {"sensorSpoof": _sensor.resolved(sensor_spoof, _spoof_t0(sc, noise, [0])[0])}),
             "natural": noise["natural"][0],
             "ship": {k: v for k, v in ShipDynamics(1, 0.0).p.items()
                      if k in ("length", "draft", "K", "T", "rudder_max", "rudder_rate", "u_cmd")},

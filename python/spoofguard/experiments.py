@@ -13,6 +13,7 @@ JSON 설정 하나로 시나리오 × 위조 유형 × 위조 속도 × 회피 �
 
 위조 속도(rates)는 속도를 쓰는 위조 방식(sim.RATE_SPOOFS: 서서히·가속 틀기, 흔들기, 탐지 회피, 재밍 후 위조)마다 펼친다.
 점프·재밍·AIS 유령 선박·위조 없음은 속도와 상관없으므로 한 번만 돌린다.
+sensor_spoof(자이로와 속력계 위조, sensor_spoof.py)는 격자로 펼치지 않고 실험의 모든 실행에 똑같이 넣는다.
 (2026-11-18 전에는 drift에만 펼쳐서, 다른 속도 기반 방식이 속도 0, 즉 위치를 옮기지 않는 공격으로 돌았다.)
 탐지기 OFF 실행은 임계값과 상관없으므로 임계값마다 반복하지 않는다(threshold 열이 빈칸).
 """
@@ -33,6 +34,7 @@ import time
 
 import numpy as np
 
+from . import sensor_spoof as _sensor
 from . import sim
 
 CHUNK = 5000                 # run_batch 한 번에 넣는 최대 실행 수(메모리 상한)
@@ -41,7 +43,7 @@ TARGET_DETECT = 0.9          # "탐지된다"고 볼 탐지율(sweep.py와 같�
 SCHEMA = "spoofguard.experiment/1"
 
 ALLOWED_KEYS = ("name", "description", "scenarios", "spoof_types", "rates", "seeds",
-                "thresholds", "avoidance", "detector", "detector_type", "profile")
+                "thresholds", "avoidance", "detector", "detector_type", "profile", "sensor_spoof")
 REQUIRED_KEYS = ("scenarios", "spoof_types", "seeds")
 
 # run_batch 결과 키와 없을 때의 기본값. 통합 전 sim.py에는 뒤쪽 키가 없을 수 있다.
@@ -82,6 +84,15 @@ _SUMMARY_JSON_KEYS = ("scenario", "scenario_label", "spoof_type", "spoof_label")
 
 SPOOF_SHORT = {"drift": "서서히 틀기", "jump": "점프", "accel": "가속 틀기", "sine": "흔들기", "stealth": "탐지 회피 틀기",
                "jam": "재밍", "jam_spoof": "재밍 후 위조", "ais_ghost": "AIS 유령 선박", "none": "없음"}
+
+
+def _spoof_txt(cfg, spoof_type):
+    """보고서에 쓰는 위조 이름. 센서 위조를 켠 실험에서는 spoof_type이 none이어도 위조가 있다."""
+    return "센서 위조만" if spoof_type == "none" and cfg.get("sensor_spoof") else SPOOF_SHORT.get(spoof_type, spoof_type)
+
+
+def _is_spoofed(cfg, spoof_type) -> bool:
+    return spoof_type != "none" or bool(cfg.get("sensor_spoof"))
 
 
 def uses_rate(spoof_type: str) -> bool:
@@ -322,6 +333,13 @@ def _normalize(config):
         "detector_type": det_type,
         "profile": profile,
     }
+    if config.get("sensor_spoof") is not None:   # 끈 실험의 정리된 설정(meta.json)은 예전과 같게 둔다
+        scs = available_scenarios()
+        try:
+            cfg["sensor_spoof"] = _sensor.normalize(config["sensor_spoof"],
+                                                    duration=min(_duration(scs[s]) for s in cfg["scenarios"]))
+        except ValueError as e:
+            raise ConfigError(str(e)) from None
     if not cfg["thresholds"] and True in cfg["detector"]:
         raise ConfigError("detector에 true가 있으면 thresholds(m)를 하나 이상 지정해야 합니다")
     warnings = []
@@ -417,15 +435,21 @@ class _Progress:
             self.callback(self.done, self.total, label)
 
 
+def _sensor_kw(cfg):
+    return {"sensor_spoof": cfg["sensor_spoof"]} if cfg.get("sensor_spoof") else {}
+
+
 def _preflight(cfg, accepted):
     """시나리오 × 위조 유형 × 회피마다 실행 1개를 먼저 돌려 본다. 큰 격자를 다 돌린 뒤에 실패하지 않도록."""
     scs = available_scenarios()
+    sensor = _sensor_kw(cfg)
     noise = sim.make_noise(cfg["seeds"][:1], int(round(max(_duration(scs[s]) for s in cfg["scenarios"])
                                                           / getattr(sim, "DT", 1.0))))
     for scn in cfg["scenarios"]:
         for sp in cfg["spoof_types"]:
             for flag in cfg["avoidance"]:
                 kw = {"avoidance": bool(flag)} if "avoidance" in accepted else {}
+                kw.update(sensor)
                 rate = cfg["rates"][0] if uses_rate(sp) else 0.0
                 try:
                     sim.run_batch(scn, sp, [rate], [0], [True], noise, **kw)
@@ -441,6 +465,8 @@ def _run_grid(cfg, conds, accepted, prog, missing):
     s = len(seeds)
     scs = available_scenarios()
     base_thr = _base_threshold(cfg["detector_type"], profile=cfg.get("profile"))
+    sensor = _sensor_kw(cfg)
+    defaults = {**RESULT_DEFAULTS, **({"sensor_spoof_start": math.nan} if sensor else {})}
     noise_cache = {}
     parts = []
     i = 0
@@ -465,14 +491,14 @@ def _run_grid(cfg, conds, accepted, prog, missing):
         thr_nominal = np.repeat([np.nan if v is None else v for v in nominal], s)
         av = np.repeat([g["avoidance"] for g in group], s).astype(bool)
         sidx = np.tile(np.arange(s), c)
-        out = {k: np.full(c * s, d, dtype=float) for k, d in RESULT_DEFAULTS.items()}
+        out = {k: np.full(c * s, d, dtype=float) for k, d in defaults.items()}
 
         # avoidance는 스칼라로만 넘긴다(배열 지원 여부를 가정하지 않는다)
         for flag in cfg["avoidance"]:
             idx = np.nonzero(av == flag)[0]
             for a in range(0, idx.size, CHUNK):
                 sel = idx[a:a + CHUNK]
-                kw = {}
+                kw = dict(sensor)
                 if "threshold" in accepted:
                     kw["threshold"] = np.where(np.isnan(thr[sel]), base_thr, thr[sel])
                 if "avoidance" in accepted:
@@ -507,6 +533,10 @@ def _run_grid(cfg, conds, accepted, prog, missing):
     danger = float(getattr(sim, "DANGER_M", 200.0))
     alarm = ~np.isnan(runs["alarm_t"])
     spoofed = runs["spoof_type"] != "none"
+    if sensor:   # GPS 위조와 센서 위조 가운데 먼저 시작한 때부터 위조로 본다
+        spoofed = np.ones_like(spoofed)
+        runs["spoof_start"] = np.fmin(runs["spoof_start"], runs["sensor_spoof_start"])
+    runs["spoofed"] = spoofed
     start = np.where(np.isnan(runs["spoof_start"]), 0.0, runs["spoof_start"])
     with np.errstate(invalid="ignore"):
         detected = alarm & spoofed & (runs["alarm_t"] >= start)
@@ -571,13 +601,15 @@ def _summarize(cfg, conds, runs, missing):
         row = dict(cond)
         row["scenario_label"] = scs[cond["scenario"]].get("label", cond["scenario"])
         row["spoof_label"] = spoof_labels.get(cond["spoof_type"], cond["spoof_type"])
+        if cond["spoof_type"] == "none" and cfg.get("sensor_spoof"):
+            row["spoof_label"] = _spoof_txt(cfg, "none")
         row["n"] = s
         for key, count, hit in (("collision", "collisions", runs["collided"]),
                                 ("near_miss", "near_misses", runs["near_miss"])):
             st = _prop(hit, sel)
             row[count] = st["k"]
             row[key + "_rate"], row[key + "_ci_low"], row[key + "_ci_high"] = _r(st["p"]), _r(st["lo"]), _r(st["hi"])
-        if cond["detector"] and cond["spoof_type"] != "none":
+        if cond["detector"] and _is_spoofed(cfg, cond["spoof_type"]):
             st = _prop(runs["detected"], sel)
             row["detections"] = st["k"]
             row["detection_rate"], row["detection_ci_low"], row["detection_ci_high"] = _r(st["p"]), _r(st["lo"]), _r(st["hi"])
@@ -616,6 +648,7 @@ def _summarize(cfg, conds, runs, missing):
             "profile": cfg["profile"],
             "ci": "Wilson 95%",
             "spoof_start": {scn: _spoof_start(scs[scn]) for scn in cfg["scenarios"]},
+            **({"sensor_spoof": cfg["sensor_spoof"]} if cfg.get("sensor_spoof") else {}),
         },
         "conditions": rows,
         "findings": findings,
@@ -646,7 +679,7 @@ class _Sel:
                 col = r.get("thr_nominal", r["threshold"]) if key == "threshold" else r[key]
                 m &= np.isnan(col) if v is None else (col == v)
         if spoofed:
-            m &= r["spoof_type"] != "none"
+            m &= r["spoofed"]
         return m
 
 
@@ -682,7 +715,7 @@ def _findings(cfg, runs, missing):
                                                    "detect_by_rate": [_r(p) for p in per_rate]})
         # 오경보: 위조 없음 실행(전 구간)이 있으면 그것으로, 없으면 위조 시작 전 구간으로
         for scn in cfg["scenarios"]:
-            basis = "none" if "none" in cfg["spoof_types"] else "pre_spoof"
+            basis = "none" if "none" in cfg["spoof_types"] and not cfg.get("sensor_spoof") else "pre_spoof"
             for thr in cfg["thresholds"]:
                 m = sel(scn, "none", detector=True, threshold=thr) if basis == "none" else \
                     sel(scn, detector=True, threshold=thr)
@@ -692,7 +725,7 @@ def _findings(cfg, runs, missing):
                                            "n": st["n"], "rate": _r(st["p"]), "ci_low": _r(st["lo"]),
                                            "ci_high": _r(st["hi"])})
 
-    if det_both and any(sp != "none" for sp in cfg["spoof_types"]):
+    if det_both and any(_is_spoofed(cfg, sp) for sp in cfg["spoof_types"]):
         for av in cfg["avoidance"]:
             off = _prop(runs["collided"], sel(avoidance=av, detector=False, spoofed=True))
             for thr in cfg["thresholds"]:
@@ -746,8 +779,8 @@ def _rate_txt(rate):
     return "" if rate is None else f"{rate:g} m/s"
 
 
-def _cond_txt(scs, d):
-    parts = [scs[d["scenario"]].get("label", d["scenario"]), SPOOF_SHORT.get(d["spoof_type"], d["spoof_type"])]
+def _cond_txt(cfg, scs, d):
+    parts = [scs[d["scenario"]].get("label", d["scenario"]), _spoof_txt(cfg, d["spoof_type"])]
     if d.get("rate") is not None:
         parts.append(_rate_txt(d["rate"]))
     if "avoidance" in d:
@@ -795,7 +828,7 @@ def _highlights(cfg, f):
     if f["avoidance_worse"]:
         ex = f["avoidance_worse"][0]
         out.append(f"회피를 켰을 때 충돌률이 유의하게(95% 신뢰구간 비겹침) 높아진 조건이 {len(f['avoidance_worse'])}개 있습니다. "
-                   f"예: {_cond_txt(scs, ex)} {_pct(ex['collision_off'])} → {_pct(ex['collision_on'])}"
+                   f"예: {_cond_txt(cfg, scs, ex)} {_pct(ex['collision_off'])} → {_pct(ex['collision_on'])}"
                    " (위조된 위치로 회피 판단을 하면 오히려 위험해질 수 있음).")
     elif f["avoidance_effect"]:
         out.append("회피를 켜서 충돌률이 유의하게 높아진 조건은 없습니다.")
@@ -803,7 +836,7 @@ def _highlights(cfg, f):
         rr = f["residual_risk"]
         if rr:
             out.append(f"탐지기 ON({_thr_txt(cfg, f['base_threshold'])})에서도 충돌이 남는 조건 {len(rr)}개. 가장 높은 곳: "
-                       f"{_cond_txt(scs, rr[0])} {_pct(rr[0]['collision_rate'])}.")
+                       f"{_cond_txt(cfg, scs, rr[0])} {_pct(rr[0]['collision_rate'])}.")
         else:
             out.append(f"탐지기 ON({_thr_txt(cfg, f['base_threshold'])})에서는 모든 조건에서 충돌이 없었습니다.")
     return out
@@ -869,7 +902,7 @@ def _meta(config, cfg, started, elapsed, total, n_conds, accepted, missing, warn
 
     here = os.path.dirname(os.path.abspath(__file__))
     code = {}
-    for fn in ("sim.py", "scenarios.py", "colreg.py", "avoidance.py", "ais.py", "experiments.py"):
+    for fn in ("sim.py", "scenarios.py", "colreg.py", "avoidance.py", "ais.py", "experiments.py", "sensor_spoof.py"):
         p = os.path.join(here, fn)
         if os.path.exists(p):
             with open(p, "rb") as fh:
@@ -943,7 +976,8 @@ def _report(cfg, runs, summary, meta):
         else f"{len(seeds)}개"
     L += _table(["항목", "값"], [
         ["시나리오", ", ".join(f"{lab(s)}(`{s}`)" for s in cfg["scenarios"])],
-        ["위조 유형", ", ".join(f"{SPOOF_SHORT.get(s, s)}(`{s}`)" for s in cfg["spoof_types"])],
+        ["위조 유형", ", ".join(f"{_spoof_txt(cfg, s)}(`{s}`)" for s in cfg["spoof_types"])],
+        *([["센서 위조(모든 실행)", _sensor.describe(cfg["sensor_spoof"])]] if cfg.get("sensor_spoof") else []),
         ["위조 속도", (", ".join(f"{r:g}" for r in cfg["rates"]) + " m/s ("
                      + ", ".join(SPOOF_SHORT.get(s, s) for s in cfg["spoof_types"] if uses_rate(s)) + ")")
                     if cfg["rates"] and any(uses_rate(s) for s in cfg["spoof_types"]) else "–"],
@@ -971,6 +1005,9 @@ def _report(cfg, runs, summary, meta):
           "- 위조 속도는 방식마다 뜻이 다르다: 서서히 틀기·재밍 후 위조는 위치를 옮기는 속도, 가속 틀기는 가속 구간 뒤의 속도, "
           "흔들기는 가장 빠를 때의 속도(진폭 = 속도×주기/π), 탐지 회피 틀기는 경보 아래에서 미는 속도.",
           "- 점프·재밍·AIS 유령 선박·위조 없음은 속도와 상관없어 한 번만, 탐지기 OFF는 임계값과 상관없어 한 번만 돌렸다."]
+    if cfg.get("sensor_spoof"):
+        L += ["- 센서 위조: 모든 실행에서 자이로나 속력계의 측정값도 위조했다. 위조 시작은 GPS 위조와 센서 위조 가운데 먼저 시작한 때다. "
+              "위조 없는 실행이 없으므로 오경보는 위조 시작 전의 경보만 센다."]
     if summary["warnings"]:
         L += ["", "주의:", ""] + [f"- {w}" for w in summary["warnings"]]
 
@@ -988,7 +1025,7 @@ def _report(cfg, runs, summary, meta):
                 for sp in cfg["spoof_types"]:
                     for rate in rate_rows(sp):
                         off = _prop(runs["collided"], sel(scn, sp, rate, av, False))
-                        cells = [lab(scn), SPOOF_SHORT.get(sp, sp), "" if rate is None else f"{rate:g}", _ci_txt(off)]
+                        cells = [lab(scn), _spoof_txt(cfg, sp), "" if rate is None else f"{rate:g}", _ci_txt(off)]
                         for thr in cfg["thresholds"]:
                             on = _prop(runs["collided"], sel(scn, sp, rate, av, True, thr))
                             star = " *" if on["n"] and off["n"] and (on["hi"] < off["lo"] or on["lo"] > off["hi"]) else ""
@@ -1015,24 +1052,24 @@ def _report(cfg, runs, summary, meta):
                         star = " *" if c0["n"] and c1["n"] and (c1["hi"] < c0["lo"] or c1["lo"] > c0["hi"]) else ""
                         v0, v1 = _mean(runs["colreg_violations"][m0]), _mean(runs["colreg_violations"][m1])
                         act = _mean(runs["avoid_active_s"][m1])
-                        rows.append([lab(scn), SPOOF_SHORT.get(sp, sp), "" if rate is None else f"{rate:g}",
+                        rows.append([lab(scn), _spoof_txt(cfg, sp), "" if rate is None else f"{rate:g}",
                                      _ci_txt(c0), _ci_txt(c1) + star, _pct(n0["p"], 0), _pct(n1["p"], 0),
                                      "–" if v0 is None else f"{v0:.2f}", "–" if v1 is None else f"{v1:.2f}",
                                      "–" if act is None else f"{act:.0f}"])
             L += _table(["시나리오", "위조", "속도(m/s)", "충돌 끔", "충돌 켬", "근접 끔", "근접 켬",
                          "COLREG 위반 끔", "COLREG 위반 켬", "회피 작동(s)"], rows) + [""]
 
-    if True in cfg["detector"] and any(sp != "none" for sp in cfg["spoof_types"]):
+    if True in cfg["detector"] and any(_is_spoofed(cfg, sp) for sp in cfg["spoof_types"]):
         pooled = " (회피 켬/끔 합산)" if len(cfg["avoidance"]) > 1 else ""
         L += ["", f"## {sec}. 탐지 성능{pooled}", "", "칸: 탐지율 (95% 신뢰구간), 탐지 지연 중앙값", ""]
         sec += 1
         rows = []
         for scn in cfg["scenarios"]:
             for sp in cfg["spoof_types"]:
-                if sp == "none":
+                if not _is_spoofed(cfg, sp):
                     continue
                 for rate in rate_rows(sp):
-                    cells = [lab(scn), SPOOF_SHORT.get(sp, sp), "" if rate is None else f"{rate:g}"]
+                    cells = [lab(scn), _spoof_txt(cfg, sp), "" if rate is None else f"{rate:g}"]
                     for thr in cfg["thresholds"]:
                         m = sel(scn, sp, rate, detector=True, threshold=thr)
                         st = _prop(runs["detected"], m)
