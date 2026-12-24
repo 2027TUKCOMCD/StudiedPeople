@@ -55,7 +55,7 @@
 - 측정값만 바뀐다. 실제 방향과 실제 속력은 그대로다. 자동조타와 회피도 실제 방향을 쓴다.
 - 실험에서는 모든 실행에 똑같이 들어간다. 공격 방식이 `none`인 실행도 센서는 위조됐으므로, 위조 시작 뒤의 경보를 오경보가 아니라 탐지로 센다. 위조 시작은 GPS 위조와 센서 위조 가운데 먼저 시작한 때다.
 - 설정이 잘못되면 실행 전에 오류로 막는다.
-- 계산과 검사는 `sensor_spoof.py`, 설명은 `attacks.py`의 `SENSOR_TYPES`에 있다. 결과와 한계는 [threat-model.md §2.4](threat-model.md)에 있다.
+- 계산과 검사는 `sensor_spoof.py`, 설명은 `attacks.py`의 `SENSOR_TYPES`에 있다. 결과와 한계는 [threat-model.md §2.5](threat-model.md)에 있다.
 
 ### 재밍을 받는 쪽의 동작
 
