@@ -680,11 +680,15 @@ def create_app(settings: Settings) -> FastAPI:
     async def exp_conditions(exp_id: int):
         r = await get_exp(exp_id)
         runs = await q_all(f"SELECT {RUN_SELECT} FROM runs WHERE experiment_id = %s", (exp_id,))
+        sensor = bool((r["config"] or {}).get("sensor_spoof"))
+        if sensor:   # 센서 위조를 켠 실험에는 위조 없는 실행이 없다(spoof_type이 none이어도 센서는 위조됐다)
+            runs = [x for x in runs if x["spoof_type"] != "none"]
         rows = await asyncio.to_thread(stats.three_conditions, runs)
         has_none = any(x["spoof_type"] == "none" for x in runs)
         has_off = any(not x["detector"] for x in runs)
         has_on = any(x["detector"] for x in runs)
-        missing = [m for m, ok in (("위조 없음(spoof_types에 none)", has_none), ("탐지기 OFF", has_off),
+        none_txt = "위조 없음(센서 위조를 켠 실험)" if sensor else "위조 없음(spoof_types에 none)"
+        missing = [m for m, ok in ((none_txt, has_none), ("탐지기 OFF", has_off),
                                    ("탐지기 ON", has_on)) if not ok]
         return {"experiment": exp_view(r), "rows": rows, "missing": missing}
 
@@ -702,7 +706,8 @@ def create_app(settings: Settings) -> FastAPI:
 
     async def run_with_exp(run_id):
         r = await q_one(f"""SELECT {RUN_SELECT_Q}, e.code_version, e.profile, e.detector_params_id,
-                                   e.model_id AS exp_model_id, e.name AS experiment_name
+                                   e.model_id AS exp_model_id, e.name AS experiment_name,
+                                   e.config->'sensor_spoof' AS sensor_spoof
                             FROM runs JOIN experiments e ON e.id = runs.experiment_id WHERE runs.id = %s""", (run_id,))
         if r is None:
             raise ApiError(404, "not_found", "그런 실행이 없습니다")
@@ -711,7 +716,8 @@ def create_app(settings: Settings) -> FastAPI:
     def run_sim_params(r):
         return {"scenario": r["scenario"], "spoof_type": r["spoof_type"], "rate": float(r["rate"] or 0.0),
                 "seed": int(r["seed"]), "threshold": None if r["threshold"] is None else float(r["threshold"]),
-                "avoidance": bool(r["avoidance"]), "detector": r["detector_type"], "profile": r["profile"]}
+                "avoidance": bool(r["avoidance"]), "detector": r["detector_type"], "profile": r["profile"],
+                **({"sensor_spoof": r["sensor_spoof"]} if r["sensor_spoof"] else {})}   # 실험 전체에 걸린 설정
 
     @app.get("/api/runs/{run_id}")
     async def get_run(run_id: int):

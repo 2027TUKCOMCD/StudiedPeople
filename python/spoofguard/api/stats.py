@@ -157,7 +157,9 @@ def compare_detectors(runs_a, runs_b):
         groups.setdefault(k[:4], []).append(k)
     rows = []
     for (sc, sp, rate, av), ks in groups.items():
-        field = "false_alarm" if sp == "none" else "detected"
+        # 위조 없는 실행은 detected가 비어 있다. 센서 위조를 켠 실험은 spoof_type이 none이어도 탐지를 센다
+        clean = sp == "none" and any(x[k].get("detected") is None for x in (ia, ib) for k in ks)
+        field = "false_alarm" if clean else "detected"
         a = [ia[k][field] for k in ks]
         b = [ib[k][field] for k in ks]
         rows.append({
