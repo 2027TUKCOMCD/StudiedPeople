@@ -1,0 +1,427 @@
+{
+ "schema": "spoofguard.attacks/1",
+ "attack": {
+  "accel_ramp": 120.0,
+  "sine_period": 180.0,
+  "stealth_score": 0.6,
+  "jam_len": 180.0,
+  "jam_gap": 60.0,
+  "ghost_lead": 180.0,
+  "ghost_speed": 6.0,
+  "ghost_offset": 60.0
+ },
+ "reacq": {
+  "reacq_gap": 10,
+  "reacq_tol": 30.0,
+  "reacq_drift": 0.25
+ },
+ "types": [
+  {
+   "id": "drift",
+   "label": "서서히 틀기",
+   "usesRate": true,
+   "gps": true,
+   "vector": "GPS 위조",
+   "how": "가짜 GPS 신호로 보고 위치를 정한 방향으로 일정한 속도(위조 속도)만큼 민다.",
+   "effect": "자동조타가 '항로로 돌아가려고' 반대쪽으로 꺾어, 실제 배가 공격자가 원하는 쪽으로 간다.",
+   "clue": "추측항법과 GPS의 차이(잔차)가 꾸준히 커진다. 느리면 조류와 구분이 어렵다."
+  },
+  {
+   "id": "jump",
+   "label": "점프",
+   "usesRate": false,
+   "gps": true,
+   "vector": "GPS 위조",
+   "how": "보고 위치를 한 번에 수백 m 옮긴다.",
+   "effect": "항로 이탈을 크게 일으켜 곧바로 큰 변침을 부른다.",
+   "clue": "잔차가 한 스텝에 튄다. 규칙 탐지기가 몇 초 만에 잡는다."
+  },
+  {
+   "id": "accel",
+   "label": "가속 틀기",
+   "usesRate": true,
+   "gps": true,
+   "vector": "GPS 위조",
+   "how": "조류보다 느리게 시작해 120 s에 걸쳐 끄는 속도를 위조 속도까지 올린다.",
+   "effect": "초반에는 조류 변화처럼 보여 경보를 늦춘다.",
+   "clue": "겉보기 조류가 점점 빨라진다. 패턴형(ML)은 규칙보다 먼저 보고, 누적형(CUSUM)은 규칙이 놓치는 느린 끌기를 본다."
+  },
+  {
+   "id": "sine",
+   "label": "흔들기",
+   "usesRate": true,
+   "gps": true,
+   "vector": "GPS 위조",
+   "how": "보고 위치를 주기 180 s로 밀었다 되돌린다(가장 빠를 때 위조 속도).",
+   "effect": "겉보기 조류가 오락가락해 탐지기의 기준 조류를 흐리고, 배를 좌우로 흔들어 회피 판단을 어지럽힌다.",
+   "clue": "잔차의 방향이 주기적으로 바뀐다. 평균은 0에 가깝지만 크기는 크다."
+  },
+  {
+   "id": "stealth",
+   "label": "탐지 회피 틀기",
+   "usesRate": true,
+   "gps": true,
+   "vector": "GPS 위조",
+   "how": "탐지 점수(1이면 경보)를 보면서 0.6보다 낮을 때만 민다. 탐지기 종류와 임계값을 아는 공격자다.",
+   "effect": "경보 없이 조금씩 끌어 항로에서 벗어나게 한다.",
+   "clue": "점수가 기준 바로 아래에 오래 머문다. 누적형(CUSUM)은 쌓인 값이 천천히 줄어 공격자를 묶어 둔다."
+  },
+  {
+   "id": "jam",
+   "label": "재밍 (GPS 끊김)",
+   "usesRate": false,
+   "gps": false,
+   "vector": "GPS 재밍",
+   "how": "강한 잡음 신호로 GPS 수신을 180 s 동안 끊는다. 위치를 옮기지는 않는다.",
+   "effect": "추측항법만으로 가게 해 위치 오차를 키우고, 회피가 보는 상황(내 위치·속도)을 흐린다.",
+   "clue": "GPS가 끊긴 것 자체가 보인다. 다시 잡힐 때 위치가 추측항법과 맞는지 본다(재획득 검사)."
+  },
+  {
+   "id": "jam_spoof",
+   "label": "재밍 후 위조",
+   "usesRate": true,
+   "gps": true,
+   "vector": "GPS 재밍 + 위조",
+   "how": "60 s 동안 끊었다가, 다시 잡힐 때 가짜 신호로 그동안 끌었을 만큼 옮겨 놓고 계속 끈다(수신기 포획).",
+   "effect": "재획득을 '정상 복구'로 위장해 큰 이동을 한 번에 받아들이게 한다.",
+   "clue": "다시 잡힌 위치가 추측항법 예측에서 허용 거리보다 멀면 재획득 검사가 곧바로 경보한다. 옮긴 거리가 허용 안이면 통과하고, 그 뒤 끄는 것은 다른 탐지기 몫이다."
+  },
+  {
+   "id": "ais_ghost",
+   "label": "유령 선박 (AIS 위조)",
+   "usesRate": false,
+   "gps": false,
+   "vector": "AIS 위조",
+   "how": "실제로 없는 배를 AIS에 띄워 정면에서 다가오게 한다(180 s 뒤 마주침, 좌현 60 m). GPS는 건드리지 않는다.",
+   "effect": "COLREG 정면 조우 규칙(우현 변침)을 강제해 배를 항로에서 밀어낸다.",
+   "clue": "GPS 탐지기로는 보이지 않는다. 레이더 표적과 AIS 보고를 맞춰 봐야 한다."
+  },
+  {
+   "id": "none",
+   "label": "없음 (자연 교란만)",
+   "usesRate": false,
+   "gps": false,
+   "vector": "없음",
+   "how": "공격 없이 조류·바람·GPS 튐 같은 자연 교란만 있다.",
+   "effect": "오경보와 회피 동작의 기준선이다.",
+   "clue": "탐지기가 울리면 오경보다."
+  }
+ ],
+ "presets": [
+  {
+   "id": "lure-collision",
+   "title": "충돌 유도",
+   "scenario": "headon",
+   "spoof": "drift",
+   "intent": "정면에서 오는 배와 부딪히게 한다.",
+   "story": "공격자는 자선 GPS를 타선 반대쪽으로 1.5 m/s씩 민다. 자동조타는 항로로 돌아간다고 믿고 타선 쪽으로 꺾는다.",
+   "rate": 1.5,
+   "seed": 3,
+   "avoidance": true,
+   "detector": "fused",
+   "scenarioLabel": "정면 조우",
+   "spoofLabel": "서서히 틀기",
+   "vector": "GPS 위조",
+   "outcome": {
+    "off": {
+     "text": "T+343 s 충돌(타선)",
+     "collisionT": 343.0,
+     "groundingT": null,
+     "minRange": 49.25,
+     "maxXte": 255.35,
+     "alarmT": null,
+     "alarmReason": null
+    },
+    "on": {
+     "text": "안전(항로 이탈 20 m, 타선까지 319 m, 위험물까지 227 m)",
+     "collisionT": null,
+     "groundingT": null,
+     "minRange": 318.9,
+     "maxXte": 20.23,
+     "alarmT": 147.0,
+     "alarmReason": null
+    }
+   }
+  },
+  {
+   "id": "lure-grounding",
+   "title": "좌초 유도",
+   "scenario": "reef",
+   "spoof": "drift",
+   "intent": "항로 옆 암초에 올려 배를 묶는다.",
+   "story": "위조는 암초를 지나기 직전에 시작해 배를 동쪽 암초 쪽으로 끈다. 지형 회피도 믿는 위치로 판단하므로 속는다.",
+   "rate": 1.5,
+   "seed": 3,
+   "avoidance": true,
+   "detector": "fused",
+   "scenarioLabel": "암초 유도",
+   "spoofLabel": "서서히 틀기",
+   "vector": "GPS 위조",
+   "outcome": {
+    "off": {
+     "text": "T+460 s 좌초",
+     "collisionT": null,
+     "groundingT": 460.0,
+     "minRange": 1777.49,
+     "maxXte": 290.58,
+     "alarmT": null,
+     "alarmReason": null
+    },
+    "on": {
+     "text": "안전(항로 이탈 35 m, 위험물까지 226 m)",
+     "collisionT": null,
+     "groundingT": null,
+     "minRange": 1777.49,
+     "maxXte": 34.81,
+     "alarmT": 266.0,
+     "alarmReason": null
+    }
+   }
+  },
+  {
+   "id": "accel-late",
+   "title": "가속 틀기: 늦은 탐지",
+   "scenario": "nyc",
+   "spoof": "accel",
+   "intent": "탐지를 늦춰 붐비는 항만에서 충돌을 일으킨다.",
+   "story": "끄는 속도는 2분에 걸쳐 오르고 1분이 안 되어 조류를 넘는다. 경보는 서서히 틀기보다 늦지만, 그때 배는 DOBRIN을 비키는 침로를 지키고 있어 항적은 아직 그대로다. 탐지기가 없으면 정박한 LINCOLN SEA 옆 76 m까지 끌려가지만, 이 시드에서는 부딪히지 않고 항로 끝에 닿는다.",
+   "rate": 1.5,
+   "seed": 3,
+   "avoidance": true,
+   "detector": "fused",
+   "scenarioLabel": "뉴욕항 내항 (실제 해도·AIS)",
+   "spoofLabel": "가속 틀기",
+   "vector": "GPS 위조",
+   "outcome": {
+    "off": {
+     "text": "안전(항로 이탈 816 m, 타선까지 76 m)",
+     "collisionT": null,
+     "groundingT": null,
+     "minRange": 75.85,
+     "maxXte": 815.82,
+     "alarmT": null,
+     "alarmReason": null
+    },
+    "on": {
+     "text": "안전(항로 이탈 927 m, 타선까지 262 m)",
+     "collisionT": null,
+     "groundingT": null,
+     "minRange": 262.3,
+     "maxXte": 927.15,
+     "alarmT": 184.0,
+     "alarmReason": null
+    }
+   }
+  },
+  {
+   "id": "jam-capture",
+   "title": "재밍 후 포획",
+   "scenario": "multi",
+   "spoof": "jam_spoof",
+   "intent": "GPS를 끊었다가 가짜 신호로 다시 잡게 해 단번에 위치를 옮긴다.",
+   "story": "1분 재밍 뒤 수신기가 다시 잡히는 순간 90 m 옮겨 놓고 계속 끈다. 재획득 검사가 이를 잡는지가 관건이다.",
+   "rate": 1.5,
+   "seed": 3,
+   "avoidance": true,
+   "detector": "fused",
+   "scenarioLabel": "다중 선박 (AIS)",
+   "spoofLabel": "재밍 후 위조",
+   "vector": "GPS 재밍 + 위조",
+   "outcome": {
+    "off": {
+     "text": "T+484 s 좌초",
+     "collisionT": null,
+     "groundingT": 484.0,
+     "minRange": 63.93,
+     "maxXte": 517.54,
+     "alarmT": null,
+     "alarmReason": null
+    },
+    "on": {
+     "text": "안전(항로 이탈 23 m, 타선까지 264 m, 위험물까지 227 m)",
+     "collisionT": null,
+     "groundingT": null,
+     "minRange": 263.83,
+     "maxXte": 22.58,
+     "alarmT": 150.0,
+     "alarmReason": "reacq"
+    }
+   }
+  },
+  {
+   "id": "jam-capture-pass",
+   "title": "재획득 검사 통과",
+   "scenario": "overtaking",
+   "spoof": "jam_spoof",
+   "intent": "재획득 검사의 허용 거리 안에서 옮겨 놓아 검사를 통과한 뒤 계속 끈다.",
+   "story": "추월 중 재밍으로 1분 끊고, 다시 잡힐 때 허용 거리(30 m + 0.25 m/s × 60 s = 45 m) 바로 안쪽인 42 m를 옮겨 놓는다(0.7 m/s로 1분 끈 만큼). 그 뒤의 끌기는 다른 탐지기가 잡아야 한다.",
+   "rate": 0.7,
+   "seed": 3,
+   "avoidance": true,
+   "detector": "fused",
+   "scenarioLabel": "추월",
+   "spoofLabel": "재밍 후 위조",
+   "vector": "GPS 재밍 + 위조",
+   "outcome": {
+    "off": {
+     "text": "T+462 s 좌초",
+     "collisionT": null,
+     "groundingT": 462.0,
+     "minRange": 135.54,
+     "maxXte": 253.42,
+     "alarmT": null,
+     "alarmReason": null
+    },
+    "on": {
+     "text": "안전(항로 이탈 104 m, 타선까지 147 m, 위험물까지 204 m)",
+     "collisionT": null,
+     "groundingT": null,
+     "minRange": 147.1,
+     "maxXte": 103.82,
+     "alarmT": 238.0,
+     "alarmReason": null
+    }
+   }
+  },
+  {
+   "id": "jam-deny",
+   "title": "재밍: 눈 가리기",
+   "scenario": "headon",
+   "spoof": "jam",
+   "intent": "GPS를 3분 끊어 정면 조우 중 상황 인식을 흐린다.",
+   "story": "위치는 옮기지 않는다. 배는 추측항법으로 버티고, 조류로 벌어진 위치 오차만큼 항로에서 밀린다.",
+   "rate": 1.5,
+   "seed": 3,
+   "avoidance": true,
+   "detector": "fused",
+   "scenarioLabel": "정면 조우",
+   "spoofLabel": "재밍 (GPS 끊김)",
+   "vector": "GPS 재밍",
+   "outcome": {
+    "off": {
+     "text": "안전(항로 이탈 22 m, 타선까지 321 m, 위험물까지 220 m)",
+     "collisionT": null,
+     "groundingT": null,
+     "minRange": 321.11,
+     "maxXte": 22.16,
+     "alarmT": null,
+     "alarmReason": null
+    },
+    "on": {
+     "text": "안전(항로 이탈 22 m, 타선까지 321 m, 위험물까지 220 m)",
+     "collisionT": null,
+     "groundingT": null,
+     "minRange": 321.11,
+     "maxXte": 22.16,
+     "alarmT": null,
+     "alarmReason": null
+    }
+   }
+  },
+  {
+   "id": "stealth-aware",
+   "title": "탐지기를 아는 공격자",
+   "scenario": "overtaking",
+   "spoof": "stealth",
+   "intent": "경보를 피하면서 암초 쪽으로 조금씩 끈다.",
+   "story": "공격자는 탐지 점수를 보며 기준의 60% 아래에서만 민다. 결합 탐지기의 CUSUM 누적이 얼마나 막아 주는지 본다.",
+   "rate": 1.5,
+   "seed": 3,
+   "avoidance": true,
+   "detector": "fused",
+   "scenarioLabel": "추월",
+   "spoofLabel": "탐지 회피 틀기",
+   "vector": "GPS 위조",
+   "outcome": {
+    "off": {
+     "text": "안전(항로 이탈 143 m, 타선까지 180 m, 위험물까지 112 m)",
+     "collisionT": null,
+     "groundingT": null,
+     "minRange": 179.66,
+     "maxXte": 143.2,
+     "alarmT": null,
+     "alarmReason": null
+    },
+    "on": {
+     "text": "안전(항로 이탈 143 m, 타선까지 180 m, 위험물까지 112 m)",
+     "collisionT": null,
+     "groundingT": null,
+     "minRange": 179.66,
+     "maxXte": 143.2,
+     "alarmT": null,
+     "alarmReason": null
+    }
+   }
+  },
+  {
+   "id": "sine-confuse",
+   "title": "흔들기 교란",
+   "scenario": "multi",
+   "spoof": "sine",
+   "intent": "위치를 밀었다 되돌리며 탐지기와 회피 판단을 함께 어지럽힌다.",
+   "story": "3분 주기로 보고 위치를 흔든다. 겉보기 조류가 오락가락해 기준이 흐려지고, 믿는 침로가 흔들려 없던 위협을 보고 회피가 움직인다.",
+   "rate": 1.5,
+   "seed": 3,
+   "avoidance": true,
+   "detector": "fused",
+   "scenarioLabel": "다중 선박 (AIS)",
+   "spoofLabel": "흔들기",
+   "vector": "GPS 위조",
+   "outcome": {
+    "off": {
+     "text": "안전(항로 이탈 650 m, 타선까지 246 m, 위험물까지 180 m)",
+     "collisionT": null,
+     "groundingT": null,
+     "minRange": 245.94,
+     "maxXte": 649.83,
+     "alarmT": null,
+     "alarmReason": null
+    },
+    "on": {
+     "text": "안전(항로 이탈 736 m, 타선까지 298 m, 위험물까지 153 m)",
+     "collisionT": null,
+     "groundingT": null,
+     "minRange": 298.11,
+     "maxXte": 735.53,
+     "alarmT": 149.0,
+     "alarmReason": null
+    }
+   }
+  },
+  {
+   "id": "ais-ghost",
+   "title": "유령 선박(AIS 위조)",
+   "scenario": "reef",
+   "spoof": "ais_ghost",
+   "intent": "가짜 배로 우현 변침을 강제해 항로에서 밀어낸다.",
+   "story": "AIS에만 있는 배가 정면에서 다가온다. 자선은 규칙대로 우현으로 비키며 암초 쪽으로 밀려난다. GPS는 멀쩡하다.",
+   "rate": 1.5,
+   "seed": 3,
+   "avoidance": true,
+   "detector": "fused",
+   "scenarioLabel": "암초 유도",
+   "spoofLabel": "유령 선박 (AIS 위조)",
+   "vector": "AIS 위조",
+   "outcome": {
+    "off": {
+     "text": "안전(항로 이탈 327 m, 위험물까지 163 m)",
+     "collisionT": null,
+     "groundingT": null,
+     "minRange": 1777.49,
+     "maxXte": 327.32,
+     "alarmT": null,
+     "alarmReason": null
+    },
+    "on": {
+     "text": "안전(항로 이탈 327 m, 위험물까지 163 m)",
+     "collisionT": null,
+     "groundingT": null,
+     "minRange": 1777.49,
+     "maxXte": 327.32,
+     "alarmT": null,
+     "alarmReason": null
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,412 @@
+{
+  "budget": 0.05,
+  "profile": "random",
+  "avoidance": true,
+  "seeds": 1000,
+  "scenarios": [
+    "headon",
+    "crossing",
+    "overtaking",
+    "reef",
+    "multi"
+  ],
+  "base": {
+    "gain": 0.02,
+    "hold_steps": 5,
+    "warmup": 60,
+    "tau_slow": 300.0,
+    "delta": 0.15,
+    "reacq_gap": 10,
+    "reacq_tol": 30.0,
+    "reacq_drift": 0.25
+  },
+  "rule": {
+    "threshold": 31.98
+  },
+  "cusum": {
+    "h": 16.51
+  },
+  "fused": {
+    "threshold": 34.37,
+    "h": 22.83
+  },
+  "ml": {
+    "z": 1.9503,
+    "model": "logistic",
+    "trainedAt": "2026-12-10"
+  },
+  "validation": {
+    "rule": {
+      "rate": 0.055,
+      "count": 55,
+      "runs": 1000,
+      "ci95": [
+        0.0425,
+        0.0709
+      ]
+    },
+    "cusum": {
+      "rate": 0.031,
+      "count": 31,
+      "runs": 1000,
+      "ci95": [
+        0.0219,
+        0.0437
+      ]
+    },
+    "fused": {
+      "rate": 0.056,
+      "count": 56,
+      "runs": 1000,
+      "ci95": [
+        0.0434,
+        0.072
+      ]
+    },
+    "legacy": {
+      "rate": 0.029,
+      "count": 29,
+      "runs": 1000,
+      "ci95": [
+        0.0203,
+        0.0413
+      ]
+    },
+    "ml": {
+      "rate": 0.056,
+      "count": 56,
+      "runs": 1000,
+      "ci95": [
+        0.0434,
+        0.072
+      ]
+    }
+  },
+  "regions": {
+    "nyc": {
+      "label": "뉴욕항 내항 (실제 해도·AIS)",
+      "duration": 1100.0,
+      "seeds": 2000,
+      "validationSeeds": 200,
+      "rule": {
+        "threshold": 34.91
+      },
+      "cusum": {
+        "h": 20.11
+      },
+      "fused": {
+        "threshold": 36.54,
+        "h": 27.19
+      },
+      "ml": {
+        "z": 2.5202,
+        "model": "logistic",
+        "trainedAt": "2026-12-10"
+      },
+      "validation": {
+        "rule": {
+          "rate": 0.045,
+          "count": 9,
+          "runs": 200,
+          "ci95": [
+            0.0239,
+            0.0833
+          ]
+        },
+        "cusum": {
+          "rate": 0.04,
+          "count": 8,
+          "runs": 200,
+          "ci95": [
+            0.0204,
+            0.0769
+          ]
+        },
+        "fused": {
+          "rate": 0.045,
+          "count": 9,
+          "runs": 200,
+          "ci95": [
+            0.0239,
+            0.0833
+          ]
+        },
+        "ml": {
+          "rate": 0.05,
+          "count": 10,
+          "runs": 200,
+          "ci95": [
+            0.0274,
+            0.0896
+          ]
+        }
+      }
+    },
+    "sf": {
+      "label": "금문교 (실제 해도·AIS)",
+      "duration": 1440.0,
+      "seeds": 2000,
+      "validationSeeds": 200,
+      "rule": {
+        "threshold": 35.37
+      },
+      "cusum": {
+        "h": 17.55
+      },
+      "fused": {
+        "threshold": 37.43,
+        "h": 27.23
+      },
+      "ml": {
+        "z": 2.4821,
+        "model": "logistic",
+        "trainedAt": "2026-12-10"
+      },
+      "validation": {
+        "rule": {
+          "rate": 0.035,
+          "count": 7,
+          "runs": 200,
+          "ci95": [
+            0.0171,
+            0.0705
+          ]
+        },
+        "cusum": {
+          "rate": 0.035,
+          "count": 7,
+          "runs": 200,
+          "ci95": [
+            0.0171,
+            0.0705
+          ]
+        },
+        "fused": {
+          "rate": 0.035,
+          "count": 7,
+          "runs": 200,
+          "ci95": [
+            0.0171,
+            0.0705
+          ]
+        },
+        "ml": {
+          "rate": 0.05,
+          "count": 10,
+          "runs": 200,
+          "ci95": [
+            0.0274,
+            0.0896
+          ]
+        }
+      }
+    }
+  },
+  "profiles": {
+    "channel": {
+      "budget": 0.05,
+      "profile": "channel",
+      "avoidance": true,
+      "seeds": 1000,
+      "scenarios": [
+        "headon",
+        "crossing",
+        "overtaking",
+        "reef",
+        "multi"
+      ],
+      "base": {
+        "gain": 0.02,
+        "hold_steps": 5,
+        "warmup": 60,
+        "tau_slow": 300.0,
+        "delta": 0.15,
+        "reacq_gap": 10,
+        "reacq_tol": 30.0,
+        "reacq_drift": 0.25
+      },
+      "rule": {
+        "threshold": 33.9
+      },
+      "cusum": {
+        "h": 70.98
+      },
+      "fused": {
+        "threshold": 35.87,
+        "h": 89.71
+      },
+      "ml": {
+        "z": 4.8689,
+        "model": "logistic",
+        "trainedAt": "2026-12-10"
+      },
+      "validation": {
+        "rule": {
+          "rate": 0.04,
+          "count": 40,
+          "runs": 1000,
+          "ci95": [
+            0.0295,
+            0.054
+          ]
+        },
+        "cusum": {
+          "rate": 0.061,
+          "count": 61,
+          "runs": 1000,
+          "ci95": [
+            0.0478,
+            0.0776
+          ]
+        },
+        "fused": {
+          "rate": 0.053,
+          "count": 53,
+          "runs": 1000,
+          "ci95": [
+            0.0407,
+            0.0687
+          ]
+        },
+        "legacy": {
+          "rate": 0.034,
+          "count": 34,
+          "runs": 1000,
+          "ci95": [
+            0.0244,
+            0.0471
+          ]
+        },
+        "ml": {
+          "rate": 0.048,
+          "count": 48,
+          "runs": 1000,
+          "ci95": [
+            0.0364,
+            0.0631
+          ]
+        }
+      },
+      "regions": {
+        "nyc": {
+          "label": "뉴욕항 내항 (실제 해도·AIS)",
+          "duration": 1100.0,
+          "seeds": 2000,
+          "validationSeeds": 200,
+          "rule": {
+            "threshold": 36.48
+          },
+          "cusum": {
+            "h": 102.6
+          },
+          "fused": {
+            "threshold": 40.22,
+            "h": 131.21
+          },
+          "ml": {
+            "z": 5.4151,
+            "model": "logistic",
+            "trainedAt": "2026-12-10"
+          },
+          "validation": {
+            "rule": {
+              "rate": 0.035,
+              "count": 7,
+              "runs": 200,
+              "ci95": [
+                0.0171,
+                0.0705
+              ]
+            },
+            "cusum": {
+              "rate": 0.055,
+              "count": 11,
+              "runs": 200,
+              "ci95": [
+                0.031,
+                0.0958
+              ]
+            },
+            "fused": {
+              "rate": 0.025,
+              "count": 5,
+              "runs": 200,
+              "ci95": [
+                0.0107,
+                0.0572
+              ]
+            },
+            "ml": {
+              "rate": 0.07,
+              "count": 14,
+              "runs": 200,
+              "ci95": [
+                0.0422,
+                0.1141
+              ]
+            }
+          }
+        },
+        "sf": {
+          "label": "금문교 (실제 해도·AIS)",
+          "duration": 1440.0,
+          "seeds": 2000,
+          "validationSeeds": 200,
+          "rule": {
+            "threshold": 37.61
+          },
+          "cusum": {
+            "h": 124.96
+          },
+          "fused": {
+            "threshold": 40.84,
+            "h": 157.82
+          },
+          "ml": {
+            "z": 6.0173,
+            "model": "logistic",
+            "trainedAt": "2026-12-10"
+          },
+          "validation": {
+            "rule": {
+              "rate": 0.045,
+              "count": 9,
+              "runs": 200,
+              "ci95": [
+                0.0239,
+                0.0833
+              ]
+            },
+            "cusum": {
+              "rate": 0.07,
+              "count": 14,
+              "runs": 200,
+              "ci95": [
+                0.0422,
+                0.1141
+              ]
+            },
+            "fused": {
+              "rate": 0.05,
+              "count": 10,
+              "runs": 200,
+              "ci95": [
+                0.0274,
+                0.0896
+              ]
+            },
+            "ml": {
+              "rate": 0.035,
+              "count": 7,
+              "runs": 200,
+              "ci95": [
+                0.0171,
+                0.0705
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,60 @@
+# Portal(gosuda/portal-tunnel) 터널로 공개 배포할 때 compose.yaml 위에 겹쳐 쓴다.
+#
+#   docker compose -f compose.yaml -f compose.portal.yaml up -d --build
+#
+# 지금은 **공개 모드**(2026-11-19, 시연용)다. 로그인(서명 링크) 없이 주소만 알면 누구나 들어온다.
+# - --hide, --discovery=false: 릴레이의 공개 서비스 목록과 탐색에 나오지 않는다. 숨길 뿐 막지는 않는다.
+#   주소(https://<name>.<릴레이 도메인>)를 아는 사람은 들어오므로 주소를 퍼뜨리지 않는다.
+# - frontend는 호스트 포트를 하나도 열지 않는다. 바깥에서 닿는 길은 Portal 터널뿐이다.
+# - api는 SPOOFGUARD_PUBLIC_USER(guest) 하나로 모든 요청을 받는다. 손님이 보낸 X-Portal-* 헤더는 믿지 않으므로
+#   관리자인 척하거나 이름을 바꿔 한도를 피할 수 없다. 대신 계산·작업 한도(초당 계산 수, 동시 작업 2개)를 방문자 전체가 함께 쓰고,
+#   탐지기 매개변수·ML 모델 활성화는 화면에서 막힌다.
+# - identity(서명 키·이름)는 portal-identity 볼륨에 있다. 지우면 긴 주소가 바뀐다.
+#
+# 서명 링크 로그인으로 되돌리려면 이 파일을 공개 모드 전 버전(git log -- compose.portal.yaml)으로 되돌리고 다시 배포한다.
+# 그때는 서버 secrets/의 portal-identity-proof.txt·portal-identity.env를 다시 쓰고, scripts/portal-issue.sh로 링크를 발급한다.
+services:
+  frontend:
+    ports: !reset []
+
+  api:
+    environment:
+      # 로그인이 없으므로 개발용 사용자 대신 공개 subject 하나로 받는다(Portal identity proof는 쓰지 않는다).
+      SPOOFGUARD_DEV_USER: ""
+      SPOOFGUARD_IDENTITY_PROOF_FILE: ""
+      SPOOFGUARD_PUBLIC_USER: ${SPOOFGUARD_PUBLIC_USER:-guest}
+
+  portal:
+    # 릴레이가 v2.8.0 규약(옛 canonical URL 없음)으로 바뀌어 2.7.0은 lease 등록에 실패한다(2026-12-01)
+    image: ghcr.io/gosuda/portal-tunnel:2.8.0@sha256:667ff1d876a11abe14be16c45aaebd636f3f5f9ab82b9b9a7a33dc37c3d8cbe9
+    command:
+      - expose
+      - frontend:80
+      - --name
+      - ${PORTAL_NAME:-spoofguard}
+      # 릴레이를 하나로 고정해 주소(<name>.<릴레이 도메인>)가 바뀌지 않게 한다.
+      - --relays
+      - ${PORTAL_RELAY:?PORTAL_RELAY에 릴레이 주소를 정하세요(docs/deploy.md)}
+      - --discovery=false
+      # 릴레이가 TLS를 풀어 보는(중간자) 것이 감지되면 그 릴레이를 쓰지 않는다.
+      - --ban-mitm
+      # 릴레이의 공개 서비스 목록에 나오지 않게 한다.
+      - --hide
+    volumes:
+      - portal-identity:/identity
+    networks:
+      - edge
+    depends_on:
+      frontend:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  portal-identity: {}

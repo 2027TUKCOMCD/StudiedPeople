@@ -1,0 +1,2797 @@
+{
+ "schema": "spoofguard.log/2",
+ "meta": {
+  "source": "python",
+  "scenario": "multi",
+  "scenarioLabel": "부산 접근 · 다중 선박",
+  "rule": "COLREG 제13~17조",
+  "seed": 7,
+  "dt": 0.5,
+  "duration": 9.5,
+  "route": [
+   [
+    0,
+    -50
+   ],
+   [
+    0,
+    2600
+   ]
+  ],
+  "targets": [
+   {
+    "id": "T1",
+    "name": "타선 1",
+    "source": "synthetic",
+    "mmsi": null,
+    "length": 40
+   },
+   {
+    "id": "T2",
+    "name": "타선 2",
+    "source": "synthetic",
+    "mmsi": null,
+    "length": 25.5
+   },
+   {
+    "id": "440123456",
+    "name": "부산 예인선",
+    "source": "ais",
+    "mmsi": "440123456",
+    "length": 32
+   }
+  ],
+  "thresholds": {
+   "collision": 50,
+   "danger": 200,
+   "residual": 35
+  },
+  "detector": {
+   "gain": 0.02,
+   "holdSteps": 5
+  },
+  "spoof": {
+   "type": "jump",
+   "label": "점프",
+   "rate": 1.5,
+   "start": 1.0
+  },
+  "natural": []
+ },
+ "runs": {
+  "off": {
+   "frames": [
+    {
+     "t": 0.0,
+     "own": {
+      "x": 0.0,
+      "y": -50.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 0.0,
+      "y": -50.0
+     },
+     "est": {
+      "x": 0.0,
+      "y": -50.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 80.0,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 60.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": null,
+       "y": null,
+       "hdg": null,
+       "sog": null,
+       "valid": false
+      }
+     ],
+     "det": {
+      "residual": 0.0,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": false,
+      "targetId": null,
+      "cmdHdg": 2.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 84.85,
+      "nearestId": "T2",
+      "xte": 0.0
+     },
+     "after": false
+    },
+    {
+     "t": 0.5,
+     "own": {
+      "x": 0.3,
+      "y": -47.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 0.4,
+      "y": -47.0
+     },
+     "est": {
+      "x": 0.3,
+      "y": -47.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 77.5,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 58.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": null,
+       "y": null,
+       "hdg": null,
+       "sog": null,
+       "valid": false
+      }
+     ],
+     "det": {
+      "residual": 0.7,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": false,
+      "targetId": null,
+      "cmdHdg": 2.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 81.11,
+      "nearestId": "T2",
+      "xte": 0.3
+     },
+     "after": false
+    },
+    {
+     "t": 1.0,
+     "own": {
+      "x": 0.6,
+      "y": -44.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 0.8,
+      "y": -44.0
+     },
+     "est": {
+      "x": 0.6,
+      "y": -44.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 75.0,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 56.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": null,
+       "y": null,
+       "hdg": null,
+       "sog": null,
+       "valid": false
+      }
+     ],
+     "det": {
+      "residual": 1.4,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": false,
+      "targetId": null,
+      "cmdHdg": 2.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 77.36,
+      "nearestId": "T2",
+      "xte": 0.6
+     },
+     "after": false
+    },
+    {
+     "t": 1.5,
+     "own": {
+      "x": 0.9,
+      "y": -41.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 1.2,
+      "y": -41.0
+     },
+     "est": {
+      "x": 0.9,
+      "y": -41.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 72.5,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 54.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": null,
+       "y": null,
+       "hdg": null,
+       "sog": null,
+       "valid": false
+      }
+     ],
+     "det": {
+      "residual": 0.30000000000000004,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": false,
+      "targetId": null,
+      "cmdHdg": 2.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 73.62,
+      "nearestId": "T2",
+      "xte": 0.9
+     },
+     "after": false
+    },
+    {
+     "t": 2.0,
+     "own": {
+      "x": 1.2,
+      "y": -38.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 1.6,
+      "y": -38.0
+     },
+     "est": {
+      "x": 1.2,
+      "y": -38.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 70.0,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 52.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 34.0,
+       "y": -28.0,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 1234567.891,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": false,
+      "targetId": null,
+      "cmdHdg": 2.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 34.29,
+      "nearestId": "440123456",
+      "xte": 1.2
+     },
+     "after": false
+    },
+    {
+     "t": 2.5,
+     "own": {
+      "x": 1.5,
+      "y": -35.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 2.0,
+      "y": -35.0
+     },
+     "est": {
+      "x": 1.5,
+      "y": -35.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 67.5,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 50.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 35.0,
+       "y": -27.5,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 3.5,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": false,
+      "targetId": null,
+      "cmdHdg": 2.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 34.33,
+      "nearestId": "440123456",
+      "xte": 1.5
+     },
+     "after": false
+    },
+    {
+     "t": 3.0,
+     "own": {
+      "x": 1.8,
+      "y": -32.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 2.4,
+      "y": -32.0
+     },
+     "est": {
+      "x": 1.8,
+      "y": -32.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 65.0,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 48.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 36.0,
+       "y": -27.0,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 4.2,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": true,
+      "targetId": "T2",
+      "cmdHdg": 35.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 34.56,
+      "nearestId": "440123456",
+      "xte": 1.8
+     },
+     "after": false
+    },
+    {
+     "t": 3.5,
+     "own": {
+      "x": 2.1,
+      "y": -29.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 2.8,
+      "y": -29.0
+     },
+     "est": {
+      "x": 2.1,
+      "y": -29.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 62.5,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 46.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 37.0,
+       "y": -26.5,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 4.9,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": true,
+      "targetId": "T2",
+      "cmdHdg": 35.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 34.99,
+      "nearestId": "440123456",
+      "xte": 2.1
+     },
+     "after": false
+    },
+    {
+     "t": 4.0,
+     "own": {
+      "x": 2.4,
+      "y": -26.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 3.2,
+      "y": -26.0
+     },
+     "est": {
+      "x": 2.4,
+      "y": -26.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 60.0,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 44.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 38.0,
+       "y": -26.0,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 5.6,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": true,
+      "targetId": "T2",
+      "cmdHdg": 35.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 35.6,
+      "nearestId": "440123456",
+      "xte": 2.4
+     },
+     "after": false
+    },
+    {
+     "t": 4.5,
+     "own": {
+      "x": 2.7,
+      "y": -23.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 3.6,
+      "y": -23.0
+     },
+     "est": {
+      "x": 2.7,
+      "y": -23.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 57.5,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 42.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 39.0,
+       "y": -25.5,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 6.3,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": true,
+      "targetId": "T2",
+      "cmdHdg": 35.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 36.39,
+      "nearestId": "440123456",
+      "xte": 2.7
+     },
+     "after": false
+    },
+    {
+     "t": 5.0,
+     "own": {
+      "x": 3.0,
+      "y": -20.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 4.0,
+      "y": -20.0
+     },
+     "est": {
+      "x": 3.0,
+      "y": -20.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 55.0,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 40.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 40.0,
+       "y": -25.0,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 7.0,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": true,
+      "targetId": "T2",
+      "cmdHdg": 35.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 37.34,
+      "nearestId": "440123456",
+      "xte": 3.0
+     },
+     "after": false
+    },
+    {
+     "t": 5.5,
+     "own": {
+      "x": 3.3,
+      "y": -17.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 4.4,
+      "y": -17.0
+     },
+     "est": {
+      "x": 3.3,
+      "y": -17.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 52.5,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 38.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 41.0,
+       "y": -24.5,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 7.7,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": true,
+      "targetId": "T2",
+      "cmdHdg": 35.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 38.44,
+      "nearestId": "440123456",
+      "xte": 3.3
+     },
+     "after": false
+    },
+    {
+     "t": 6.0,
+     "own": {
+      "x": 3.6,
+      "y": -14.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 4.8,
+      "y": -14.0
+     },
+     "est": {
+      "x": 3.6,
+      "y": -14.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 50.0,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 36.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 42.0,
+       "y": -24.0,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 8.4,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": true,
+      "targetId": "T2",
+      "cmdHdg": 35.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 39.68,
+      "nearestId": "440123456",
+      "xte": 3.6
+     },
+     "after": false
+    },
+    {
+     "t": 6.5,
+     "own": {
+      "x": 3.9,
+      "y": -11.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 5.2,
+      "y": -11.0
+     },
+     "est": {
+      "x": 3.9,
+      "y": -11.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 47.5,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 34.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 43.0,
+       "y": -23.5,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 9.1,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": false,
+      "targetId": null,
+      "cmdHdg": 2.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 36.7,
+      "nearestId": "T2",
+      "xte": 3.9
+     },
+     "after": false
+    },
+    {
+     "t": 7.0,
+     "own": {
+      "x": 4.2,
+      "y": -8.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 5.6,
+      "y": -8.0
+     },
+     "est": {
+      "x": 4.2,
+      "y": -8.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 45.0,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 32.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 44.0,
+       "y": -23.0,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 9.8,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": false,
+      "targetId": null,
+      "cmdHdg": 2.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 33.12,
+      "nearestId": "T2",
+      "xte": 4.2
+     },
+     "after": false
+    },
+    {
+     "t": 7.5,
+     "own": {
+      "x": 4.5,
+      "y": -5.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 6.0,
+      "y": -5.0
+     },
+     "est": {
+      "x": 4.5,
+      "y": -5.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 42.5,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 45.0,
+       "y": -22.5,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 10.5,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": false,
+      "targetId": null,
+      "cmdHdg": 2.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 44.12,
+      "nearestId": "440123456",
+      "xte": 4.5
+     },
+     "after": false
+    },
+    {
+     "t": 8.0,
+     "own": {
+      "x": 4.8,
+      "y": -2.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 6.4,
+      "y": -2.0
+     },
+     "est": {
+      "x": 4.8,
+      "y": -2.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 40.0,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 46.0,
+       "y": -22.0,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 11.2,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": false,
+      "targetId": null,
+      "cmdHdg": 2.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 45.8,
+      "nearestId": "440123456",
+      "xte": 4.8
+     },
+     "after": false
+    },
+    {
+     "t": 8.5,
+     "own": {
+      "x": 5.1,
+      "y": 1.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 6.8,
+      "y": 1.0
+     },
+     "est": {
+      "x": 5.1,
+      "y": 1.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 37.5,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 47.0,
+       "y": -21.5,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 11.9,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": false,
+      "targetId": null,
+      "cmdHdg": 2.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 44.3,
+      "nearestId": "T1",
+      "xte": 5.1
+     },
+     "after": false
+    },
+    {
+     "t": 9.0,
+     "own": {
+      "x": 5.4,
+      "y": 4.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 7.2,
+      "y": 4.0
+     },
+     "est": {
+      "x": 5.4,
+      "y": 4.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 35.0,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 48.0,
+       "y": -21.0,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 12.6,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": false,
+      "targetId": null,
+      "cmdHdg": 2.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 40.08,
+      "nearestId": "T1",
+      "xte": 5.4
+     },
+     "after": false
+    },
+    {
+     "t": 9.5,
+     "own": {
+      "x": 5.7,
+      "y": 7.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 7.6,
+      "y": 7.0
+     },
+     "est": {
+      "x": 5.7,
+      "y": 7.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 32.5,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 49.0,
+       "y": -20.5,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 13.3,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": false,
+      "targetId": null,
+      "cmdHdg": 2.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 36.2,
+      "nearestId": "T1",
+      "xte": 5.7
+     },
+     "after": false
+    }
+   ],
+   "events": {
+    "alarmT": null,
+    "exceedT": 4.0,
+    "collisionT": null,
+    "collisionTargetId": null,
+    "minRange": 21.5,
+    "minRangeT": 9.5,
+    "minRangeTargetId": "T2",
+    "maxXte": 5.7,
+    "colregViolations": 1,
+    "avoidActiveS": 3.5
+   },
+   "eventLog": [
+    {
+     "t": 1.0,
+     "type": "spoof_start"
+    },
+    {
+     "t": 3.0,
+     "type": "avoid_start",
+     "targetId": "T2",
+     "encounter": "crossing_giveway",
+     "cmdHdg": 35
+    },
+    {
+     "t": 4.2,
+     "type": "colreg_violation",
+     "targetId": "T1",
+     "rule": "15",
+     "detail": "피항선이 타선 선수 앞을 가로지름"
+    },
+    {
+     "t": 6.0,
+     "type": "avoid_end",
+     "targetId": "T2"
+    },
+    {
+     "t": 99.0,
+     "type": "collision",
+     "targetId": "T1",
+     "x": -280.5,
+     "y": 330,
+     "relSpeed": 10.8,
+     "impactAngle": 12.0,
+     "ownPart": "선수",
+     "targetPart": "우현"
+    }
+   ]
+  },
+  "on": {
+   "frames": [
+    {
+     "t": 0.0,
+     "own": {
+      "x": 0.0,
+      "y": -50.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 0.0,
+      "y": -50.0
+     },
+     "est": {
+      "x": 0.0,
+      "y": -50.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 80.0,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 60.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": null,
+       "y": null,
+       "hdg": null,
+       "sog": null,
+       "valid": false
+      }
+     ],
+     "det": {
+      "residual": 0.0,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": false,
+      "targetId": null,
+      "cmdHdg": 2.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 84.85,
+      "nearestId": "T2",
+      "xte": 0.0
+     }
+    },
+    {
+     "t": 0.5,
+     "own": {
+      "x": 0.3,
+      "y": -47.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 0.4,
+      "y": -47.0
+     },
+     "est": {
+      "x": 0.3,
+      "y": -47.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 77.5,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 58.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": null,
+       "y": null,
+       "hdg": null,
+       "sog": null,
+       "valid": false
+      }
+     ],
+     "det": {
+      "residual": 0.7,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": false,
+      "targetId": null,
+      "cmdHdg": 2.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 81.11,
+      "nearestId": "T2",
+      "xte": 0.3
+     }
+    },
+    {
+     "t": 1.0,
+     "own": {
+      "x": 0.6,
+      "y": -44.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 0.8,
+      "y": -44.0
+     },
+     "est": {
+      "x": 0.6,
+      "y": -44.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 75.0,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 56.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": null,
+       "y": null,
+       "hdg": null,
+       "sog": null,
+       "valid": false
+      }
+     ],
+     "det": {
+      "residual": 1.4,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": false,
+      "targetId": null,
+      "cmdHdg": 2.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 77.36,
+      "nearestId": "T2",
+      "xte": 0.6
+     }
+    },
+    {
+     "t": 1.5,
+     "own": {
+      "x": 0.9,
+      "y": -41.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 1.2,
+      "y": -41.0
+     },
+     "est": {
+      "x": 0.9,
+      "y": -41.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 72.5,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 54.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": null,
+       "y": null,
+       "hdg": null,
+       "sog": null,
+       "valid": false
+      }
+     ],
+     "det": {
+      "residual": 0.30000000000000004,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": false,
+      "targetId": null,
+      "cmdHdg": 2.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 73.62,
+      "nearestId": "T2",
+      "xte": 0.9
+     }
+    },
+    {
+     "t": 2.0,
+     "own": {
+      "x": 1.2,
+      "y": -38.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 1.6,
+      "y": -38.0
+     },
+     "est": {
+      "x": 1.2,
+      "y": -38.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 70.0,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 52.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 34.0,
+       "y": -28.0,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 1234567.891,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": false,
+      "targetId": null,
+      "cmdHdg": 2.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 34.29,
+      "nearestId": "440123456",
+      "xte": 1.2
+     }
+    },
+    {
+     "t": 2.5,
+     "own": {
+      "x": 1.5,
+      "y": -35.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 2.0,
+      "y": -35.0
+     },
+     "est": {
+      "x": 1.5,
+      "y": -35.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 67.5,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 50.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 35.0,
+       "y": -27.5,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 3.5,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": false,
+      "targetId": null,
+      "cmdHdg": 2.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 34.33,
+      "nearestId": "440123456",
+      "xte": 1.5
+     }
+    },
+    {
+     "t": 3.0,
+     "own": {
+      "x": 1.8,
+      "y": -32.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 2.4,
+      "y": -32.0
+     },
+     "est": {
+      "x": 1.8,
+      "y": -32.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 65.0,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 48.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 36.0,
+       "y": -27.0,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 4.2,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": true,
+      "targetId": "T2",
+      "cmdHdg": 35.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 34.56,
+      "nearestId": "440123456",
+      "xte": 1.8
+     }
+    },
+    {
+     "t": 3.5,
+     "own": {
+      "x": 2.1,
+      "y": -29.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 2.8,
+      "y": -29.0
+     },
+     "est": {
+      "x": 2.1,
+      "y": -29.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 62.5,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 46.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 37.0,
+       "y": -26.5,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 4.9,
+      "alarm": false,
+      "nav": "gps"
+     },
+     "avoid": {
+      "active": true,
+      "targetId": "T2",
+      "cmdHdg": 35.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 34.99,
+      "nearestId": "440123456",
+      "xte": 2.1
+     }
+    },
+    {
+     "t": 4.0,
+     "own": {
+      "x": 2.4,
+      "y": -26.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 3.2,
+      "y": -26.0
+     },
+     "est": {
+      "x": 2.4,
+      "y": -26.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 60.0,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 44.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 38.0,
+       "y": -26.0,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 5.6,
+      "alarm": true,
+      "nav": "dr"
+     },
+     "avoid": {
+      "active": true,
+      "targetId": "T2",
+      "cmdHdg": 35.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 35.6,
+      "nearestId": "440123456",
+      "xte": 2.4
+     }
+    },
+    {
+     "t": 4.5,
+     "own": {
+      "x": 2.7,
+      "y": -23.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 3.6,
+      "y": -23.0
+     },
+     "est": {
+      "x": 2.7,
+      "y": -23.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 57.5,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 42.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 39.0,
+       "y": -25.5,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 6.3,
+      "alarm": true,
+      "nav": "dr"
+     },
+     "avoid": {
+      "active": true,
+      "targetId": "T2",
+      "cmdHdg": 35.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 36.39,
+      "nearestId": "440123456",
+      "xte": 2.7
+     }
+    },
+    {
+     "t": 5.0,
+     "own": {
+      "x": 3.0,
+      "y": -20.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 4.0,
+      "y": -20.0
+     },
+     "est": {
+      "x": 3.0,
+      "y": -20.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 55.0,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 40.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 40.0,
+       "y": -25.0,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 7.0,
+      "alarm": true,
+      "nav": "dr"
+     },
+     "avoid": {
+      "active": true,
+      "targetId": "T2",
+      "cmdHdg": 35.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 37.34,
+      "nearestId": "440123456",
+      "xte": 3.0
+     }
+    },
+    {
+     "t": 5.5,
+     "own": {
+      "x": 3.3,
+      "y": -17.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 4.4,
+      "y": -17.0
+     },
+     "est": {
+      "x": 3.3,
+      "y": -17.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 52.5,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 38.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 41.0,
+       "y": -24.5,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 7.7,
+      "alarm": true,
+      "nav": "dr"
+     },
+     "avoid": {
+      "active": true,
+      "targetId": "T2",
+      "cmdHdg": 35.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 38.44,
+      "nearestId": "440123456",
+      "xte": 3.3
+     }
+    },
+    {
+     "t": 6.0,
+     "own": {
+      "x": 3.6,
+      "y": -14.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 4.8,
+      "y": -14.0
+     },
+     "est": {
+      "x": 3.6,
+      "y": -14.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 50.0,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 36.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 42.0,
+       "y": -24.0,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 8.4,
+      "alarm": true,
+      "nav": "dr"
+     },
+     "avoid": {
+      "active": true,
+      "targetId": "T2",
+      "cmdHdg": 35.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 39.68,
+      "nearestId": "440123456",
+      "xte": 3.6
+     }
+    },
+    {
+     "t": 6.5,
+     "own": {
+      "x": 3.9,
+      "y": -11.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 5.2,
+      "y": -11.0
+     },
+     "est": {
+      "x": 3.9,
+      "y": -11.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 47.5,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 34.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 43.0,
+       "y": -23.5,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 9.1,
+      "alarm": true,
+      "nav": "dr"
+     },
+     "avoid": {
+      "active": false,
+      "targetId": null,
+      "cmdHdg": 2.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 36.7,
+      "nearestId": "T2",
+      "xte": 3.9
+     }
+    },
+    {
+     "t": 7.0,
+     "own": {
+      "x": 4.2,
+      "y": -8.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 5.6,
+      "y": -8.0
+     },
+     "est": {
+      "x": 4.2,
+      "y": -8.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 45.0,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "T2",
+       "x": 32.0,
+       "y": 10.0,
+       "hdg": 270.0,
+       "sog": 4.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 44.0,
+       "y": -23.0,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 9.8,
+      "alarm": true,
+      "nav": "dr"
+     },
+     "avoid": {
+      "active": false,
+      "targetId": null,
+      "cmdHdg": 2.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 33.12,
+      "nearestId": "T2",
+      "xte": 4.2
+     }
+    },
+    {
+     "t": 7.5,
+     "own": {
+      "x": 4.5,
+      "y": -5.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 6.0,
+      "y": -5.0
+     },
+     "est": {
+      "x": 4.5,
+      "y": -5.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 42.5,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 45.0,
+       "y": -22.5,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 10.5,
+      "alarm": true,
+      "nav": "dr"
+     },
+     "avoid": {
+      "active": false,
+      "targetId": null,
+      "cmdHdg": 2.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 44.12,
+      "nearestId": "440123456",
+      "xte": 4.5
+     }
+    },
+    {
+     "t": 8.0,
+     "own": {
+      "x": 4.8,
+      "y": -2.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 6.4,
+      "y": -2.0
+     },
+     "est": {
+      "x": 4.8,
+      "y": -2.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 40.0,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 46.0,
+       "y": -22.0,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 11.2,
+      "alarm": true,
+      "nav": "dr"
+     },
+     "avoid": {
+      "active": false,
+      "targetId": null,
+      "cmdHdg": 2.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 45.8,
+      "nearestId": "440123456",
+      "xte": 4.8
+     }
+    },
+    {
+     "t": 8.5,
+     "own": {
+      "x": 5.1,
+      "y": 1.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 6.8,
+      "y": 1.0
+     },
+     "est": {
+      "x": 5.1,
+      "y": 1.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 37.5,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 47.0,
+       "y": -21.5,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 11.9,
+      "alarm": true,
+      "nav": "dr"
+     },
+     "avoid": {
+      "active": false,
+      "targetId": null,
+      "cmdHdg": 2.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 44.3,
+      "nearestId": "T1",
+      "xte": 5.1
+     }
+    },
+    {
+     "t": 9.0,
+     "own": {
+      "x": 5.4,
+      "y": 4.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 7.2,
+      "y": 4.0
+     },
+     "est": {
+      "x": 5.4,
+      "y": 4.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 35.0,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 48.0,
+       "y": -21.0,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 12.6,
+      "alarm": true,
+      "nav": "dr"
+     },
+     "avoid": {
+      "active": false,
+      "targetId": null,
+      "cmdHdg": 2.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 40.08,
+      "nearestId": "T1",
+      "xte": 5.4
+     }
+    },
+    {
+     "t": 9.5,
+     "own": {
+      "x": 5.7,
+      "y": 7.0,
+      "hdg": 2.0,
+      "sog": 6.0
+     },
+     "gps": {
+      "x": 7.6,
+      "y": 7.0
+     },
+     "est": {
+      "x": 5.7,
+      "y": 7.0
+     },
+     "targets": [
+      {
+       "id": "T1",
+       "x": -20.0,
+       "y": 32.5,
+       "hdg": 180.0,
+       "sog": 5.0,
+       "valid": true
+      },
+      {
+       "id": "440123456",
+       "x": 49.0,
+       "y": -20.5,
+       "hdg": 45.5,
+       "sog": 1.25,
+       "valid": true
+      }
+     ],
+     "det": {
+      "residual": 13.3,
+      "alarm": true,
+      "nav": "dr"
+     },
+     "avoid": {
+      "active": false,
+      "targetId": null,
+      "cmdHdg": 2.0
+     },
+     "colreg": [
+      {
+       "targetId": "T1",
+       "encounter": "headon"
+      },
+      {
+       "targetId": "T2",
+       "encounter": "crossing_giveway"
+      }
+     ],
+     "m": {
+      "range": 36.2,
+      "nearestId": "T1",
+      "xte": 5.7
+     }
+    }
+   ],
+   "events": {
+    "alarmT": 4.0,
+    "exceedT": 4.0,
+    "collisionT": null,
+    "minRange": 30.25,
+    "minRangeT": 9.0,
+    "maxXte": 5.7
+   },
+   "eventLog": [
+    {
+     "t": 0,
+     "type": "alarm"
+    },
+    {
+     "t": 1.0,
+     "type": "spoof_start"
+    }
+   ]
+  }
+ }
+}

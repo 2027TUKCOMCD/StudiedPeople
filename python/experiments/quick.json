@@ -1,0 +1,31 @@
+{
+  "name": "quick",
+  "description": "빠른 확인용(몇 초): 정면 조우·횡단, 위조 세 종류, 속도 2개, 시드 10개, 회피 켬/끔, 탐지기 OFF/ON(결합 탐지기, 보정 임계값), 시연용 고정 교란.",
+  "scenarios": [
+    "headon",
+    "crossing"
+  ],
+  "spoof_types": [
+    "drift",
+    "jump",
+    "none"
+  ],
+  "rates": [
+    0.3,
+    1.5
+  ],
+  "seeds": {
+    "start": 1,
+    "count": 10
+  },
+  "avoidance": [
+    false,
+    true
+  ],
+  "detector": [
+    false,
+    true
+  ],
+  "detector_type": "fused",
+  "profile": "fixed"
+}
