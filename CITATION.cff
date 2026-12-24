@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "SpoofGuard Sim: a maritime GPS spoofing detection and collision-avoidance simulator"
+type: software
+authors:
+  - name: "StudiedPeople"
+version: "2.0.0"
+license: MIT
+abstract: >-
+  SpoofGuard Sim simulates an own ship under GPS position spoofing and jamming,
+  with currents, wind, sensor errors and COLREG collision avoidance. It compares
+  rule, CUSUM, fused and machine-learning detectors, and detectors added as
+  plug-ins, under the same false-alarm budget and the same seeds. It reports
+  detection rate, delay, false alarms, collisions, near misses and groundings.
+keywords:
+  - GNSS spoofing
+  - GPS spoofing detection
+  - maritime navigation
+  - COLREG
+  - collision avoidance
+  - simulation

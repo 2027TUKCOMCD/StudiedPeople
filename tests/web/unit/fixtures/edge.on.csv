@@ -1,0 +1,4 @@
+run,t,own_x,own_y,own_hdg,own_sog,gps_x,gps_y,est_x,est_y,residual,alarm,nav,avoid_active,avoid_target,range,nearest_id,xte,after,"tgt_A,""1""_x","tgt_A,""1""_y","tgt_A,""1""_hdg","tgt_A,""1""_sog","tgt_A,""1""_valid"
+on,0,0,0,359.99,9007199254740992,0,0,0,0,1e-7,0,gps,0,,7.07,"A,""1""",0,0,5,5,0,0,1
+on,1,0,1,359.99,9007199254740992,0,1,0,1,123456789012345680000,0,gps,0,,,,0.000001,0,5,5,0,0,0
+on,2,0,2,359.99,9007199254740992,0,2,0,2,1e+21,1,dr,0,,7.07,"A,""1""",12,0,5,5,0,0,1

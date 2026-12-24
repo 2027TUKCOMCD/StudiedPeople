@@ -1,0 +1,482 @@
+"""GPS 위조 탐지기: 규칙 기반, CUSUM, 결합(규칙 OR CUSUM).
+
+모두 같은 상보 필터를 쓴다. 추측항법(속력계·자이로 적분) 예측과 GPS의 차이(잔차)를 보고,
+GPS 쪽으로 추정치를 조금씩 끌어온다. 경보가 나면 GPS를 버리고 추측항법만 쓴다.
+
+- 규칙: 잔차에서 기준 조류 몫을 뺀 크기가 임계값을 hold_steps 동안 연속으로 넘으면 경보(크고 빠른 위조).
+  일정한 조류 c는 잔차를 c × dt / gain만큼 키우므로, 느리게 따라오는 기준 조류로 그만큼을 뺀다.
+- CUSUM: 겉보기 조류(= 잔차 × gain)가 느리게 따라오는 기준 조류에서 벗어난 만큼을 누적해,
+  누적값이 h를 넘으면 경보(작지만 오래 이어지는 위조). δ는 위조 없는 실행의 잡음 바닥보다 조금 크다.
+- 결합: 둘 중 먼저 울린 경보.
+- ML: 최근 60 s 창 특징의 로지스틱 회귀 로짓이 z*를 hold_steps 동안 연속으로 넘으면 경보(ml.py, ml_model.json).
+
+GPS가 끊기면(재밍, 측정이 nan) 그동안은 추측항법에 기준 조류를 더해 가고 통계를 멈춘다. 다시 잡힌 첫 측정은
+재획득 검사를 한다: 기준 조류 몫을 빼고도 끊긴 시간 동안 조류 변화로 벌어질 수 있는 거리
+(reacq_tol + reacq_drift × 끊긴 시간)보다 추측항법 예측에서 멀면 어느 탐지기든 곧바로 경보한다
+(재밍 후 위치를 옮겨 놓는 공격). 넘지 않으면 그 측정으로 위치를 다시 맞춘다.
+
+임계값은 오경보 예산으로 보정해 detector_params.json에 둔다(calibrate.py). 실행 R개를 한꺼번에 계산한다.
+설계: docs/detector-design.md
+"""
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+
+import numpy as np
+
+from . import ml as _ml
+from . import plugins as _plugins
+
+TYPES = {
+    "rule": "규칙 기반",
+    "cusum": "CUSUM",
+    "fused": "결합 (규칙 OR CUSUM)",
+    "ml": "ML (로지스틱 회귀)",
+}
+_CODES = {name: k for k, name in enumerate(TYPES)}
+PLUGIN = len(_CODES)   # 플러그인 탐지기(plugins.py)의 종류 번호
+
+
+def known_kind(kind) -> bool:
+    """내장 탐지기이거나 등록된 플러그인인지."""
+    return str(kind) in TYPES or _plugins.is_plugin(kind)
+
+
+def plugins_is(kind) -> bool:
+    """등록된 플러그인 이름인지(비교와 보고서가 임계값을 다르게 다룬다)."""
+    return _plugins.is_plugin(kind)
+
+
+def all_types() -> dict:
+    """내장 탐지기와 등록된 플러그인의 이름 → 보고서 이름."""
+    return {**TYPES, **_plugins.types()}
+
+# 보정하지 않는 구조 값
+BASE = {
+    "gain": 0.02,       # 정상일 때 GPS 쪽으로 추정치를 끌어오는 비율(1스텝당)
+    "hold_steps": 5,    # 규칙: 연속 초과 스텝 수
+    "warmup": 60,       # CUSUM: 처음 이만큼(스텝)은 기준 조류만 잡는다
+    "tau_slow": 300.0,  # CUSUM: 기준 조류가 따라오는 시간상수(s)
+    # CUSUM: 무시할 만한 조류 변화(m/s). 위조 없는 실행에서 벗어난 정도 d의 평균(0.13, 실행 90%가 0.17 아래)보다
+    # 조금 커서 g가 0으로 돌아온다. 튜닝 시드(200001~)에서 0.05~0.25 가운데 골랐다(docs/detector-design.md §11)
+    "delta": 0.15,
+    "reacq_gap": 10,    # 재획득 검사: 이만큼(스텝) 이상 끊겼다가 돌아온 측정만 검사한다
+    "reacq_tol": 30.0,  # 재획득 검사: 기본 허용 거리(m, GPS 잡음·튐)
+    # 재획득 검사: 끊긴 1초마다 더 허용하는 거리(m/s). 끊긴 동안 추측항법에 기준 조류를 더할 때, 재밍 180 s 뒤
+    # 추측항법 오차의 99% 지점(가상 해역 0.21, 뉴욕항 0.22, 금문교 0.19, 튜닝 시드 200001~)
+    "reacq_drift": 0.25,
+}
+LEGACY_THRESHOLD = 35.0  # v2까지 쓰던 규칙 임계값(오경보 보정 전)
+
+# 경보 뒤 항법. 탐지 통계(보정 대상)와 따로 둔다.
+NAV = {
+    "current": True,   # False면 예전처럼 경보 뒤와 GPS가 끊긴 동안의 추측항법에 조류를 더하지 않는다(비교용)
+    "alpha": 0.1,      # 조류를 넣은 필터: GPS 쪽으로 위치를 끌어오는 비율(1스텝당)
+    "beta": 0.1 ** 2 / (2 - 0.1),   # 같은 필터: 조류 추정을 고치는 비율(Benedict-Bordner, alpha^2 / (2 - alpha))
+    # 기준점용 누적의 δ(m/s). 이 누적이 0인 스텝마다 기준점을 잡는다. 탐지 δ(BASE)와 따로 둔다. 탐지 δ(0.15)를 쓰면
+    # 기준점이 위조 시작 가까이 오지만, g가 쌓이기 전까지 조류 필터가 위조를 일부 배워 기준점 조류가 오염된다.
+    # 튜닝 시드(200001~)에서 0.05, 0.10, 0.15 가운데 사고가 가장 적었다(docs/detector-design.md §11.4)
+    "anchor_delta": 0.05,
+    # 경보 전 항법 위치에서 탐지 필터의 조류 지연을 뺀다. 탐지용 추정치(est)는 조류 c 아래에서 (1 − gain) / gain × c × dt
+    # (gain 0.02면 49c) 뒤처지는데, GPS가 끊기면 배가 그 위치에서 추측항법을 시작한다. 기준 조류(c_slow)로 그만큼을 더해
+    # 돌려준다. est와 탐지 통계는 그대로라 보정값은 바뀌지 않는다. False면 예전처럼 est를 돌려준다(비교용)
+    "lag_comp": True,
+}
+
+# 보정 파일이 없을 때 쓰는 값
+_FALLBACK = {
+    "budget": None,
+    "rule": {"threshold": LEGACY_THRESHOLD},
+    "cusum": {"h": 32.0},
+    "fused": {"threshold": 18.0, "h": 32.0},
+    "ml": {"z": 3.0},
+}
+PARAMS_FILE = os.path.join(os.path.dirname(__file__), "detector_params.json")
+
+
+def merge_params(saved):
+    """저장된 매개변수를 기본값 위에 덮는다. "regions"는 해역(시나리오)별로 다시 보정한 임계값이다.
+
+    "profiles"는 교란 프로필(예: sim.PROFILES의 "channel")별로 따로 보정한 값이다. 안의 모양은 맨 위와 같다
+    (rule, cusum, fused, ml, regions 등). params_for(profile=...)가 고른다.
+    """
+    params = json.loads(json.dumps(_FALLBACK))
+    for key in ("budget", "seeds", "profile", "validation"):
+        if key in saved:
+            params[key] = saved[key]
+    for kind in TYPES:
+        params[kind].update(saved.get(kind, {}) or {})
+    regions = saved.get("regions") or {}
+    if regions:
+        params["regions"] = json.loads(json.dumps(regions))
+    profiles = saved.get("profiles") or {}
+    if profiles:
+        params["profiles"] = json.loads(json.dumps(profiles))
+    return params
+
+
+def load_params(path=PARAMS_FILE):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            saved = json.load(fh)
+    except (OSError, ValueError):
+        saved = {}
+    return merge_params(saved)
+
+
+PARAMS = load_params()
+
+
+@contextlib.contextmanager
+def use_params(params):
+    """보정값(PARAMS)을 잠시 바꾼다. 민감도 분석이 바뀐 교란에서 다시 보정한 값으로 비교할 때 쓴다(tools/sensitivity.py)."""
+    global PARAMS
+    old, PARAMS = PARAMS, params
+    try:
+        yield params
+    finally:
+        PARAMS = old
+
+
+def params_for(scenario=None, params=None, profile=None):
+    """시나리오에 쓸 매개변수. 그 해역을 따로 보정했으면 탐지기 종류별 값을 해역 값으로 바꾼다.
+
+    profile을 따로 보정했으면("profiles") 먼저 그 프로필의 값(해역 값 포함)으로 바꾼다. 결과의 "profile"에 이름을 둔다.
+    """
+    p = params or PARAMS
+    prof = (p.get("profiles") or {}).get(profile) if profile else None
+    if prof:
+        base = {k: v for k, v in p.items() if k not in ("profiles", "regions")}
+        for key in ("budget", "seeds", "validation"):
+            if key in prof:
+                base[key] = prof[key]
+        for kind in TYPES:
+            base[kind] = {**p[kind], **(prof.get(kind) or {})}
+        if prof.get("regions"):
+            base["regions"] = prof["regions"]
+        base["profile"] = profile
+        p = base
+    region = (p.get("regions") or {}).get(scenario) if scenario else None
+    if not region:
+        return p
+    out = dict(p)
+    for kind in TYPES:
+        if kind in region:
+            out[kind] = {**p[kind], **region[kind]}
+    out["region"] = scenario
+    return out
+
+
+def calibration_label(scenario=None, profile=None, params=None):
+    """리플레이 메타에 적을 보정값 이름: core, 해역 이름, 또는 따로 보정한 프로필("channel", "channel/nyc")."""
+    p = params or PARAMS
+    parts = [profile] if profile and (p.get("profiles") or {}).get(profile) else []
+    region = params_for(scenario, p, profile=profile).get("region")
+    return "/".join(parts + ([region] if region else [])) or "core"
+
+
+def thresholds_for(kind, rule_threshold=None, cusum_h=None, params=None):
+    """탐지기 종류별 (규칙 임계값, CUSUM h). 직접 준 값이 있으면 그것을 쓴다.
+
+    플러그인은 (플러그인 임계값, nan)이다. 해역 값은 params의 "region"(params_for가 넣는다)으로 고른다.
+    """
+    if _plugins.is_plugin(kind):
+        thr = _plugins.threshold_for(str(kind), (params or {}).get("region"))
+        return (thr if rule_threshold is None else rule_threshold), float("nan")
+    p = (params or PARAMS)[kind if kind in ("rule", "cusum", "fused") else "fused"]
+    thr = p.get("threshold", (params or PARAMS)["rule"]["threshold"])
+    h = p.get("h", (params or PARAMS)["cusum"]["h"])
+    return (thr if rule_threshold is None else rule_threshold), (h if cusum_h is None else cusum_h)
+
+
+class Detector:
+    """실행 R개의 탐지기. kind, detector_on, rule_threshold, cusum_h는 실행마다 값 하나(또는 스칼라).
+
+    rule_threshold·cusum_h가 nan이면 그 실행의 종류에 맞는 보정값을 쓴다.
+    kind가 등록된 플러그인(plugins.py)이면 rule_threshold는 그 플러그인의 임계값이다(nan이면 보정값, 해역은 scenario로 고름).
+    features=True면 모든 실행의 ML 특징을 매 스텝 계산해 x에 둔다(아니면 ML 실행의 행만 계산한다).
+    """
+
+    def __init__(self, n_runs, kind="fused", detector_on=True, rule_threshold=None, cusum_h=None,
+                 params=None, dt=1.0, features=False, scenario=None):
+        r = n_runs
+        kinds = np.broadcast_to(np.asarray(kind), (r,))
+        for k in set(map(str, kinds)):
+            if not known_kind(k):
+                raise ValueError(f"알 수 없는 탐지기: {k} (내장: {', '.join(TYPES)}; 플러그인: "
+                                 f"{', '.join(_plugins.types()) or '없음'})")
+        self.kind = np.array([_CODES.get(str(k), PLUGIN) for k in kinds])
+        self.on = np.broadcast_to(np.asarray(detector_on, dtype=bool), (r,))
+        p = params or PARAMS
+        builtin = [str(k) if str(k) in TYPES else "fused" for k in kinds]
+        thr_default = np.array([thresholds_for(k, params=p)[0] for k in builtin], dtype=float)
+        h_default = np.array([thresholds_for(k, params=p)[1] for k in builtin], dtype=float)
+        thr = np.broadcast_to(np.asarray(np.nan if rule_threshold is None else rule_threshold, dtype=float), (r,))
+        h = np.broadcast_to(np.asarray(np.nan if cusum_h is None else cusum_h, dtype=float), (r,))
+        is_plugin = self.kind == PLUGIN
+        # 플러그인 실행: 주어진 임계값은 플러그인 임계값이고, 규칙과 CUSUM 값은 결합 탐지기 기본값으로 둔다(쓰지 않음)
+        self.rule_threshold = np.where(np.isnan(thr) | is_plugin, thr_default, thr)
+        self.cusum_h = np.where(np.isnan(h), h_default, h)
+        self.plugin_threshold = np.full(r, np.nan)
+        self.plugin_reacq = np.ones(r, dtype=bool)   # 내장 재획득 검사를 쓰는지(플러그인 클래스의 reacq_check)
+        self.runners = []
+        for name in dict.fromkeys(str(k) for k, c in zip(kinds, self.kind) if c == PLUGIN):
+            rows = np.nonzero(np.array([str(k) == name for k in kinds]))[0]
+            self.plugin_threshold[rows] = np.where(np.isnan(thr[rows]), _plugins.threshold_for(name, scenario),
+                                                   thr[rows])
+            self.plugin_reacq[rows] = bool(_plugins.get(name).reacq_check)
+            self.runners.append(_plugins.Runner(name, rows, dt, scenario))
+        self.scenario = scenario
+        self.plugin_stat_max = np.full(r, -np.inf)   # max_t (최근 hold_steps개 플러그인 점수의 최솟값)
+        self.plugin_score = np.zeros(r)
+        self.dt = dt
+        self.est = None
+        self.step = 0
+        self.over = np.zeros(r, dtype=int)
+        self.recent = np.full((r, BASE["hold_steps"]), np.inf)   # 최근 잔차(규칙 통계용)
+        self.c_slow = np.zeros((r, 2))
+        self.g = np.zeros(r)
+        self.g_ml = np.zeros(r)   # ML 특징용 누적(학습 때의 δ, ml.CUSUM_DELTA)
+        self.g_nav = np.zeros(r)  # 경보 뒤 항법의 기준점용 누적(NAV["anchor_delta"])
+        self.alarm_t = np.full(r, np.nan)
+        self.exceed_t = np.full(r, np.nan)
+        self.stopped = np.zeros(r, dtype=bool)   # 평가가 끝난(항로 끝에 닿은) 실행은 경보하지 않는다
+        # 보정용 통계: 경보가 안 나려면 임계값이 이보다 커야 한다
+        self.rule_stat_max = np.zeros(r)     # max_t (최근 hold_steps개 잔차의 최솟값)
+        self.cusum_stat_max = np.zeros(r)    # max_t g_t
+        self.split_t = None                  # set_split을 부르면 통계 최댓값을 그 시각 앞과 뒤로 나눠 모은다
+        self.residual = np.zeros(r)
+        self.rule_score = np.zeros(r)
+        self.cusum_score = np.zeros(r)
+        self.score = np.zeros(r)
+        # ML
+        self.model = None
+        if (self.kind == _CODES["ml"]).any():
+            self.model = _ml.load_model()
+            if self.model is None:
+                raise ValueError("ML 모델(ml_model.json)이 없습니다: python -m spoofguard ml dataset → ml train → calibrate")
+        self.feat_rows = np.arange(r) if features else np.nonzero(self.kind == _CODES["ml"])[0]
+        self.feat = _ml.Features(self.feat_rows.size) if self.feat_rows.size else None
+        self.x = np.zeros((r, len(_ml.NAMES)))
+        self.ml_z = float(p["ml"]["z"])
+        self.recent_z = np.full((r, _ml.HOLD), -np.inf)
+        self.ml_stat_max = np.full(r, -np.inf)   # max_t (최근 hold개 로짓의 최솟값)
+        self.ml_score = np.zeros(r)
+        # GPS 끊김(재밍)
+        self.gap = np.zeros(r, dtype=int)        # 연속으로 끊긴 스텝 수
+        self.since_gap = np.full(r, 10 ** 6)     # 마지막으로 다시 잡힌 뒤 지난 스텝 수(ML 창이 새 자료로 찰 때까지)
+        self.gps_ok = np.ones(r, dtype=bool)
+        self.reacq_alarm = np.zeros(r, dtype=bool)   # 경보가 재획득 검사로 났는지
+        self.reacq_jump = np.full(r, np.nan)         # 마지막 재획득 때 예측과 측정의 차이(m)
+        # 경보 뒤 항법: 조류를 넣은 필터(nav_pos, nav_cur)와, 변화가 시작되기 전 상태에서 굴린 추측항법(anchor)
+        self.nav_pos = None
+        self.nav_cur = np.zeros((r, 2))
+        self.anchor = None
+        self.anchor_cur = np.zeros((r, 2))
+        self.anchor_t = np.zeros(r)               # anchor를 마지막으로 맞춘 시각(경보 뒤에는 추측항법을 시작한 상태의 시각)
+
+    @property
+    def alarmed(self):
+        return self.on & ~np.isnan(self.alarm_t)
+
+    def set_split(self, t_split):
+        """통계 최댓값을 실행마다의 시각 t_split 앞(t < t_split)과 뒤(t ≥ t_split)로 나눠 모은다.
+
+        stat_pre[k]와 stat_post[k]는 k = "rule", "cusum", "ml", "plugin"의 max_t 통계다. t_split이 nan인 실행은 모으지 않는다.
+        탐지기를 끄고 GPS 끊김이 없는 실행에서, 임계값 h의 첫 경보가 t_split 이후라는 것은 stat_pre ≤ h < stat_post와 같다.
+        보정 시드 재표집(tools/resample.py cal)이 임계값을 바꿔 가며 탐지 여부를 다시 셀 때 쓴다.
+        """
+        r = self.kind.size
+        self.split_t = np.broadcast_to(np.asarray(t_split, dtype=float), (r,)).copy()
+        init = {"rule": 0.0, "cusum": 0.0, "ml": -np.inf, "plugin": -np.inf}
+        self.stat_pre = {k: np.full(r, v) for k, v in init.items()}
+        self.stat_post = {k: np.full(r, v) for k, v in init.items()}
+
+    def _split_max(self, key, t, live, value, rows=slice(None)):
+        if self.split_t is None:
+            return
+        split = self.split_t[rows]
+        pre, post = self.stat_pre[key], self.stat_post[key]
+        pre[rows] = np.where(live & (t < split), np.maximum(pre[rows], value), pre[rows])
+        post[rows] = np.where(live & (t >= split), np.maximum(post[rows], value), post[rows])
+
+    def update(self, t, gps, vel_meas):
+        """한 스텝 진행. 갱신된 추측항법 추정 위치(est)를 돌려준다."""
+        ok = np.isfinite(gps).all(axis=1)
+        self.gps_ok = ok
+        if self.est is None:
+            self.est = np.where(ok[:, None], gps, 0.0)
+            self.nav_pos = self.est.copy()
+            self.anchor = self.est.copy()
+            zero = np.zeros_like(self.est)
+            self._plugin_step(t, gps, ok, vel_meas, self.est, zero, zero, np.zeros(ok.shape, dtype=int))
+            self.step += 1
+            return self.est
+        gps_in = gps
+        gap_prev = self.gap.copy()
+        if self.step == BASE["warmup"]:
+            # 워밍업 끝. 추정치는 조류 지연 없이 출발해, 정상 상태(조류 방향으로 (1 − gain) / gain × c × dt 뒤처짐)에
+            # 닿는 데 1 / gain(50 s)의 몇 배가 걸린다. 그동안 겉보기 조류가 계속 올라 탐지 통계에 시작 과도가 남는다.
+            # 조류를 함께 추정해 빨리 수렴하는 항법 필터의 값으로 기준 조류와 뒤처짐을 정상 상태로 맞춘다.
+            okw = ok[:, None]
+            self.c_slow = np.where(okw, self.nav_cur, self.c_slow)
+            self.est = np.where(okw, self.nav_pos - (1.0 - BASE["gain"]) / BASE["gain"] * self.nav_cur * self.dt, self.est)
+        # GPS가 끊긴 스텝은 추측항법에 기준 조류를 더한다(끊기기 전 겉보기 조류로 계속 간다)
+        gap_cur = np.where(ok[:, None] | (not NAV["current"]), 0.0, self.c_slow)
+        pred = self.est + (vel_meas + gap_cur) * self.dt
+        gps = np.where(ok[:, None], gps, pred)   # 끊긴 실행은 예측을 측정 삼아 잔차 0으로 둔다
+        # 기준 조류가 만드는 잔차(직전 스텝 값). 추정치가 조류 방향으로 뒤처진 정상 상태에서 잔차는 c × dt / gain이다
+        cur_res = self.c_slow * self.dt / BASE["gain"]
+        c_prev = self.c_slow
+
+        # 재획득 검사: 오래 끊겼다가 돌아온 첫 측정이 추측항법 예측에서 너무 멀면 경보, 아니면 위치를 다시 맞춘다.
+        # 다시 맞출 때는 정상 상태의 뒤처짐을 남겨, 다음 스텝부터 규칙 잔차가 기준 조류 몫만큼 튀지 않게 한다
+        reacq = ok & (self.gap >= BASE["reacq_gap"])
+        reacq_trig = np.zeros(ok.shape, dtype=bool)
+        resync = np.zeros(ok.shape, dtype=bool)
+        if reacq.any():
+            jump = np.hypot(*(gps - pred - cur_res).T)
+            tol = BASE["reacq_tol"] + BASE["reacq_drift"] * self.gap * self.dt
+            reacq_trig = reacq & (jump > tol) & self.plugin_reacq
+            self.reacq_jump = np.where(reacq, jump, self.reacq_jump)
+            resync = reacq & ~(reacq_trig & self.on)
+            pred = np.where(resync[:, None], gps - cur_res, pred)
+            self.over[reacq] = 0
+            self.recent[reacq] = np.inf
+            self.g[reacq] = 0.0
+            self.g_ml[reacq] = 0.0
+            self.g_nav[reacq] = 0.0
+            self.recent_z[reacq] = -np.inf
+        self.gap = np.where(ok, 0, self.gap + 1)
+        self.since_gap = np.where(ok, np.where(reacq | (self.gap > 0), 0, self.since_gap + 1), 0)
+
+        rvec = gps - pred
+        # 규칙이 보는 잔차: 기준 조류 몫을 뺀다(끊긴 실행은 0)
+        rule_vec = np.where(ok[:, None], rvec - cur_res, 0.0)
+        self.residual = np.hypot(rule_vec[:, 0], rule_vec[:, 1])
+
+        # 규칙
+        self.over = np.where(~ok, self.over, np.where(self.residual > self.rule_threshold, self.over + 1, 0))
+        rule_trig = self.over >= BASE["hold_steps"]
+        self.recent = np.roll(self.recent, 1, axis=1)
+        self.recent[:, 0] = self.residual
+        live = ~self.stopped   # 항로 끝에 닿은 실행(배가 멈춰 겉보기 조류가 바뀐다)은 보정 통계에서 뺀다
+        rule_now = np.where(np.isinf(self.recent).any(axis=1), 0.0, self.recent.min(axis=1))
+        self.rule_stat_max = np.where(live, np.maximum(self.rule_stat_max, rule_now), self.rule_stat_max)
+        self._split_max("rule", t, live, rule_now)
+
+        # CUSUM: 겉보기 조류의 변화 누적
+        c_fast = BASE["gain"] * rvec / self.dt
+        okc = ok[:, None]
+        if self.step < BASE["warmup"]:
+            c_slow = c_fast if self.step == 1 else self.c_slow + (c_fast - self.c_slow) / 10.0
+            self.c_slow = np.where(okc, c_slow, self.c_slow)
+        else:
+            # 끊긴 동안에는 기준 조류와 누적을 멈춘다
+            self.c_slow = np.where(okc, self.c_slow + (c_fast - self.c_slow) * self.dt / BASE["tau_slow"], self.c_slow)
+            d = np.hypot(*(c_fast - self.c_slow).T)
+            self.g = np.where(ok, np.maximum(0.0, self.g + d - BASE["delta"]), self.g)
+            self.g_ml = np.where(ok, np.maximum(0.0, self.g_ml + d - _ml.CUSUM_DELTA), self.g_ml)
+            self.g_nav = np.where(ok, np.maximum(0.0, self.g_nav + d - NAV["anchor_delta"]), self.g_nav)
+            self.cusum_stat_max = np.where(live, np.maximum(self.cusum_stat_max, self.g), self.cusum_stat_max)
+            self._split_max("cusum", t, live, self.g)
+        cusum_trig = self.g > self.cusum_h
+
+        plugin_trig = self._plugin_step(t, gps_in, ok, vel_meas, pred, np.where(ok[:, None], rvec, 0.0), c_prev,
+                                        gap_prev, live)
+
+        ml_trig = np.zeros_like(cusum_trig)
+        rows = self.feat_rows
+        if self.feat is not None:
+            self.x[rows] = self.feat.update(rvec[rows], (c_fast - self.c_slow)[rows], self.g_ml[rows], vel_meas[rows], self.dt)
+        if self.model is not None:
+            z = np.full(self.residual.shape, -np.inf)
+            if self.step >= _ml.WARMUP:
+                z[rows] = _ml.logit(self.model, self.x[rows])
+            self.recent_z = np.roll(self.recent_z, 1, axis=1)
+            self.recent_z[:, 0] = z
+            zmin = self.recent_z.min(axis=1)
+            # 끊긴 동안의 빈 특징이 창에 남아 있으면(다시 잡힌 뒤 WINDOW 스텝 안) ML은 경보하지 않는다
+            ml_trig = (zmin > self.ml_z) & ok & (self.since_gap >= _ml.WINDOW)
+            self.ml_stat_max = np.where(live, np.maximum(self.ml_stat_max, zmin), self.ml_stat_max)
+            self._split_max("ml", t, live, zmin)
+            self.ml_score = _ml.sigmoid(z) / _ml.sigmoid(self.ml_z)
+
+        is_rule, is_cusum, is_ml = self.kind == 0, self.kind == 1, self.kind == 3
+        is_plugin = self.kind == PLUGIN
+        trig = np.select([is_rule, is_cusum, is_ml, is_plugin], [rule_trig, cusum_trig, ml_trig, plugin_trig],
+                         rule_trig | cusum_trig)
+        self.reacq_alarm |= np.isnan(self.alarm_t) & reacq_trig & self.on
+        trig = (trig | reacq_trig) & ~self.stopped
+        self.exceed_t = np.where(np.isnan(self.exceed_t) & trig, t, self.exceed_t)
+        self.alarm_t = np.where(np.isnan(self.alarm_t) & trig & self.on, t, self.alarm_t)
+
+        self.rule_score = self.residual / self.rule_threshold
+        self.cusum_score = self.g / self.cusum_h
+        self.score = np.select([is_rule, is_cusum, is_ml, is_plugin],
+                               [self.rule_score, self.cusum_score, self.ml_score, self.plugin_score],
+                               np.maximum(self.rule_score, self.cusum_score))
+
+        trust_gps = ~self.alarmed
+        self.est = np.where(trust_gps[:, None], pred + BASE["gain"] * rvec, pred)
+        nav = self._nav_update(t, gps, vel_meas, ok & trust_gps, resync)
+        self.step += 1
+        if not NAV["current"]:
+            return self.est
+        return np.where(self.alarmed[:, None], nav, self.believed())
+
+    def _plugin_step(self, t, gps, ok, vel_meas, pred, innovation, current, gap_prev, live=None):
+        """플러그인 실행들의 점수를 계산하고 경보 조건(최근 hold_steps개 점수가 모두 임계값 초과)을 돌려준다."""
+        trig = np.zeros(ok.shape, dtype=bool)
+        for run in self.runners:
+            rows = run.rows
+            obs = _plugins.Observation(
+                t=float(t), dt=float(self.dt), gps=gps[rows], gps_ok=ok[rows], vel_meas=vel_meas[rows],
+                pred=pred[rows], innovation=innovation[rows], current=current[rows],
+                current_share=current[rows] * self.dt / BASE["gain"], gap_steps=gap_prev[rows],
+                step_index=int(self.step), scenario=self.scenario)
+            score, held = run.step(obs)
+            thr = self.plugin_threshold[rows]
+            if live is not None:
+                trig[rows] = np.isfinite(thr) & (held > thr)
+                self.plugin_stat_max[rows] = np.where(live[rows], np.maximum(self.plugin_stat_max[rows], held),
+                                                      self.plugin_stat_max[rows])
+                self._split_max("plugin", t, live[rows], held, rows)
+            norm = np.where(np.isfinite(thr) & (thr > 0), score / np.where(thr > 0, thr, 1.0), score)
+            self.plugin_score[rows] = np.where(np.isfinite(norm), norm, 0.0)   # 기록과 화면용(-inf는 0으로)
+        return trig
+
+    def believed(self):
+        """경보 전 항법 위치: 탐지용 추정치에 조류 지연((1 − gain) / gain × c_slow × dt)을 더한 값.
+
+        GPS를 믿는 동안 이 값은 GPS 측정을 평활한 위치가 되고, GPS가 끊기면 같은 지연 보정을 유지한 채
+        속력계, 자이로와 기준 조류로 굴러간다. 끊기는 순간 위치가 조류 반대쪽으로 49c 튀지 않는다.
+        """
+        if not NAV["lag_comp"]:
+            return self.est
+        return self.est + (1.0 - BASE["gain"]) / BASE["gain"] * self.c_slow * self.dt
+
+    def _nav_update(self, t, gps, vel_meas, use_gps, resync):
+        """경보 뒤 항법 위치.
+
+        GPS를 믿는 동안 조류를 넣은 필터(alpha-beta)로 위치와 겉보기 조류(조류 + 바람에 밀림 + 속력계·자이로 오차)를
+        추정한다. 기준점용 CUSUM 누적이 0인 스텝(변화의 증거가 없는 마지막 때, CUSUM의 변화 시점 추정)마다 그 위치와 조류를
+        anchor로 잡고, 그 뒤로는 속력계·자이로 + 그 조류로 굴린다. 경보가 나면 이 값으로 항해한다.
+        위조가 시작된 뒤 경보까지 GPS에 끌려간 위치와 조류 추정을 쓰지 않으려는 것이다.
+        이 누적(g_nav)은 탐지용 g와 따로 쌓고, δ(NAV["anchor_delta"])가 잡음 바닥보다 작아 처음 60 s가 지나면
+        거의 0으로 돌아오지 않는다. 그래서 기준점은 대개 워밍업 끝 근처에 머문다(docs/detector-design.md §10.1, §11.4).
+        """
+        dt = self.dt
+        npred = self.nav_pos + (vel_meas + self.nav_cur) * dt
+        npred = np.where(resync[:, None], gps, npred)
+        r = gps - npred
+        upd = use_gps[:, None]
+        self.nav_pos = np.where(upd, npred + NAV["alpha"] * r, npred)
+        self.nav_cur = np.where(upd, self.nav_cur + NAV["beta"] * r / dt, self.nav_cur)
+        fresh = use_gps & (self.g_nav <= 0.0)
+        self.anchor_cur = np.where(fresh[:, None], self.nav_cur, self.anchor_cur)
+        self.anchor = np.where(fresh[:, None], self.nav_pos, self.anchor + (vel_meas + self.anchor_cur) * dt)
+        self.anchor_t = np.where(fresh, t, self.anchor_t)
+        return self.anchor

@@ -1,0 +1,89 @@
+{
+ "meta": {
+  "scenario": "headon",
+  "scenarioLabel": "정면 조우",
+  "spoofType": "drift",
+  "spoofStart": 120.0,
+  "seeds": 4,
+  "rates": [
+   0.5,
+   1.0,
+   1.5
+  ],
+  "thresholds": [
+   15.0,
+   35.0
+  ],
+  "baseThreshold": 35.0,
+  "targetDetect": 0.9,
+  "holdSteps": 5,
+  "danger": 200.0,
+  "runs": 40
+ },
+ "falseAlarm": [
+  0.25,
+  0.0
+ ],
+ "detect": [
+  [
+   0.5,
+   1.0,
+   1.0
+  ],
+  [
+   0.0,
+   0.75,
+   1.0
+  ]
+ ],
+ "delayMedian": [
+  [
+   60.5,
+   20.0,
+   12.0
+  ],
+  [
+   null,
+   80.25,
+   30.0
+  ]
+ ],
+ "collisionOn": [
+  [
+   0.0,
+   0.0,
+   0.0
+  ],
+  [
+   0.5,
+   0.25,
+   0.0
+  ]
+ ],
+ "nearOn": [
+  [
+   0.25,
+   0.0,
+   0.0
+  ],
+  [
+   1.0,
+   0.5,
+   0.0
+  ]
+ ],
+ "collisionOff": [
+  0.75,
+  1.0,
+  1.0
+ ],
+ "nearOff": [
+  1.0,
+  1.0,
+  1.0
+ ],
+ "minRate": [
+  0.5,
+  null
+ ]
+}
