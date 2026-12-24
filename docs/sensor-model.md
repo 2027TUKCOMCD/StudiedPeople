@@ -219,7 +219,7 @@ Get-FileHash ../log_repeat.json -Algorithm SHA256
 .\.venv\Scripts\python.exe -m http.server 8000 --bind 127.0.0.1
 ```
 
-브라우저에서 http://127.0.0.1:8000/ 에 접속한다. 서버를 멈추려면 터미널에서 Ctrl+C를 누른다.
+브라우저에서 http://localhost:8000/ 에 접속한다. 서버를 멈추려면 터미널에서 Ctrl+C를 누른다.
 
 정적 서버는 API·DB 없이 실행되며, 화면에서 새로운 조건을 서버에 계산시키는 대신 사전 계산 결과 또는 직접 가져온 로그를 사용한다. Three.js 등의 CDN 파일을 불러올 수 있어야 한다.
 
