@@ -158,6 +158,7 @@ SPOOFGUARD_E2E_API=http://127.0.0.1:8791 npx playwright test api.spec   # + 떠 
 | `python/spoofguard/ml.py`, `ml_model.json` | ML 탐지기: 60 s 창 특징, 데이터셋, numpy 로지스틱 회귀 학습·추론, 가중치 JSON(서버 DB에 버전으로 등록) |
 | `python/spoofguard/sweep.py` | 탐지 한계 곡선(같은 오경보 예산에서 탐지기별 비교) |
 | `python/spoofguard/attacks.py` | 가상 공격자: 공격 방식 설명, 공격 시나리오(의도를 담은 조합), 공격 방식 × 탐지기 평가. 뷰어 카탈로그 `data/attacks.json` |
+| `python/spoofguard/sensor_spoof.py` | 자이로와 속력계 위조: 설정 검사와 계산. 설정 형식은 [docs/attacks.md](docs/attacks.md) |
 | `python/spoofguard/compare.py` | 탐지기 5종 비교 실험: Wilson 구간, 정확 McNemar(Holm 보정), 보고서 |
 | `python/spoofguard/experiments.py`, `python/experiments/` | 실험 자동화와 설정 예시 |
 | `python/spoofguard/logio.py` | 로그 v1→v2 변환, 검증, JSON·NDJSON·CSV |

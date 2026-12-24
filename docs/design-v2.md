@@ -326,6 +326,7 @@ api가 응답하지 않을 때 화면은 이 데이터로 돌아간다(정적 �
 가상 공격자(docs/attacks.md):
 - `meta.spoof.type`: `drift` | `jump` | `accel` | `sine` | `stealth` | `jam` | `jam_spoof` | `ais_ghost` | `none`.
   더한 키: `usesRate`(위조 속도를 쓰는지), `gps`(GPS 위치를 옮기는지), `jam: {t0, t1}`(재밍 구간), `ghostId`, `period`, `stealthScore`.
+- `meta.sensorSpoof`(2026-12-24): 자이로와 속력계 위조 설정. 켰을 때만 있다. 모양은 [attacks.md §2](attacks.md)의 `sensor_spoof`와 같고, 비워 둔 `start`는 실제 시작 시각으로 채운다.
 - 프레임 `gps.valid: false`: 재밍으로 끊긴 스텝. 좌표는 그때의 추측항법 추정이다. 끊기지 않았으면 키가 없다.
 - `meta.targets[]`의 `fake: true`: 유령 선박(AIS 위조). 회피는 보지만 충돌·근접·COLREG 판정에서는 뺀다.
 - 사건: `{"type": "gps_lost"}`, `{"type": "gps_reacquired"}`, `{"type": "ais_ghost", "targetId": "GHOST"}`,
