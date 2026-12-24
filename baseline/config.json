@@ -1,0 +1,13 @@
+{
+  "description": "내장 탐지기 5종의 기준선. 새 탐지기는 이 조건의 결과와 비교한다.",
+  "seeds": 200,
+  "scenarios": ["headon", "crossing", "overtaking", "reef", "multi"],
+  "profile": "random",
+  "avoidance": true,
+  "expect": {
+    "seed0": 1001,
+    "rates": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 1.0, 1.2, 1.5, 2.0, 2.5, 3.0],
+    "budget": 0.05,
+    "variants": ["legacy", "rule", "cusum", "fused", "ml"]
+  }
+}

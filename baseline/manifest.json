@@ -1,0 +1,17 @@
+{
+  "createdAt": "2026-12-24T13:22:17",
+  "command": "python -m spoofguard compare --seeds 200 --scenarios headon crossing overtaking reef multi --profile random -o <출력 폴더>",
+  "seedRange": [
+    1001,
+    1200
+  ],
+  "commit": "b94857dcb8f0a20dce1f20b10542ae94354d9e1b",
+  "codeModified": false,
+  "inputsSha256": {
+    "detector_params.json": "77c2602ce96c311e24fc0ea8c5417c97837ce4e026987edda8abcc30b2495e49",
+    "ml_model.json": "bb91dcba60f59115c124449d8ffe3254e120a3d12d9ad3e55168e7826242419b"
+  },
+  "python": "3.13.18",
+  "numpy": "2.5.5",
+  "platform": "Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39"
+}
