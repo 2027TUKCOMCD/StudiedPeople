@@ -59,4 +59,6 @@ flowchart TD
 
 `python/tools/`는 실제 항해 기록을 분석하는 도구 모음이다. 시뮬레이터와 웹을 이해하는 데는 필요 없으므로 나중에 봐도 된다.
 
+`sim.py`, `detectors.py`, `compare.py`, `src/`를 읽는 순서와 짚을 점은 [코드 설명](code-walkthrough.md)에 있다.
+
 실행 방법은 [README의 실행](../README.md#실행)에 있다.
