@@ -28,6 +28,7 @@ import numpy as np
 
 from . import ml as _ml
 from . import plugins as _plugins
+from .residuals import SpeedResidual        
 
 TYPES = {
     "rule": "규칙 기반",
@@ -270,6 +271,12 @@ class Detector:
         self.gps_ok = np.ones(r, dtype=bool)
         self.reacq_alarm = np.zeros(r, dtype=bool)   # 경보가 재획득 검사로 났는지
         self.reacq_jump = np.full(r, np.nan)         # 마지막 재획득 때 예측과 측정의 차이(m)
+        # 속도 잔차(경보에는 아직 쓰지 않고 값만 둔다). 정상 구간의 평균·표준편차는 아직 없어 정규화하지 않은 값(m/s)이다   
+        self.speed_res = SpeedResidual(r, dt)                                                                                
+        self.speed_resid = np.full(r, np.nan)                                                                                  
+        self.speed_ok = np.zeros(r, dtype=bool)      # 속도 잔차를 쓸 수 있는지(GPS가 끊긴 구간, 창이 덜 찬 구간, 워밍업은 거짓)   
+        # 경보 뒤 항법: ...
+               
         # 경보 뒤 항법: 조류를 넣은 필터(nav_pos, nav_cur)와, 변화가 시작되기 전 상태에서 굴린 추측항법(anchor)
         self.nav_pos = None
         self.nav_cur = np.zeros((r, 2))
@@ -356,6 +363,11 @@ class Detector:
         # 규칙이 보는 잔차: 기준 조류 몫을 뺀다(끊긴 실행은 0)
         rule_vec = np.where(ok[:, None], rvec - cur_res, 0.0)
         self.residual = np.hypot(rule_vec[:, 0], rule_vec[:, 1])
+        # 속도 잔차: GPS 속도에서 기준 조류를 뺀 속력과 vel_meas 속력의 차이.                                           
+        # 워밍업(처음 BASE["warmup"] 스텝)에는 기준 조류가 아직 수렴하지 않아 잔차가 크게 나오므로 쓸 수 없음으로 둔다  
+        speed_resid, speed_ok = self.speed_res.update(gps_in, vel_meas, self.c_slow, ok)                                 
+        self.speed_ok = speed_ok & (self.step >= BASE["warmup"])                                                        
+        self.speed_resid = np.where(self.speed_ok, speed_resid, np.nan)                                                  
 
         # 규칙
         self.over = np.where(~ok, self.over, np.where(self.residual > self.rule_threshold, self.over + 1, 0))
