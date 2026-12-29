@@ -1,0 +1,29 @@
+{
+  "schema": "spoofguard.residual-baseline/1",
+  "window_s": 10.0,
+  "dt": 1.0,
+  "profile": "random",
+  "seeds": {
+    "first": 1,
+    "count": 1000
+  },
+  "scenarios": [
+    "headon",
+    "crossing",
+    "overtaking",
+    "reef",
+    "multi"
+  ],
+  "speed": {
+    "mean": 0.03308306058408457,
+    "std": 0.49535985509834596,
+    "n": 2405000,
+    "unit": "m/s"
+  },
+  "turn": {
+    "mean": -0.00041031869911247447,
+    "std": 0.8116067210621579,
+    "n": 2405000,
+    "unit": "deg/s"
+  }
+}
