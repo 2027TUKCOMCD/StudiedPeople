@@ -708,11 +708,16 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
         "cusum_stat_max": det.cusum_stat_max,
         "ml_stat_max": det.ml_stat_max,
         "plugin_stat_max": det.plugin_stat_max,
+
+        # 정상 구간 기준값용 통계(속도·선회율 잔차의 실행별 합, 제곱합, 개수). 위조 없는 실행에서만 의미가 있다
+        "speed_sum": det.speed_sum, "speed_sumsq": det.speed_sumsq, "speed_n": det.speed_n,
+        "turn_sum": det.turn_sum, "turn_sumsq": det.turn_sumsq, "turn_n": det.turn_n,
         "plugin_threshold": det.plugin_threshold,
         "reacq_alarm": det.reacq_alarm,
         "reacq_jump": det.reacq_jump,
         "spoof_offset": spoof_offset,        # 끝났을 때 GPS를 옮겨 놓은 거리(m)
         "gps_lost_s": gps_lost_s,
+       
         # 실행이 실제로 쓴 임계값. 플러그인 실행은 그 플러그인의 임계값이고 CUSUM h는 없다(nan)
         "rule_threshold": np.where(det.kind == _det.PLUGIN, det.plugin_threshold, det.rule_threshold),
         "cusum_h": np.where(det.kind == _det.PLUGIN, np.nan, det.cusum_h),
