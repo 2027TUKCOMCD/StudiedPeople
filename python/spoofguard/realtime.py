@@ -65,6 +65,9 @@ class RealtimeSession:
         if float(t) in (self._time(next_tick), float(self._start) + next_tick * sim.DT):
             tick = next_tick
         steps = tick + 1 - self._detector.step
+        # t += 1을 반복하면 3.36 + 1처럼 같은 구간에 남을 수 있다. 직전 정상 입력을 기준으로만 보정한다.
+        if steps == 0 and float(t) == float(self._last_t) + sim.DT:
+            steps = 1
         if steps > MAX_STEPS:
             raise ValueError(f"한 번에 {MAX_STEPS}초까지만 진행할 수 있습니다. 새 연결로 시작하세요")
         return steps

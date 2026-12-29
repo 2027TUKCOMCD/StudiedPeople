@@ -147,15 +147,30 @@ def test_decimal_one_second_boundaries_are_exact(start_ms):
 
 @pytest.mark.parametrize("start", [0.36, 0.14, 1.001, 5 / 7])
 def test_float_and_decimal_one_hz_inputs_use_every_gps_fix(start):
-    direct, decimal = RealtimeSession(), RealtimeSession()
+    direct, decimal, cumulative = RealtimeSession(), RealtimeSession(), RealtimeSession()
+    t = start
     for n in range(20):
         target = float(Decimal(str(start)) + n)
         sample = {"gps": {"x": 10 if n == 1 else 0, "y": 6 * n}, "gyro": 0, "speed": 6}
         result = direct.update({"t": start + n, **sample})
         assert result == decimal.update({"t": target, **sample})
+        assert result == cumulative.update({"t": t, **sample})
+        t += 1
         assert result["steps"] == 1 and result["t"] == target
         if n == 1:
             assert result["score"] > 0  # 첫 1초의 GPS가 빠지면 이 변화를 놓친다.
+
+
+def test_one_hz_correction_does_not_advance_an_early_or_off_grid_sample():
+    session = RealtimeSession()
+    session.update({"t": 0.36, "gps": {"x": 0, "y": 0}})
+    previous = session.update({"t": 3.5})
+    # 3.36 + 1과 같은 값이지만 직전 입력은 3.5라 아직 1초가 지나지 않았다.
+    early = math.nextafter(4.36, -math.inf)
+    assert session.update({"t": early, "gps": {"x": 500, "y": 0}}) == {**previous, "steps": 0}
+    assert session.update({"t": 4.36})["steps"] == 1
+    assert session.update({"t": 4.5})["steps"] == 0
+    assert session.update({"t": 5.5})["steps"] == 1
 
 
 @pytest.mark.parametrize("start, target", [(0, 1), (0.36, 1.36), (0.14, 1.14), (1_700_000_000.1, 1_700_000_001.1)])
