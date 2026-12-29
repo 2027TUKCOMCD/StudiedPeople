@@ -27,8 +27,8 @@ import os
 import numpy as np
 
 from . import ml as _ml
-from . import plugins as _plugins
-from .residuals import SpeedResidual        
+from . import plugins as _plugins    
+from .residuals import SpeedResidual, TurnRateResidual
 
 TYPES = {
     "rule": "규칙 기반",
@@ -275,7 +275,19 @@ class Detector:
         self.speed_res = SpeedResidual(r, dt)                                                                                
         self.speed_resid = np.full(r, np.nan)                                                                                  
         self.speed_ok = np.zeros(r, dtype=bool)      # 속도 잔차를 쓸 수 있는지(GPS가 끊긴 구간, 창이 덜 찬 구간, 워밍업은 거짓)   
-        # 경보 뒤 항법: ...
+        
+        # 선회율 잔차(경보에는 아직 쓰지 않는다). 정규화하지 않은 값(도/s)이다
+        self.turn_res = TurnRateResidual(r, dt)
+        self.turn_resid = np.full(r, np.nan)
+        self.turn_ok = np.zeros(r, dtype=bool)       # 선회율 잔차를 쓸 수 있는지(속도 잔차와 같은 조건, 창이 더 길어 더 늦게 켜진다)
+        
+        # 정상 구간의 평균·표준편차를 구하려고 실행마다 쓸 수 있는 스텝의 합, 제곱합, 개수를 센다(residual_baseline.py가 쓴다)
+        self.speed_sum = np.zeros(r)
+        self.speed_sumsq = np.zeros(r)
+        self.speed_n = np.zeros(r, dtype=int)
+        self.turn_sum = np.zeros(r)
+        self.turn_sumsq = np.zeros(r)
+        self.turn_n = np.zeros(r, dtype=int)
                
         # 경보 뒤 항법: 조류를 넣은 필터(nav_pos, nav_cur)와, 변화가 시작되기 전 상태에서 굴린 추측항법(anchor)
         self.nav_pos = None
@@ -367,7 +379,25 @@ class Detector:
         # 워밍업(처음 BASE["warmup"] 스텝)에는 기준 조류가 아직 수렴하지 않아 잔차가 크게 나오므로 쓸 수 없음으로 둔다  
         speed_resid, speed_ok = self.speed_res.update(gps_in, vel_meas, self.c_slow, ok)                                 
         self.speed_ok = speed_ok & (self.step >= BASE["warmup"])                                                        
-        self.speed_resid = np.where(self.speed_ok, speed_resid, np.nan)                                                  
+        self.speed_resid = np.where(self.speed_ok, speed_resid, np.nan)   
+        
+        # 선회율 잔차: 같은 조건(워밍업 제외)으로 쓴다
+        turn_resid, turn_ok = self.turn_res.update(gps_in, vel_meas, self.c_slow, ok)
+        self.turn_ok = turn_ok & (self.step >= BASE["warmup"])
+        self.turn_resid = np.where(self.turn_ok, turn_resid, np.nan)
+       
+       # 정상 구간 통계: 평가가 끝난 실행(항로 끝)은 뺀다. 쓸 수 없는 스텝은 이미 빠져 있다
+        keep = ~self.stopped
+        s_use = self.speed_ok & keep
+        s_val = np.where(s_use, self.speed_resid, 0.0)     # 쓸 수 없는 칸은 nan이라 0으로 바꿔 더한다
+        self.speed_sum += s_val
+        self.speed_sumsq += s_val * s_val
+        self.speed_n += s_use
+        t_use = self.turn_ok & keep
+        t_val = np.where(t_use, self.turn_resid, 0.0)
+        self.turn_sum += t_val
+        self.turn_sumsq += t_val * t_val
+        self.turn_n += t_use                                               
 
         # 규칙
         self.over = np.where(~ok, self.over, np.where(self.residual > self.rule_threshold, self.over + 1, 0))
