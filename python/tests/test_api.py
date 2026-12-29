@@ -3,6 +3,8 @@
 DB가 필요한 끝에서 끝 시험은 test_api_integration.py(SPOOFGUARD_TEST_DB가 있을 때만)에 있다.
 """
 import dataclasses
+import json
+import re
 
 import pytest
 
@@ -33,6 +35,14 @@ def test_code_version_is_stable_hex():
     v = code_version()
     assert len(v) == 16 and int(v, 16) >= 0
     assert code_version() == v
+
+
+def test_realtime_input_does_not_invalidate_batch_cache(tmp_path):
+    from spoofguard.api.versions import code_files
+
+    for name in ("detectors.py", "sim.py", "realtime.py"):
+        (tmp_path / name).touch()
+    assert code_files(tmp_path) == ["detectors.py", "sim.py"]
 
 
 # ---------------------------------------------------------------- 입력 검증
@@ -132,6 +142,86 @@ def test_api_requires_portal_user(base_settings):
         with c.websocket_connect("/ws/jobs/x"):
             pass
     assert e.value.code == 4401
+    with pytest.raises(WebSocketDisconnect) as e:
+        with c.websocket_connect("/ws/realtime"):
+            pass
+    assert e.value.code == 4401
+
+
+def test_realtime_owns_one_detector_per_connection(base_settings):
+    c = _client(dataclasses.replace(base_settings, dev_user="local"))
+    with c.websocket_connect("/ws/realtime") as a, c.websocket_connect("/ws/realtime") as b:
+        a.send_json({"t": 0, "gps": {"x": 0, "y": 0}, "gyro": 0, "speed": 6})
+        b.send_json({"t": 0, "gps": {"lat": 35, "lon": 129}})
+        a.send_json({"t": 11, "gps": {"x": 100, "y": 66}})
+        b.send_json({"t": 11, "gps": {"lat": 35, "lon": 129}})
+        assert a.receive_json()["t"] == b.receive_json()["t"] == 0
+        alarm = a.receive_json()
+        assert alarm["alarm"] and alarm["alarmT"] == 11 and alarm["est"] == {"x": 0, "y": 66}
+        assert b.receive_json() == {"t": 11, "steps": 11, "est": {"x": 0, "y": 0}, "score": 0,
+                                    "alarm": False, "alarmT": None}
+    with c.websocket_connect("/ws/realtime") as fresh:
+        fresh.send_json({"t": 0, "gps": {"x": 700, "y": 20}})
+        assert fresh.receive_json() == {"t": 0, "steps": 1, "est": {"x": 700, "y": 20}, "score": 0,
+                                        "alarm": False, "alarmT": None}
+
+
+def test_realtime_keeps_active_thresholds_from_connection_time(base_settings, monkeypatch):
+    from spoofguard import detectors
+
+    c = _client(dataclasses.replace(base_settings, dev_user="local"))
+    state = c.app.app.state.st
+    initial = detectors.PARAMS["fused"]["threshold"]
+    threshold = 10
+
+    async def active_versions():
+        return {"payload": {"params": {"body": {"fused": {"threshold": threshold}}}}}
+
+    monkeypatch.setattr(state, "pool", object())
+    monkeypatch.setattr(state, "active_versions", active_versions)
+    with c.websocket_connect("/ws/realtime") as a:
+        a.send_json({"t": 0, "gps": {"x": 0, "y": 0}})
+        assert a.receive_json()["score"] == 0
+        threshold = 20
+        with c.websocket_connect("/ws/realtime") as b:
+            b.send_json({"t": 0, "gps": {"x": 0, "y": 0}})
+            assert b.receive_json()["score"] == 0
+            for ws, score in ((a, 1.0), (b, 0.5)):
+                ws.send_json({"t": 1, "gps": {"x": 10, "y": 0}})
+                assert ws.receive_json()["score"] == score
+    assert detectors.PARAMS["fused"]["threshold"] == initial
+
+
+def test_realtime_errors_are_korean_and_do_not_break_stream(base_settings):
+    c = _client(dataclasses.replace(base_settings, dev_user="local"))
+    with c.websocket_connect("/ws/realtime") as ws:
+        ws.send_json({"t": 0, "gps": {"x": 10, "y": 20}, "gyro": 0, "speed": 2})
+        assert ws.receive_json()["est"] == {"x": 10, "y": 20}
+        for body, code in [
+            ("{", "invalid_json"), (b"{}", "invalid_json"), ("[" * 10000, "invalid_json"),
+            ("한" * 22000, "too_large"), ("[]", "invalid"), ('{"t":1,"speed":NaN}', "invalid"),
+            ('{"t":1,"gyro":1e999}', "invalid"), ('{"t":0}', "invalid"), ('{"t":999999}', "invalid"),
+            ('{"t":1,"gps":{"x":1,"y":null}}', "invalid"), ('{"t":1,"gyro":90,"speed":-1}', "invalid"),
+        ]:
+            if isinstance(body, bytes):
+                ws.send_bytes(body)
+            else:
+                ws.send_text(body)
+            reply = ws.receive_json()
+            json.dumps(reply, allow_nan=False)
+            assert reply["error"]["code"] == code and re.search("[가-힣]", reply["error"]["message"])
+        ws.send_json({"t": 1})
+        assert ws.receive_json() == {"t": 1, "steps": 1, "est": {"x": 10, "y": 22}, "score": 0,
+                                     "alarm": False, "alarmT": None}
+
+
+def test_ws_still_only_relays_logs(base_settings):
+    c = _client(dataclasses.replace(base_settings, dev_user="local", relay_file=None))
+    with c.websocket_connect("/ws") as ws:
+        assert ws.receive_json()["mode"] == "follow"
+        assert "중계할 파일" in ws.receive_json()["message"]
+        ws.send_json({"t": 0})
+        assert "파일 중계만" in ws.receive_json()["message"]
 
 
 def test_api_rejects_wrong_proof_and_ignores_dev_user(base_settings):
