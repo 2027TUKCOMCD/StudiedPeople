@@ -22,7 +22,7 @@ from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 
 import psycopg
-from fastapi import FastAPI, Request, WebSocket
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from psycopg.rows import dict_row
@@ -46,8 +46,12 @@ class ApiError(Exception):
         self.status, self.code, self.message, self.headers = status, code, message, headers
 
 
+def error_body(code, message):
+    return {"error": {"code": code, "message": message}}
+
+
 def error_response(status, code, message, headers=None):
-    return JSONResponse({"error": {"code": code, "message": message}}, status_code=status, headers=headers)
+    return JSONResponse(error_body(code, message), status_code=status, headers=headers)
 
 
 def log(event, **fields):
@@ -207,6 +211,21 @@ async def read_json(request: Request, settings: Settings):
         return json.loads(body)
     except ValueError:
         raise ApiError(400, "invalid_json", "요청 본문이 올바른 JSON이 아닙니다") from None
+
+
+def _realtime_reply(session, text, max_body):
+    if text is None:
+        return error_body("invalid_json", "JSON 텍스트로 보내세요")
+    if len(text.encode("utf-8")) > max_body:
+        return error_body("too_large", f"메시지가 {max_body // 1024} KB를 넘습니다")
+    try:
+        sample = json.loads(text)
+    except (ValueError, RecursionError):
+        return error_body("invalid_json", "올바른 JSON이 아닙니다")
+    try:
+        return session.update(sample)
+    except ValueError as exc:
+        return error_body("invalid", str(exc))
 
 
 def gz_response(request: Request, data: bytes, headers=None):
@@ -820,6 +839,23 @@ def create_app(settings: Settings) -> FastAPI:
         return await activate(request, "param_sets", param_id, "탐지기 매개변수")
 
     # ------------------------------------------------------------ WebSocket
+
+    @app.websocket("/ws/realtime")
+    async def ws_realtime(ws: WebSocket):
+        """연결마다 한 척을 맡는다. 앞 샘플의 처리가 끝난 뒤 다음 메시지를 받는다."""
+        from ..realtime import RealtimeSession
+
+        # 다른 서버에서 막 활성화한 보정값도 반영하고, 연결을 수락한 뒤에는 다시 읽지 않는다.
+        active = (await st.active_versions(force=True))["payload"]["params"] if st.pool is not None else None
+        session = RealtimeSession(params=compute.merge_params(active["body"]) if active else None)
+        await ws.accept()
+        with contextlib.suppress(WebSocketDisconnect):
+            while True:
+                msg = await ws.receive()
+                if msg["type"] == "websocket.disconnect":
+                    return
+                reply = await asyncio.to_thread(_realtime_reply, session, msg.get("text"), settings.max_body)
+                await ws.send_json(reply)
 
     @app.websocket("/ws/jobs/{job_id}")
     async def ws_job(ws: WebSocket, job_id: str):

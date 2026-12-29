@@ -14,7 +14,7 @@ import json
 import os
 
 PKG_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_SKIP_FILES = {"__main__.py", "server.py", "worker.py", "detector_params.json", "ml_model.json"}
+_SKIP_FILES = {"__main__.py", "server.py", "worker.py", "realtime.py", "detector_params.json", "ml_model.json"}
 _DATA_DIRS = {"samples": "*.csv", "charts": "*.json"}
 _SKIP_PATTERNS = ("samples/oresund_*",)   # 재배포하지 않는 DMA 표본: 서버에 없으므로 해시에서도 뺀다
 
