@@ -1,6 +1,7 @@
 """실시간 입력을 시뮬레이터의 일괄 실행과 비교한다."""
 import json
 import math
+from decimal import Decimal
 
 import pytest
 
@@ -142,6 +143,45 @@ def test_decimal_one_second_boundaries_are_exact(start_ms):
         assert session.update({"t": t - 0.0001})["steps"] == 0
         result = session.update({"t": t})
         assert result["t"] == t and result["steps"] == 1
+
+
+@pytest.mark.parametrize("start", [0.36, 0.14, 1.001, 5 / 7])
+def test_float_and_decimal_one_hz_inputs_use_every_gps_fix(start):
+    direct, decimal = RealtimeSession(), RealtimeSession()
+    for n in range(20):
+        target = float(Decimal(str(start)) + n)
+        sample = {"gps": {"x": 10 if n == 1 else 0, "y": 6 * n}, "gyro": 0, "speed": 6}
+        result = direct.update({"t": start + n, **sample})
+        assert result == decimal.update({"t": target, **sample})
+        assert result["steps"] == 1 and result["t"] == target
+        if n == 1:
+            assert result["score"] > 0  # 첫 1초의 GPS가 빠지면 이 변화를 놓친다.
+
+
+@pytest.mark.parametrize("start, target", [(0, 1), (0.36, 1.36), (0.14, 1.14), (1_700_000_000.1, 1_700_000_001.1)])
+def test_only_exact_boundary_representations_advance_and_order_uses_raw_time(start, target):
+    session = RealtimeSession()
+    initial = session.update({"t": start, "gps": {"x": 0, "y": 0}, "gyro": 0, "speed": 6})
+    earlier, later = sorted((target, start + 1))
+    before = math.nextafter(earlier, -math.inf)
+    assert session.update({"t": before, "gps": {"x": 500, "y": 20}}) == {**initial, "steps": 0}
+    out = session.update({"t": earlier})
+    assert out["steps"] == 1 and out["t"] == target and out["est"] == {"x": 0, "y": 6}
+    for rejected in (earlier, before):
+        with pytest.raises(ValueError, match="시각"):
+            session.update({"t": rejected, "speed": 0})
+    if earlier != later:
+        assert session.update({"t": later}) == {**out, "steps": 0}
+    assert session.update({"t": start + 2})["est"] == {"x": 0, "y": 12}
+
+
+def test_float_boundary_does_not_hide_a_gap_over_300_steps():
+    session = RealtimeSession()
+    start = 5 / 7
+    session.update({"t": start, "gps": {"x": 0, "y": 0}})
+    with pytest.raises(ValueError, match="300"):
+        session.update({"t": start + 301})
+    assert session.update({"t": start + 1})["steps"] == 1
 
 
 def test_slow_samples_match_explicit_missing_gps_and_trigger_reacquisition_alarm():

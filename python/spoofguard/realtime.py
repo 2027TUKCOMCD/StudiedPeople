@@ -59,6 +59,11 @@ class RealtimeSession:
         if self._start is None:
             return 1
         tick = int((t - self._start) // _INTERVAL)
+        # 0.36 + 1은 1.3599999999999999다. 다음 경계의 십진 계산 결과나 발신 측의
+        # float 덧셈 결과와 정확히 같을 때만 올린다. 순서 검사는 입력 시각 그대로 한다.
+        next_tick = tick + 1
+        if float(t) in (self._time(next_tick), float(self._start) + next_tick * sim.DT):
+            tick = next_tick
         steps = tick + 1 - self._detector.step
         if steps > MAX_STEPS:
             raise ValueError(f"한 번에 {MAX_STEPS}초까지만 진행할 수 있습니다. 새 연결로 시작하세요")

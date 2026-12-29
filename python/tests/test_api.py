@@ -166,29 +166,41 @@ def test_realtime_owns_one_detector_per_connection(base_settings):
                                         "alarm": False, "alarmT": None}
 
 
-def test_realtime_keeps_active_thresholds_from_connection_time(base_settings, monkeypatch):
+def test_realtime_refreshes_cached_thresholds_only_when_connecting(base_settings, monkeypatch):
+    """다른 서버가 활성값을 바꿔도 새 연결은 즉시 새 값을 읽고, 기존 연결은 유지한다."""
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
     from spoofguard import detectors
+    from spoofguard.api import app
 
     c = _client(dataclasses.replace(base_settings, dev_user="local"))
     state = c.app.app.state.st
     initial = detectors.PARAMS["fused"]["threshold"]
-    threshold = 10
+    # 시간을 고정해 5초 캐시가 만료되지 않게 하고, 실제 active_versions의 DB 조회만 대신한다.
+    monkeypatch.setattr(app, "time", SimpleNamespace(monotonic=lambda: 1.0))
+    pool = MagicMock()
+    conn = pool.connection.return_value.__aenter__.return_value
+    monkeypatch.setattr(state, "pool", pool)
 
-    async def active_versions():
-        return {"payload": {"params": {"body": {"fused": {"threshold": threshold}}}}}
+    def version(pid, threshold):
+        return {"pid": pid, "psha": str(pid), "pbody": {"fused": {"threshold": threshold}},
+                "mid": None, "msha": None, "mweights": None}
 
-    monkeypatch.setattr(state, "pool", object())
-    monkeypatch.setattr(state, "active_versions", active_versions)
+    conn.execute.return_value.fetchone.return_value = version(1, 34.37)
     with c.websocket_connect("/ws/realtime") as a:
         a.send_json({"t": 0, "gps": {"x": 0, "y": 0}})
         assert a.receive_json()["score"] == 0
-        threshold = 20
+        conn.execute.return_value.fetchone.return_value = version(2, 10)
+        assert asyncio.run(state.active_versions())["param_set_id"] == 1
         with c.websocket_connect("/ws/realtime") as b:
             b.send_json({"t": 0, "gps": {"x": 0, "y": 0}})
             assert b.receive_json()["score"] == 0
-            for ws, score in ((a, 1.0), (b, 0.5)):
+            for ws, score in ((a, 10 / 34.37), (b, 1.0)):
                 ws.send_json({"t": 1, "gps": {"x": 10, "y": 0}})
                 assert ws.receive_json()["score"] == score
+    assert conn.execute.await_count == 2
     assert detectors.PARAMS["fused"]["threshold"] == initial
 
 

@@ -845,9 +845,10 @@ def create_app(settings: Settings) -> FastAPI:
         """연결마다 한 척을 맡는다. 앞 샘플의 처리가 끝난 뒤 다음 메시지를 받는다."""
         from ..realtime import RealtimeSession
 
-        await ws.accept()
-        active = (await st.active_versions())["payload"]["params"] if st.pool is not None else None
+        # 다른 서버에서 막 활성화한 보정값도 반영하고, 연결을 수락한 뒤에는 다시 읽지 않는다.
+        active = (await st.active_versions(force=True))["payload"]["params"] if st.pool is not None else None
         session = RealtimeSession(params=compute.merge_params(active["body"]) if active else None)
+        await ws.accept()
         with contextlib.suppress(WebSocketDisconnect):
             while True:
                 msg = await ws.receive()
