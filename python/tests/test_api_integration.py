@@ -93,6 +93,26 @@ def test_health_and_meta(client):
     assert all(s["id"] != "oresund" for s in m["scenarios"])
 
 
+def test_calibration_job_keeps_residual_thresholds_and_validation(client, env):
+    from spoofguard import detectors
+
+    params = {"seeds": 20, "validation_seeds": 20, "regions": []}
+    job_id = client.post("/api/jobs", json={"kind": "calibrate", "params": params}).json()["jobId"]
+    drain(env)
+    job = client.get(f"/api/jobs/{job_id}").json()
+    assert job["status"] == "done", job
+    result = job["result"]
+    rows = client.get("/api/params").json()["paramSets"]
+    row = next(r for r in rows if r["id"] == result["paramSetId"])
+    assert not row["active"]
+    active = client.get("/api/meta").json()["activeParams"]
+    for kind in detectors.RESIDUAL_CUSUMS:
+        assert result["params"][kind] == row["thresholds"][kind]
+        assert active["thresholds"][kind] == detectors.PARAMS[kind]
+        assert row["residualCalibration"]["validation"][kind]["runs"] == 100
+    assert result["residualCalibration"] == row["residualCalibration"]
+
+
 def test_simulate_then_cache_hit(client):
     body = {"scenario": "headon", "seed": 5, "rate": 1.2}
     r1 = client.post("/api/simulate", json=body)

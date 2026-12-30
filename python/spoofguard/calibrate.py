@@ -1,10 +1,11 @@
 """오경보 예산으로 탐지기 임계값을 고른다.
 
-위조 없는 실행(평가용 무작위 교란)을 시나리오마다 돌려, 실행마다 "경보가 나지 않으려면 임계값이
-이보다 커야 하는 값"(규칙: 최근 5스텝 잔차의 최솟값의 최댓값, CUSUM: 누적값의 최댓값,
+위조 없는 실행(평가용 무작위 교란)을 시나리오마다 돌려, 실행마다 탐지 통계의 최댓값
+(규칙: 최근 5스텝 잔차의 최솟값의 최댓값, CUSUM: 누적값의 최댓값,
 ML: 최근 5스텝 로짓의 최솟값의 최댓값)을 모은다. ML은 학습한 모델(ml_model.json)이 있을 때만 보정한다.
-예산이 5%면 그 값들의 95% 분위수를 임계값으로 잡는다. 결합 탐지기는 예산을 반씩 나눠 쓴다.
-보정 시드와 따로 둔 검증 시드에서 오경보율과 Wilson 95% 구간을 함께 적는다.
+예산이 5%면 그 값들의 95% 분위수를 임계값으로 잡는다. fused는 예산을 반씩 나눠 쓴다.
+잔차별 CUSUM은 구성마다 켠 잔차들의 공통 순위를 조절해 하나라도 넘는 실행의 비율을 예산에 맞춘다.
+검증 시드에서 오경보율과 Wilson 95% 구간을 구하고, 잔차별 구성에는 시드 단위 재표집 구간도 적는다.
 
 실제 해역(REGIONS)은 조류가 세고 실행이 길어(항로 끝까지) 가상 시나리오 값으로는 오경보가 예산을 크게 넘는다.
 그래서 해역마다 그 시나리오의 평가 길이로 같은 방식의 보정을 따로 해 "regions"에 둔다(detectors.params_for).
@@ -22,10 +23,11 @@ import json
 import math
 import sys
 import time
+from decimal import ROUND_CEILING, Decimal
 
 import numpy as np
 
-from . import detectors, ml
+from . import detectors, ml, numfmt
 from .scenarios import CORE, SCENARIOS
 from .sim import DT, make_noise, run_batch, run_steps
 
@@ -43,16 +45,23 @@ REGION_SEEDS = 2000
 REGIONS = ("nyc", "sf")
 # 따로 보정해 detector_params.json의 "profiles"에 두는 교란 프로필(sim.PROFILES). 맨 위 값(random)은 건드리지 않는다.
 SEPARATE_PROFILES = ("channel",)
+# 같은 시드의 시나리오를 함께 뽑는다(docs/resampling.md §2.1, tools/resample.py).
+BOOTSTRAP_RUNS = 2000
+BOOTSTRAP_SEED = 20261214
 
 
-def _clean_stats(seed0, seeds, profile, avoidance, scenarios=CORE):
+def _clean_stats(seed0, seeds, profile, avoidance, scenarios=CORE, *, residuals=False):
     """시나리오마다 위조 없는 실행을 돌려 실행별 통계 최댓값을 모은다(탐지기는 꺼서 항법에 영향 없음).
 
     실행 길이는 시나리오의 평가 길이(run_steps)다. ML 모델이 있으면 ML 통계도 모은다(없으면 None).
+    residuals면 같은 실행에서 잔차별 CUSUM 최댓값 [시나리오, 시드]도 돌려준다.
     """
+    if residuals and detectors.load_residual_baseline() is None:
+        raise ValueError("잔차 기준값(residual_baseline.json)이 없습니다: python -m spoofguard.residual_baseline")
     use_ml = ml.load_model() is not None
     noises = {}
     rule, cusum, mls = [], [], []
+    turn, speed = [], []
     for sc in scenarios:
         n = run_steps(sc)
         if n not in noises:
@@ -62,7 +71,13 @@ def _clean_stats(seed0, seeds, profile, avoidance, scenarios=CORE):
         rule.append(res["rule_stat_max"])
         cusum.append(res["cusum_stat_max"])
         mls.append(res["ml_stat_max"])
-    return np.concatenate(rule), np.concatenate(cusum), (np.concatenate(mls) if use_ml else None)
+        if residuals:
+            turn.append(res["turn_cusum_max"])
+            speed.append(res["speed_cusum_max"])
+    stats = np.concatenate(rule), np.concatenate(cusum), (np.concatenate(mls) if use_ml else None)
+    if residuals:
+        return (*stats, {"h": np.stack(cusum), "h_turn": np.stack(turn), "h_speed": np.stack(speed)})
+    return stats
 
 
 def _quantile(x, q):
@@ -90,13 +105,53 @@ def _fa(rule, cusum, thr=None, h=None, ml_stat=None, z=None):
         hit |= cusum > h
     if z is not None:
         hit |= ml_stat > z
+    return _false_alarm_rate(hit)
+
+
+def _false_alarm_rate(hit):
     k, n = int(hit.sum()), int(hit.size)
     lo, hi = wilson(k, n)
     return {"rate": round(k / n, 4), "count": k, "runs": n, "ci95": [round(lo, 4), round(hi, 4)]}
 
 
-def _pick(rule, cusum, ml_stat, budget):
-    """통계 최댓값들의 분위수로 임계값을 고른다. 결합 탐지기는 예산을 반씩 나눠 쓴다."""
+def _residual_hits(stats, limits):
+    """Detector.update와 같이 초과만 세고 같은 실행의 여러 경보는 한 번만 센다."""
+    return np.logical_or.reduce([stats[key] > h for key, h in limits.items()])
+
+
+def _ceil_h(value):
+    # 경보 점수를 h로 나누므로 모든 누적값이 0이어도 h는 양수여야 한다.
+    rounded = Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_CEILING)
+    return max(0.01, float(rounded))
+
+
+def _joint_limits(stats, keys, budget):
+    """각 잔차의 내림차순 r번째 값을 함께 쓴다. 예산 이내인 마지막 r을 찾는다.
+
+    값의 단위가 다르므로 순위를 맞춘다. 동점은 가르지 않는다. 저장할 때 내림으로 경보가
+    늘지 않게 소수 둘째 자리까지 올리고, 그 값으로 매번 합집합을 센다.
+    """
+    ordered = {key: np.sort(stats[key], axis=None)[::-1] for key in keys}
+    n = stats["h"].size
+
+    def limits(rank):
+        return {key: _ceil_h(x[rank - 1]) for key, x in ordered.items()}
+
+    # 1등(최댓값)은 아무도 넘지 않는다. 순위가 뒤로 갈수록 경보 수는 줄지 않는다.
+    lo, hi = 1, n + 1
+    while lo + 1 < hi:
+        mid = (lo + hi) // 2
+        if _residual_hits(stats, limits(mid)).mean() <= budget:
+            lo = mid
+        else:
+            hi = mid
+    chosen = limits(lo)
+    count = int(_residual_hits(stats, chosen).sum())
+    return chosen, {"rank": lo, "count": count, "runs": n, "rate": count / n}
+
+
+def _pick(rule, cusum, ml_stat, budget, *, residuals=None):
+    """통계 최댓값들의 분위수로 임계값을 고른다. fused는 예산을 반씩 나눠 쓴다."""
     q, q_half = 1.0 - budget, 1.0 - budget / 2.0
     # 임계값 = 분위수 + 아주 작은 여유(같은 값이면 경보가 나지 않게)
     params = {
@@ -108,10 +163,15 @@ def _pick(rule, cusum, ml_stat, budget):
         model = ml.load_model()
         params["ml"] = {"z": round(_quantile(ml_stat, q) + 1e-4, 4), "model": model["type"],
                         "trainedAt": model.get("trainedAt")}
+    if residuals is not None:
+        calibration = {}
+        for kind, keys in detectors.RESIDUAL_CUSUMS.items():
+            params[kind], calibration[kind] = _joint_limits(residuals, keys, budget)
+        params["residualCalibration"] = {"calibration": calibration}
     return params
 
 
-def _validate(params, v_rule, v_cusum, v_ml, legacy=False):
+def _validate(params, v_rule, v_cusum, v_ml, legacy=False, *, residuals=None):
     validation = {
         "rule": _fa(v_rule, v_cusum, thr=params["rule"]["threshold"]),
         "cusum": _fa(v_rule, v_cusum, h=params["cusum"]["h"]),
@@ -121,6 +181,16 @@ def _validate(params, v_rule, v_cusum, v_ml, legacy=False):
         validation["legacy"] = _fa(v_rule, v_cusum, thr=detectors.LEGACY_THRESHOLD)
     if v_ml is not None and "ml" in params:
         validation["ml"] = _fa(v_rule, v_cusum, ml_stat=v_ml, z=params["ml"]["z"])
+    if residuals is not None:
+        # Wilson은 각 실행을 독립으로 본다. 시드를 공유한 시나리오를 묶은 구간도 남긴다.
+        seeds = residuals["h"].shape[1]
+        rng = np.random.default_rng(BOOTSTRAP_SEED)
+        weights = rng.multinomial(seeds, np.full(seeds, 1 / seeds), size=BOOTSTRAP_RUNS)
+        for kind in detectors.RESIDUAL_CUSUMS:
+            hit = _residual_hits(residuals, detectors.residual_limits(kind, params))
+            rates = weights @ hit.sum(axis=0) / hit.size
+            ci = np.quantile(rates, [(1 - 0.95) / 2, (1 + 0.95) / 2], method="inverted_cdf")
+            validation[kind] = {**_false_alarm_rate(hit), "seedCi95": ci.tolist()}
     return validation
 
 
@@ -137,18 +207,31 @@ def calibrate_region(scenario, budget=0.05, seeds=REGION_SEEDS, profile="random"
 
 def calibrate(budget=0.05, seeds=CAL_SEEDS, profile="random", avoidance=True, validation_seeds=200, regions=(),
               region_seeds=REGION_SEEDS):
-    rule, cusum, ml_stat = _clean_stats(CAL_SEED0, seeds, profile, avoidance)
-    params = _pick(rule, cusum, ml_stat, budget)
-    v_rule, v_cusum, v_ml = _clean_stats(VAL_SEED0, validation_seeds, profile, avoidance)
+    rule, cusum, ml_stat, stats = _clean_stats(CAL_SEED0, seeds, profile, avoidance, CORE, residuals=True)
+    # 기존 API는 시드를 2,000개까지 받는다. 잔차별 보정에는 비교 시드(1001~)를 쓰지 않는다.
+    stats = {key: values[:, :CAL_SEEDS] for key, values in stats.items()}
+    params = _pick(rule, cusum, ml_stat, budget, residuals=stats)
+    v_rule, v_cusum, v_ml, v_stats = _clean_stats(VAL_SEED0, validation_seeds, profile, avoidance, CORE, residuals=True)
+    validation = _validate(params, v_rule, v_cusum, v_ml, legacy=True, residuals=v_stats)
+    params["residualCalibration"].update({
+        "budget": budget, "profile": profile, "avoidance": bool(avoidance), "scenarios": list(CORE),
+        "seed0": CAL_SEED0, "seeds": stats["h"].shape[1],
+        "validationSeed0": VAL_SEED0, "validationSeeds": validation_seeds,
+        "resid_delta": detectors.BASE["resid_delta"],
+        "method": "잔차별 내림차순 같은 순위의 값을 소수 둘째 자리까지 올림. 하나라도 초과한 실행이 예산 이내인 마지막 순위",
+        "ci95": "Wilson",
+        "seedCi95": {"method": "시드 단위 백분위 재표집", "samples": BOOTSTRAP_RUNS, "seed": BOOTSTRAP_SEED},
+        "validation": {kind: validation.pop(kind) for kind in detectors.RESIDUAL_CUSUMS},
+    })
     out = {
         "budget": budget,
         "profile": profile,
         "avoidance": bool(avoidance),
         "seeds": seeds,
         "scenarios": list(CORE),
-        "base": detectors.BASE,
+        "base": {key: value for key, value in detectors.BASE.items() if key != "resid_delta"},
         **params,
-        "validation": _validate(params, v_rule, v_cusum, v_ml, legacy=True),
+        "validation": validation,
     }
     if regions:
         out["regions"] = {sc: calibrate_region(sc, budget, region_seeds, profile, avoidance, validation_seeds)
@@ -159,7 +242,8 @@ def calibrate(budget=0.05, seeds=CAL_SEEDS, profile="random", avoidance=True, va
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="spoofguard calibrate", description="오경보 예산으로 탐지기 임계값을 고른다")
     ap.add_argument("--budget", type=float, default=0.05, help="위조 없는 실행 하나(평가 길이)에서 허용할 오경보 비율")
-    ap.add_argument("--seeds", type=int, default=CAL_SEEDS, help="시나리오마다 쓸 보정 시드 수(1부터)")
+    ap.add_argument("--seeds", type=int, default=CAL_SEEDS,
+                    help=f"시나리오마다 쓸 보정 시드 수(1부터, 잔차별 CUSUM은 최대 {CAL_SEEDS}개)")
     ap.add_argument("--profile", choices=["random", "fixed", *SEPARATE_PROFILES], default="random",
                     help=f"교란 프로필. {', '.join(SEPARATE_PROFILES)}는 -o 파일의 profiles 아래에 따로 쓴다")
     ap.add_argument("--regions", nargs="*", choices=[k for k in SCENARIOS if k not in CORE], default=list(REGIONS),
@@ -205,6 +289,13 @@ def main(argv=None):
     for k in v:
         print(f"  검증 오경보 {k}: {v[k]['rate']:.1%} (95% {v[k]['ci95'][0]:.1%}~{v[k]['ci95'][1]:.1%}, {v[k]['count']}/{v[k]['runs']})",
               file=sys.stderr)
+    meta = result["residualCalibration"]
+    for kind, x in meta["validation"].items():
+        c = meta["calibration"][kind]
+        lo, hi = x["seedCi95"]
+        print(f"  {kind} {detectors.residual_label(kind, result[kind])} "
+              f"보정 {c['count']}/{c['runs']}, 검증 {x['count']}/{x['runs']} ({numfmt.prop(x)}%, "
+              f"시드 재표집 95% {numfmt.pct(lo)}~{numfmt.pct(hi)}%)", file=sys.stderr)
     for name, reg in result.get("regions", {}).items():
         ml_r = f" · ML 로짓 {reg['ml']['z']}" if "ml" in reg else ""
         print(f"{reg['label']}({reg['duration']:g} s): 규칙 {reg['rule']['threshold']} m · CUSUM h {reg['cusum']['h']} · "

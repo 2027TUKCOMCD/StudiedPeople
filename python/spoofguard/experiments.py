@@ -169,7 +169,7 @@ def _scn_threshold(cfg, scn, thr):
 def _thr_txt(cfg, thr):
     """보고서의 임계값 글. 보정값 모드에서는 시나리오마다 값이 달라 '보정값'이라고 쓴다."""
     if cfg["detector_type"] in detectors.RESIDUAL_CUSUMS:
-        return "임시 CUSUM 기준"
+        return "CUSUM 기준"
     return "보정값" if cfg.get("calibrated") else f"{thr:g} m"
 
 
@@ -994,7 +994,7 @@ def _report(cfg, runs, summary, meta):
         detector_rows = [
             ["탐지기", _detector_types()[kind]],
             ["CUSUM 기준", criteria],
-            ["해석", "구성별 오경보 5% 재보정 전이다. CSV의 규칙 임계값(threshold)은 판정에 쓰지 않는다."],
+            ["해석", "켠 잔차 중 하나라도 기준을 넘으면 경보한다. CSV의 규칙 임계값(threshold)은 판정에 쓰지 않는다."],
         ]
     else:
         detector_rows = [
