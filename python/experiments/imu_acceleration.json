@@ -1,0 +1,16 @@
+{
+  "name": "imu_acceleration",
+  "description": "MTi-30 IMU 가속도 잔차 비교 예시; 탐지기 연동 없음",
+  "scenarios": ["headon"],
+  "spoof_types": ["none", "jump", "accel", "sine", "drift"],
+  "rates": [1.5],
+  "seeds": {"start": 1001, "count": 40},
+  "avoidance": [false],
+  "detector": [false],
+  "profile": "random",
+  "imu": {
+    "enabled": true,
+    "window_s": 30,
+    "baseline_seeds": {"start": 1, "count": 500}
+  }
+}

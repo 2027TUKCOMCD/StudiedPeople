@@ -1,0 +1,17 @@
+{
+  "name": "imu_acceleration_adis_noise",
+  "description": "ADIS16490 잡음만 적용한 MTi-30 비교 예시; 편향 동일, 탐지기 연동 없음",
+  "scenarios": ["headon"],
+  "spoof_types": ["none", "jump", "accel", "sine", "drift"],
+  "rates": [1.5],
+  "seeds": {"start": 1001, "count": 40},
+  "avoidance": [false],
+  "detector": [false],
+  "profile": "random",
+  "imu": {
+    "enabled": true,
+    "window_s": 30,
+    "noise_std": 0.0001109,
+    "baseline_seeds": {"start": 1, "count": 500}
+  }
+}

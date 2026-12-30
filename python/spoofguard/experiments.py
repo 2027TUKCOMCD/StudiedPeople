@@ -36,14 +36,17 @@ import numpy as np
 
 from . import sensor_spoof as _sensor
 from . import sim
+from .acceleration import AccelerationBaseline
 
+IMU_DEFAULT_BASELINE_COUNT = 500  # #44: 40/100/200/500/1000 비교 결과
+IMU_MAX_SAMPLES = 250_000     # 가속도 시계열의 시간×실행 수 메모리 상한
 CHUNK = 5000                 # run_batch 한 번에 넣는 최대 실행 수(메모리 상한)
 Z95 = 1.959963984540054      # 정규분포 97.5% 분위수
 TARGET_DETECT = 0.9          # "탐지된다"고 볼 탐지율(sweep.py와 같은 기준)
 SCHEMA = "spoofguard.experiment/1"
 
 ALLOWED_KEYS = ("name", "description", "scenarios", "spoof_types", "rates", "seeds",
-                "thresholds", "avoidance", "detector", "detector_type", "profile", "sensor_spoof")
+                "thresholds", "avoidance", "detector", "detector_type", "profile", "sensor_spoof", "imu")
 REQUIRED_KEYS = ("scenarios", "spoof_types", "seeds")
 
 # run_batch 결과 키와 없을 때의 기본값. 통합 전 sim.py에는 뒤쪽 키가 없을 수 있다.
@@ -289,6 +292,21 @@ def _seeds(v):
     raise ConfigError('seeds는 {"start": 1, "count": 40} 형태의 객체나 정수 목록이어야 합니다')
 
 
+def _imu_calibration_seeds(value):
+    # 범위 객체를 펼치기 전에 크기를 검사하여 과도한 메모리 할당을 막는다.
+    if isinstance(value, dict):
+        start, count = value.get("start"), value.get("count")
+        if (type(start) is not int or type(count) is not int or
+                not 1 <= start <= 1000 or not 1 <= count <= 1001 - start):
+            raise ConfigError("IMU 정상 보정 시드는 1~1000에서 지정해야 합니다")
+    elif not isinstance(value, list) or not 1 <= len(value) <= 1000:
+        raise ConfigError("IMU 정상 보정 시드는 1~1000에서 지정해야 합니다")
+    seeds = _seeds(value)
+    if not seeds or any(x < 1 or x > 1000 for x in seeds):
+        raise ConfigError("IMU 정상 보정 시드는 1~1000에서 지정해야 합니다")
+    return seeds
+
+
 def validate_config(config) -> dict:
     """설정을 검증해 정규화된 사본을 돌려준다. 잘못되면 ConfigError(한국어)."""
     return _normalize(config)[0]
@@ -340,6 +358,26 @@ def _normalize(config):
                                                     duration=min(_duration(scs[s]) for s in cfg["scenarios"]))
         except ValueError as e:
             raise ConfigError(str(e)) from None
+    if "imu" in config:
+        raw = config["imu"]
+        if not isinstance(raw, dict):
+            raise ConfigError("imu는 JSON 객체여야 합니다")
+        sensor = {k: v for k, v in raw.items() if k != "baseline_seeds"}
+        try:
+            imu = sim._imu_settings(sensor)
+        except ValueError as e:
+            raise ConfigError(str(e)) from None
+        if imu is not None:
+            cfg["imu"] = imu
+            cal = _imu_calibration_seeds(raw.get("baseline_seeds",
+                                                    {"start": 1, "count": IMU_DEFAULT_BASELINE_COUNT}))
+            if set(cal) & set(cfg["seeds"]):
+                raise ConfigError("IMU 정상 보정 시드와 평가 시드는 겹칠 수 없습니다. "
+                                  "평가 시드를 1001번 이후로 지정하거나 baseline_seeds를 명시하세요")
+            cfg["imu_baseline_seeds"] = cal
+        elif "baseline_seeds" in raw:
+            # OFF에서는 보정 실행을 하지 않지만 잘못된 입력은 거부한다.
+            _imu_calibration_seeds(raw["baseline_seeds"])
     if not cfg["thresholds"] and True in cfg["detector"]:
         raise ConfigError("detector에 true가 있으면 thresholds(m)를 하나 이상 지정해야 합니다")
     warnings = []
@@ -439,12 +477,89 @@ def _sensor_kw(cfg):
     return {"sensor_spoof": cfg["sensor_spoof"]} if cfg.get("sensor_spoof") else {}
 
 
+def _imu_kw(cfg):
+    return {"imu": cfg["imu"]} if cfg.get("imu") else {}
+
+
+def _imu_chunk(n_steps):
+    return max(1, min(CHUNK, IMU_MAX_SAMPLES // (n_steps + 1)))
+
+
+def _imu_active(res, series):
+    t = np.arange(len(series["acc_usable"]))[:, None] * sim.DT
+    end = np.fmin(np.fmin(res["collision_t"], res["ground_t"]), res["arrive_t"])
+    return series["acc_usable"] & ((t < end) | np.isnan(end)), t
+
+
+def _imu_baselines(cfg, prog):
+    """선택된 독립 정상 시드에서 조건별 기준값 계산. 큰 보정 기록을 합쳐 보관하지 않는다."""
+    seeds = cfg.get("imu_baseline_seeds")
+    if not seeds:
+        return {}
+    refs = {}
+    for scenario in cfg["scenarios"]:
+        n = sim.run_steps(scenario)
+        for avoidance in cfg["avoidance"]:
+            count = 0
+            mean = np.zeros(2)
+            m2 = np.zeros(2)
+            for start in range(0, len(seeds), _imu_chunk(n)):
+                ids = seeds[start:start + _imu_chunk(n)]
+                cal = sim.make_noise(ids, n, cfg["profile"], **_imu_kw(cfg))
+                res = sim.run_batch(scenario, "none", 0., np.arange(len(ids)), False, cal,
+                                    avoidance=avoidance, detector=cfg["detector_type"])
+                data = res["imu_series"]
+                usable, _ = _imu_active(res, data)
+                sample = data["acc_delta"][usable]
+                k = len(sample)
+                if not k:
+                    continue
+                block_mean = sample.mean(axis=0)
+                block_m2 = ((sample - block_mean) ** 2).sum(axis=0)
+                d = block_mean - mean
+                m2 += block_m2 + d * d * count * k / (count + k)
+                mean += d * k / (count + k)
+                count += k
+            if count < 2:
+                raise ExperimentError(f"{scenario}: IMU 정상 보정 표본 부족")
+            std = np.sqrt(m2 / count)
+            if not np.isfinite(mean).all() or not np.isfinite(std).all() or np.any(std <= 0):
+                raise ExperimentError(f"{scenario}: IMU 정상 보정 표준편차가 유한한 양수가 아닙니다")
+            refs[(scenario, avoidance)] = AccelerationBaseline(cfg["imu"]["window_s"], sim.DT,
+                                                                tuple(mean), tuple(std), count)
+            prog.say(f"IMU 정상 보정: {scenario}, 회피 {avoidance}, {count}개 표본")
+    return refs
+
+
+IMU_STAT_KEYS = ("imu_samples", "imu_mean_raw", "imu_peak_raw", "imu_mean_z", "imu_peak_z")
+
+
+def _imu_stats(res):
+    """사고/도착 이전, 위조 실험은 위조 시작 이후의 유효 잔차만 집계한다."""
+    f = res["imu_series"]
+    valid, t = _imu_active(res, f)
+    start = np.fmin(res["spoof_start"], res["sensor_spoof_start"])
+    valid &= np.isnan(start) | (t >= start)
+    count = valid.sum(axis=0)
+    out = {"imu_samples": count}
+    raw = np.hypot(f["acc_delta"][..., 0], f["acc_delta"][..., 1])
+    for values, unit in ((raw, "raw"), (f.get("acc_residual"), "z")):
+        if values is None:
+            out["imu_mean_" + unit] = out["imu_peak_" + unit] = np.full(len(count), np.nan)
+            continue
+        ok = valid & np.isfinite(values)
+        n = ok.sum(axis=0)
+        out["imu_mean_" + unit] = np.where(n > 0, np.where(ok, values, 0).sum(axis=0) / np.maximum(n, 1), np.nan)
+        out["imu_peak_" + unit] = np.where(n > 0, np.where(ok, values, -np.inf).max(axis=0), np.nan)
+    return out
+
+
 def _preflight(cfg, accepted):
     """시나리오 × 위조 유형 × 회피마다 실행 1개를 먼저 돌려 본다. 큰 격자를 다 돌린 뒤에 실패하지 않도록."""
     scs = available_scenarios()
     sensor = _sensor_kw(cfg)
     noise = sim.make_noise(cfg["seeds"][:1], int(round(max(_duration(scs[s]) for s in cfg["scenarios"])
-                                                          / getattr(sim, "DT", 1.0))))
+                                                          / getattr(sim, "DT", 1.0))), **_imu_kw(cfg))
     for scn in cfg["scenarios"]:
         for sp in cfg["spoof_types"]:
             for flag in cfg["avoidance"]:
@@ -459,14 +574,15 @@ def _preflight(cfg, accepted):
                         f"{type(e).__name__}: {e}") from e
 
 
-def _run_grid(cfg, conds, accepted, prog, missing):
+def _run_grid(cfg, conds, accepted, prog, missing, imu_refs=None):
     """조건 × 시드 실행을 (시나리오, 위조 유형) 묶음으로 나눠 돌린다."""
     seeds = cfg["seeds"]
     s = len(seeds)
     scs = available_scenarios()
     base_thr = _base_threshold(cfg["detector_type"], profile=cfg.get("profile"))
     sensor = _sensor_kw(cfg)
-    defaults = {**RESULT_DEFAULTS, **({"sensor_spoof_start": math.nan} if sensor else {})}
+    defaults = {**RESULT_DEFAULTS, **({"sensor_spoof_start": math.nan} if sensor else {}),
+                **({k: math.nan for k in IMU_STAT_KEYS} if cfg.get("imu") else {})}
     noise_cache = {}
     parts = []
     i = 0
@@ -479,8 +595,8 @@ def _run_grid(cfg, conds, accepted, prog, missing):
         sc = scs[scn]
         n_steps = int(round(_duration(sc) / getattr(sim, "DT", 1.0)))
         if n_steps not in noise_cache:  # 잡음은 시드와 길이에만 달려 있다
-            noise_cache[n_steps] = (sim.make_noise(seeds, n_steps, cfg["profile"]) if cfg["profile"] != "fixed"
-                                    else sim.make_noise(seeds, n_steps))
+            noise_cache[n_steps] = (sim.make_noise(seeds, n_steps, cfg["profile"], **_imu_kw(cfg)) if cfg["profile"] != "fixed"
+                                    else sim.make_noise(seeds, n_steps, **_imu_kw(cfg)))
         noise = noise_cache[n_steps]
 
         c = len(group)
@@ -496,8 +612,9 @@ def _run_grid(cfg, conds, accepted, prog, missing):
         # avoidance는 스칼라로만 넘긴다(배열 지원 여부를 가정하지 않는다)
         for flag in cfg["avoidance"]:
             idx = np.nonzero(av == flag)[0]
-            for a in range(0, idx.size, CHUNK):
-                sel = idx[a:a + CHUNK]
+            chunk = _imu_chunk(n_steps) if cfg.get("imu") else CHUNK
+            for a in range(0, idx.size, chunk):
+                sel = idx[a:a + chunk]
                 kw = dict(sensor)
                 if "threshold" in accepted:
                     kw["threshold"] = np.where(np.isnan(thr[sel]), base_thr, thr[sel])
@@ -505,7 +622,11 @@ def _run_grid(cfg, conds, accepted, prog, missing):
                     kw["avoidance"] = bool(flag)
                 if "detector" in accepted:
                     kw["detector"] = cfg["detector_type"]
+                if imu_refs and (scn, flag) in imu_refs:
+                    kw["imu_baseline"] = imu_refs[(scn, flag)]
                 res = sim.run_batch(scn, sp, np.nan_to_num(rate[sel]), sidx[sel], det[sel], noise, **kw)
+                if cfg.get("imu"):
+                    res.update(_imu_stats(res))
                 for k in out:
                     v = res.get(k)
                     if v is None:
@@ -570,13 +691,28 @@ def run_experiment(config: dict, outdir: str | None = None, *, quiet: bool = Fal
 
     _preflight(cfg, accepted)
     missing = set()
-    runs = _run_grid(cfg, conds, accepted, prog, missing)
+    imu_refs = _imu_baselines(cfg, prog)
+    if cfg.get("imu") and not imu_refs:
+        warnings.append("IMU 정상 기준 시드를 지정하지 않아 원시 잔차만 집계합니다")
+    runs = _run_grid(cfg, conds, accepted, prog, missing, imu_refs)
     if True in cfg["avoidance"] and "avoid_active_s" in missing:
         warnings.append("run_batch 결과에 avoid_active_s가 없어 회피가 실제로 반영됐는지 확인할 수 없습니다")
     if missing:
         warnings.append(f"run_batch 결과에 없는 키(빈칸으로 기록): {', '.join(sorted(missing))}")
 
     summary = _summarize(cfg, conds, runs, missing)
+    if cfg.get("imu"):
+        summary["imu"] = {"settings": cfg["imu"],
+                          "baseline_seeds": cfg.get("imu_baseline_seeds"),
+                          "baselines": [{"scenario": sc, "avoidance": av, "mean": list(ref.mean),
+                                         "std": list(ref.std), "count": ref.count}
+                                        for (sc, av), ref in imu_refs.items()],
+                          "conditions": [{"condition": c, "scenario": cond["scenario"],
+                                          "spoof_type": cond["spoof_type"], "rate": cond["rate"],
+                                          "avoidance": cond["avoidance"], "detector": cond["detector"],
+                                          "threshold": cond["threshold"],
+                                          **{k: _r(_mean(runs[k][runs["cond"] == c]), 6) for k in IMU_STAT_KEYS}}
+                                         for c, cond in enumerate(conds)]}
     summary["warnings"] = warnings
     elapsed = time.perf_counter() - t0
     if outdir:
@@ -902,7 +1038,10 @@ def _meta(config, cfg, started, elapsed, total, n_conds, accepted, missing, warn
 
     here = os.path.dirname(os.path.abspath(__file__))
     code = {}
-    for fn in ("sim.py", "scenarios.py", "colreg.py", "avoidance.py", "ais.py", "experiments.py", "sensor_spoof.py"):
+    files = ("sim.py", "scenarios.py", "colreg.py", "avoidance.py", "ais.py", "experiments.py", "sensor_spoof.py")
+    if cfg.get("imu"):
+        files += ("acceleration.py",)
+    for fn in files:
         p = os.path.join(here, fn)
         if os.path.exists(p):
             with open(p, "rb") as fh:
@@ -939,6 +1078,12 @@ def _write_outputs(outdir, cfg, conds, runs, summary, meta):
                 for row in summary["conditions"]))
     _write_json(os.path.join(outdir, "summary.json"), summary)
     _write_json(os.path.join(outdir, "meta.json"), meta)
+    if cfg.get("imu"):
+        keys = ("condition", "scenario", "spoof_type", "rate", "avoidance", "detector", "threshold", *IMU_STAT_KEYS)
+        with open(os.path.join(outdir, "imu_summary.csv"), "w", encoding="utf-8", newline="") as fh:
+            writer = csv.DictWriter(fh, fieldnames=keys, lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(summary["imu"]["conditions"])
     with open(os.path.join(outdir, "report.md"), "w", encoding="utf-8") as fh:
         fh.write(_report(cfg, runs, summary, meta))
 
