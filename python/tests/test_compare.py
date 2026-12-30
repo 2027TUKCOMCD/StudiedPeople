@@ -4,7 +4,7 @@ import json
 import numpy as np
 import pytest
 
-from spoofguard import compare
+from spoofguard import compare, sweep
 
 
 def test_mcnemar_exact_matches_binomial_tail():
@@ -43,3 +43,59 @@ def test_compare_writes_report_and_pairs(tmp_path):
     rows = list(csv.DictReader(open(tmp_path / "mcnemar.csv", encoding="utf-8")))
     assert {r["scope"] for r in rows} >= {"blind", "false_alarm", "rate=0.5"}
     json.loads((tmp_path / "compare.json").read_text(encoding="utf-8"))
+
+
+def test_residual_variants_are_separate_from_defaults():
+    ids = ["position_cusum", "position_turn_cusum", "multi_cusum"]
+    assert [v["id"] for v in sweep.RESIDUAL_VARIANTS] == ids
+    assert [v["detector"] for v in sweep.RESIDUAL_VARIANTS] == ids
+    assert [v["id"] for v in sweep.VARIANTS] == ["legacy", "rule", "cusum", "fused", "ml"]
+
+
+def test_compare_rejects_unknown_detector_before_noise(monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("알 수 없는 탐지기를 검사하기 전에 교란을 만들었다")
+
+    monkeypatch.setattr(sweep, "make_noise", unexpected)
+    bad = {"id": "bad", "label": "잘못된 구성", "detector": "unknown_cusum"}
+    with pytest.raises(ValueError, match="unknown_cusum"):
+        compare.run_compare(seeds=2, scenarios=["headon"], variants=[*sweep.VARIANTS, bad], quiet=True)
+
+
+def test_residual_compare_same_seeds_and_one_off_group(tmp_path, monkeypatch):
+    args = ["--residuals", "--scenarios", "headon", "--seeds", "4", "--save-runs", "--quiet"]
+    monkeypatch.chdir(tmp_path)
+    a, b = tmp_path / "results" / "compare-residuals", tmp_path / "b"
+    assert compare.main(args) == 0
+    assert not (tmp_path / "results" / "compare").exists()
+    assert compare.main([*args, "-o", str(b)]) == 0
+    for name in ("summary.csv", "mcnemar.csv"):
+        assert (a / name).read_bytes() == (b / name).read_bytes()
+    data = json.loads((a / "compare.json").read_text(encoding="utf-8"))
+    ids = ["position_cusum", "position_turn_cusum", "multi_cusum"]
+    assert [v["id"] for v in data["variants"]] == ids
+    # 같은 4개 시드에서 잔차를 더할 때마다 점프 경보가 빨라진다.
+    position, turn, speed = [v["jumpDelayMedian"] for v in data["variants"]]
+    assert position > turn > speed
+    assert len(data["pairs"]) == 3
+    assert data["meta"]["seed0"] == 1001
+    # 속도별 OFF 1 + ON 3, 위조 없음과 점프는 속도에 관계없이 ON만 3개씩
+    assert data["meta"]["runs"] == 4 * (len(sweep.RATES) * 4 + 2 * 3)
+    assert data["meta"]["validation"] is None and data["mlCv"] is None
+    with np.load(a / "runs.npz") as first, np.load(b / "runs.npz") as second:
+        assert first["variants"].tolist() == ids
+        assert first["det"].shape == (3, 1, len(sweep.RATES), 4)
+        assert first["collOff"].shape == (1, len(sweep.RATES), 4)
+        assert first["fa"].shape == first["jumpDet"].shape == (3, 1, 4)
+        for key in first:
+            np.testing.assert_array_equal(first[key], second[key])
+    report = (a / "report.md").read_text(encoding="utf-8")
+    assert "| 속도 (m/s) | 위치만 | 위치 + 선회율 | 위치 + 선회율 + 속도 |" in report
+    assert "| 0.3 | 0.0% | 50.0% | 50.0% |" in report
+    by_scenario = report.split("## 3.", 1)[1].split("## 4.", 1)[0]
+    assert "50.0%" in by_scenario
+    assert "임시 h (위치 35.51)" in report
+    assert "임시 h (위치 35.51, 선회율 54.52)" in report
+    assert "임시 h (위치 35.51, 선회율 54.52, 속도 144.2)" in report
+    assert "재보정 전" in report and "ML 탐지기 일반화" not in report
+    assert "## 6. 해석할 때 주의할 점" in report

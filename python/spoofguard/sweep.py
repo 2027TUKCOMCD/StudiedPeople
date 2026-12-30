@@ -23,6 +23,12 @@ VARIANTS = (
     {"id": "fused", "label": "결합 (보정)", "detector": "fused"},
     {"id": "ml", "label": "ML (보정)", "detector": "ml"},
 )
+# 비교, 공격 평가, 한계 곡선의 기본 5종과 별도로 선택하는 잔차별 CUSUM 구성
+RESIDUAL_VARIANTS = (
+    {"id": "position_cusum", "label": "위치만", "detector": "position_cusum"},
+    {"id": "position_turn_cusum", "label": "위치 + 선회율", "detector": "position_turn_cusum"},
+    {"id": "multi_cusum", "label": "위치 + 선회율 + 속도", "detector": "multi_cusum"},
+)
 BASE_VARIANT = "fused"
 TARGET_DETECT = 0.9   # "탐지된다"고 볼 탐지율
 CURVE_SEED0 = 1001    # 보정(1~)·검증(50001~) 시드와 겹치지 않게
@@ -40,6 +46,9 @@ def variant_runs(scenario, seeds, rates, variants, avoidance=True, profile="rand
     짝 비교(McNemar)에 쓸 수 있다.
     """
     s, nr, nv = int(seeds), len(rates), len(variants)
+    for v in variants:
+        if not detectors.known_kind(v["detector"]):
+            raise ValueError(f"알 수 없는 탐지기: {v['detector']}")
     noise = make_noise(range(seed0, seed0 + s), run_steps(scenario), profile)
     seed_ids = np.arange(s)
     v_det = np.array([v["detector"] for v in variants])
