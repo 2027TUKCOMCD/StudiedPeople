@@ -290,12 +290,18 @@ PROFILE_TEXT = {"random": "평가용 무작위", "fixed": "시연용 고정", "c
 
 
 def _residual_record(kind, by_scenario, profile):
-    """시나리오를 합친 결과에 한 기록을 붙이려면 모든 곳의 활성 임계값과 검증 기록이 같아야 한다."""
+    """활성 임계값과 공통 정보, 해당 구성의 보정 및 검증 기록이 모두 같을 때만 합산 결과에 표시한다."""
     first = next(iter(by_scenario.values()))
     if any(limits != first for limits in by_scenario.values()):
         return {}
+
+    def relevant(record):
+        common = {k: v for k, v in record.items() if k not in ("calibration", "validation")}
+        return common, (record.get("calibration") or {}).get(kind), (record.get("validation") or {}).get(kind)
+
     records = [detectors.residual_calibration(kind, first, sc, profile) for sc in by_scenario]
-    return records[0] if all(r == records[0] for r in records) else {}
+    expected = relevant(records[0])
+    return records[0] if all(relevant(r) == expected for r in records[1:]) else {}
 
 
 def _residual_seeds(meta):

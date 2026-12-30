@@ -78,6 +78,38 @@ def test_old_profile_keeps_only_the_validation_for_inherited_limits(tmp_path):
     assert "위치만 오경보 예산 5.0%, 보정 시드 가상 시나리오 1~1000 (random)" in report
 
 
+@pytest.fixture
+def nyc_position_params():
+    p = detectors.PARAMS
+    nyc = {"position_cusum": p["position_cusum"], "residualCalibration": p["residualCalibration"]}
+    return detectors.merge_params({**p, "regions": {"nyc": nyc}})
+
+
+def test_pooled_position_record_ignores_other_configurations(nyc_position_params):
+    kind = "position_cusum"
+    record = nyc_position_params["regions"]["nyc"]["residualCalibration"]
+    for group in ("calibration", "validation"):
+        record[group] = {kind: record[group][kind]}
+    with detectors.use_params(nyc_position_params):
+        res = compare.run_compare(seeds=1, scenarios=["headon", "nyc"], rates=(0.5,),
+                                  variants=compare.RESIDUAL_VARIANTS[:1], quiet=True)
+    assert res["meta"]["validation"] == record["validation"]
+    assert res["meta"]["budget"] == 0.05
+    assert res["meta"]["calibrationSeeds"] == "가상 시나리오 1~1000 (random)"
+    assert "오경보 예산 5%(보정 시드 가상 시나리오 1~1000 (random))" in compare.report_md(res)
+
+
+@pytest.mark.parametrize("group, field", [("calibration", "rank"), ("validation", "count"), (None, "validationSeed0")])
+def test_pooled_position_record_rejects_conflicting_data(nyc_position_params, group, field):
+    kind = "position_cusum"
+    record = nyc_position_params["regions"]["nyc"]["residualCalibration"]
+    target = record[group][kind] if group else record
+    target[field] += 1
+    limits = {sc: nyc_position_params[kind] for sc in ("headon", "nyc")}
+    with detectors.use_params(nyc_position_params):
+        assert not compare._residual_record(kind, limits, "random")
+
+
 def test_one_regional_override_invalidates_a_pooled_validation():
     kind = "position_turn_cusum"
     saved = {**detectors.PARAMS, "regions": {"nyc": {kind: {"h_turn": 3}}}}
