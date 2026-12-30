@@ -8,6 +8,8 @@ GPS 쪽으로 추정치를 조금씩 끌어온다. 경보가 나면 GPS를 버�
 - CUSUM: 겉보기 조류(= 잔차 × gain)가 느리게 따라오는 기준 조류에서 벗어난 만큼을 누적해,
   누적값이 h를 넘으면 경보(작지만 오래 이어지는 위조). δ는 위조 없는 실행의 잡음 바닥보다 조금 크다.
 - 결합: 둘 중 먼저 울린 경보.
+- 잔차별 CUSUM 결합: 위치(위의 CUSUM), 속도, 선회율 잔차를 따로 누적해 하나라도 자기 h를 넘으면 경보. 어느 잔차가
+  울렸는지 alarm_by에 남긴다. 속도와 선회율은 정상 구간의 평균과 표준편차(residual_baseline.json)로 정규화해 쓴다.
 - ML: 최근 60 s 창 특징의 로지스틱 회귀 로짓이 z*를 hold_steps 동안 연속으로 넘으면 경보(ml.py, ml_model.json).
 
 GPS가 끊기면(재밍, 측정이 nan) 그동안은 추측항법에 기준 조류를 더해 가고 통계를 멈춘다. 다시 잡힌 첫 측정은
@@ -27,13 +29,15 @@ import os
 import numpy as np
 
 from . import ml as _ml
-from . import plugins as _plugins
+from . import plugins as _plugins    
+from .residuals import SpeedResidual, TurnRateResidual
 
 TYPES = {
     "rule": "규칙 기반",
     "cusum": "CUSUM",
     "fused": "결합 (규칙 OR CUSUM)",
     "ml": "ML (로지스틱 회귀)",
+    "multi_cusum": "잔차별 CUSUM 결합 (위치 OR 속도 OR 선회율)",
 }
 _CODES = {name: k for k, name in enumerate(TYPES)}
 PLUGIN = len(_CODES)   # 플러그인 탐지기(plugins.py)의 종류 번호
@@ -62,6 +66,8 @@ BASE = {
     # CUSUM: 무시할 만한 조류 변화(m/s). 위조 없는 실행에서 벗어난 정도 d의 평균(0.13, 실행 90%가 0.17 아래)보다
     # 조금 커서 g가 0으로 돌아온다. 튜닝 시드(200001~)에서 0.05~0.25 가운데 골랐다(docs/detector-design.md §11)
     "delta": 0.15,
+    # 속도·선회율 잔차 CUSUM: 무시할 만한 벗어남(정상 구간 표준편차의 배수). 튜닝 시드(200001~)에서 골랐다
+    "resid_delta": 0.1,
     "reacq_gap": 10,    # 재획득 검사: 이만큼(스텝) 이상 끊겼다가 돌아온 측정만 검사한다
     "reacq_tol": 30.0,  # 재획득 검사: 기본 허용 거리(m, GPS 잡음·튐)
     # 재획득 검사: 끊긴 1초마다 더 허용하는 거리(m/s). 끊긴 동안 추측항법에 기준 조류를 더할 때, 재밍 180 s 뒤
@@ -92,8 +98,26 @@ _FALLBACK = {
     "cusum": {"h": 32.0},
     "fused": {"threshold": 18.0, "h": 32.0},
     "ml": {"z": 3.0},
+    # 임시값: 보정 시드 1~1000에서 예산 5%를 셋으로 나눠 잡았다. 정식 보정은 calibrate.py에 넣어 detector_params.json에 둔다.
+    # h는 위치 잔차(다른 탐지기의 CUSUM h와 같은 단위), h_speed와 h_turn은 정규화한 잔차의 누적값 기준이다
+    "multi_cusum": {"h": 35.51, "h_speed": 144.2, "h_turn": 54.52},
 }
 PARAMS_FILE = os.path.join(os.path.dirname(__file__), "detector_params.json")
+RESIDUAL_BASELINE_FILE = os.path.join(os.path.dirname(__file__), "residual_baseline.json")
+RESIDUAL_NAMES = ("position", "speed", "turn")   # 잔차별 CUSUM 결합이 보는 잔차. alarm_by에 이 이름을 남긴다
+
+
+def load_residual_baseline(path=RESIDUAL_BASELINE_FILE):
+    """속도·선회율 잔차의 정상 구간 (평균, 표준편차). 파일이 없거나 읽을 수 없으면 None.
+
+    residual_baseline.py는 sim을 가져다 쓰고 sim은 이 모듈을 가져다 써서, 여기서는 파일만 직접 읽는다.
+    """
+    try:
+        with open(path, encoding="utf-8") as fh:
+            saved = json.load(fh)
+        return {k: (float(saved[k]["mean"]), float(saved[k]["std"])) for k in ("speed", "turn")}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def merge_params(saved):
@@ -185,10 +209,16 @@ def thresholds_for(kind, rule_threshold=None, cusum_h=None, params=None):
     if _plugins.is_plugin(kind):
         thr = _plugins.threshold_for(str(kind), (params or {}).get("region"))
         return (thr if rule_threshold is None else rule_threshold), float("nan")
-    p = (params or PARAMS)[kind if kind in ("rule", "cusum", "fused") else "fused"]
+    p = (params or PARAMS)[kind if kind in ("rule", "cusum", "fused", "multi_cusum") else "fused"]
     thr = p.get("threshold", (params or PARAMS)["rule"]["threshold"])
     h = p.get("h", (params or PARAMS)["cusum"]["h"])
     return (thr if rule_threshold is None else rule_threshold), (h if cusum_h is None else cusum_h)
+
+
+def residual_thresholds(params=None):
+    """잔차별 CUSUM 결합의 (속도 h, 선회율 h). 위치 h는 thresholds_for가 돌려준다."""
+    p = (params or PARAMS)["multi_cusum"]
+    return p["h_speed"], p["h_turn"]
 
 
 class Detector:
@@ -270,6 +300,40 @@ class Detector:
         self.gps_ok = np.ones(r, dtype=bool)
         self.reacq_alarm = np.zeros(r, dtype=bool)   # 경보가 재획득 검사로 났는지
         self.reacq_jump = np.full(r, np.nan)         # 마지막 재획득 때 예측과 측정의 차이(m)
+        # 속도 잔차(경보에는 아직 쓰지 않고 값만 둔다). 정상 구간의 평균·표준편차는 아직 없어 정규화하지 않은 값(m/s)이다   
+        self.speed_res = SpeedResidual(r, dt)                                                                                
+        self.speed_resid = np.full(r, np.nan)                                                                                  
+        self.speed_ok = np.zeros(r, dtype=bool)      # 속도 잔차를 쓸 수 있는지(GPS가 끊긴 구간, 창이 덜 찬 구간, 워밍업은 거짓)   
+        
+        # 선회율 잔차(경보에는 아직 쓰지 않는다). 정규화하지 않은 값(도/s)이다
+        self.turn_res = TurnRateResidual(r, dt)
+        self.turn_resid = np.full(r, np.nan)
+        self.turn_ok = np.zeros(r, dtype=bool)       # 선회율 잔차를 쓸 수 있는지(속도 잔차와 같은 조건, 창이 더 길어 더 늦게 켜진다)
+        
+        # 정상 구간의 평균·표준편차를 구하려고 실행마다 쓸 수 있는 스텝의 합, 제곱합, 개수를 센다(residual_baseline.py가 쓴다)
+        self.speed_sum = np.zeros(r)
+        self.speed_sumsq = np.zeros(r)
+        self.speed_n = np.zeros(r, dtype=int)
+        self.turn_sum = np.zeros(r)
+        self.turn_sumsq = np.zeros(r)
+        self.turn_n = np.zeros(r, dtype=int)
+
+        # 속도·선회율 잔차 CUSUM. 잔차가 커지는 쪽(_up)과 작아지는 쪽(_dn)을 따로 누적하고 큰 쪽을 쓴다.
+        # 통계는 모든 실행에서 모으고(보정용), 경보에는 multi_cusum 실행만 쓴다
+        self.resid_base = load_residual_baseline()
+        is_multi = self.kind == _CODES["multi_cusum"]
+        if is_multi.any() and self.resid_base is None:
+            raise ValueError("잔차 기준값(residual_baseline.json)이 없습니다: python -m spoofguard.residual_baseline")
+        self.h_speed, self.h_turn = residual_thresholds(p) if is_multi.any() else (np.inf, np.inf)
+        self.speed_up, self.speed_dn = np.zeros(r), np.zeros(r)
+        self.turn_up, self.turn_dn = np.zeros(r), np.zeros(r)
+        self.speed_cusum_max = np.zeros(r)       # max_t 속도 잔차 누적값
+        self.turn_cusum_max = np.zeros(r)        # max_t 선회율 잔차 누적값
+        self.speed_cusum_score = np.zeros(r)
+        self.turn_cusum_score = np.zeros(r)
+        # 경보를 울린 잔차: "position", "speed", "turn", 재획득 검사면 "reacq". multi_cusum이 아니거나 경보가 없으면 빈 문자열
+        self.alarm_by = np.full(r, "", dtype="<U8")
+               
         # 경보 뒤 항법: 조류를 넣은 필터(nav_pos, nav_cur)와, 변화가 시작되기 전 상태에서 굴린 추측항법(anchor)
         self.nav_pos = None
         self.nav_cur = np.zeros((r, 2))
@@ -348,6 +412,8 @@ class Detector:
             self.g[reacq] = 0.0
             self.g_ml[reacq] = 0.0
             self.g_nav[reacq] = 0.0
+            for acc in (self.speed_up, self.speed_dn, self.turn_up, self.turn_dn):
+                acc[reacq] = 0.0
             self.recent_z[reacq] = -np.inf
         self.gap = np.where(ok, 0, self.gap + 1)
         self.since_gap = np.where(ok, np.where(reacq | (self.gap > 0), 0, self.since_gap + 1), 0)
@@ -356,6 +422,29 @@ class Detector:
         # 규칙이 보는 잔차: 기준 조류 몫을 뺀다(끊긴 실행은 0)
         rule_vec = np.where(ok[:, None], rvec - cur_res, 0.0)
         self.residual = np.hypot(rule_vec[:, 0], rule_vec[:, 1])
+        # 속도 잔차: GPS 속도에서 기준 조류를 뺀 속력과 vel_meas 속력의 차이.                                           
+        # 워밍업(처음 BASE["warmup"] 스텝)에는 기준 조류가 아직 수렴하지 않아 잔차가 크게 나오므로 쓸 수 없음으로 둔다  
+        speed_resid, speed_ok = self.speed_res.update(gps_in, vel_meas, self.c_slow, ok)                                 
+        self.speed_ok = speed_ok & (self.step >= BASE["warmup"])                                                        
+        self.speed_resid = np.where(self.speed_ok, speed_resid, np.nan)   
+        
+        # 선회율 잔차: 같은 조건(워밍업 제외)으로 쓴다
+        turn_resid, turn_ok = self.turn_res.update(gps_in, vel_meas, self.c_slow, ok)
+        self.turn_ok = turn_ok & (self.step >= BASE["warmup"])
+        self.turn_resid = np.where(self.turn_ok, turn_resid, np.nan)
+       
+       # 정상 구간 통계: 평가가 끝난 실행(항로 끝)은 뺀다. 쓸 수 없는 스텝은 이미 빠져 있다
+        keep = ~self.stopped
+        s_use = self.speed_ok & keep
+        s_val = np.where(s_use, self.speed_resid, 0.0)     # 쓸 수 없는 칸은 nan이라 0으로 바꿔 더한다
+        self.speed_sum += s_val
+        self.speed_sumsq += s_val * s_val
+        self.speed_n += s_use
+        t_use = self.turn_ok & keep
+        t_val = np.where(t_use, self.turn_resid, 0.0)
+        self.turn_sum += t_val
+        self.turn_sumsq += t_val * t_val
+        self.turn_n += t_use                                               
 
         # 규칙
         self.over = np.where(~ok, self.over, np.where(self.residual > self.rule_threshold, self.over + 1, 0))
@@ -383,6 +472,8 @@ class Detector:
             self.cusum_stat_max = np.where(live, np.maximum(self.cusum_stat_max, self.g), self.cusum_stat_max)
             self._split_max("cusum", t, live, self.g)
         cusum_trig = self.g > self.cusum_h
+        speed_g, turn_g = self._residual_cusum(live)
+        speed_trig, turn_trig = speed_g > self.h_speed, turn_g > self.h_turn
 
         plugin_trig = self._plugin_step(t, gps_in, ok, vel_meas, pred, np.where(ok[:, None], rvec, 0.0), c_prev,
                                         gap_prev, live)
@@ -405,18 +496,27 @@ class Detector:
             self.ml_score = _ml.sigmoid(z) / _ml.sigmoid(self.ml_z)
 
         is_rule, is_cusum, is_ml = self.kind == 0, self.kind == 1, self.kind == 3
-        is_plugin = self.kind == PLUGIN
-        trig = np.select([is_rule, is_cusum, is_ml, is_plugin], [rule_trig, cusum_trig, ml_trig, plugin_trig],
+        is_multi, is_plugin = self.kind == _CODES["multi_cusum"], self.kind == PLUGIN
+        trig = np.select([is_rule, is_cusum, is_ml, is_multi, is_plugin],
+                         [rule_trig, cusum_trig, ml_trig, cusum_trig | speed_trig | turn_trig, plugin_trig],
                          rule_trig | cusum_trig)
         self.reacq_alarm |= np.isnan(self.alarm_t) & reacq_trig & self.on
         trig = (trig | reacq_trig) & ~self.stopped
+        first = np.isnan(self.alarm_t) & trig & self.on     # 이번 스텝에 처음 경보가 나는 실행
         self.exceed_t = np.where(np.isnan(self.exceed_t) & trig, t, self.exceed_t)
         self.alarm_t = np.where(np.isnan(self.alarm_t) & trig & self.on, t, self.alarm_t)
 
         self.rule_score = self.residual / self.rule_threshold
         self.cusum_score = self.g / self.cusum_h
-        self.score = np.select([is_rule, is_cusum, is_ml, is_plugin],
-                               [self.rule_score, self.cusum_score, self.ml_score, self.plugin_score],
+        self.speed_cusum_score = speed_g / self.h_speed
+        self.turn_cusum_score = turn_g / self.h_turn
+        by_residual = np.stack([self.cusum_score, self.speed_cusum_score, self.turn_cusum_score])
+        if (first & is_multi).any():
+            # 한 스텝에 둘 이상 넘으면 자기 기준을 가장 크게 넘은 잔차를 적는다
+            name = np.where(reacq_trig, "reacq", np.array(RESIDUAL_NAMES)[by_residual.argmax(axis=0)])
+            self.alarm_by = np.where(first & is_multi, name, self.alarm_by)
+        self.score = np.select([is_rule, is_cusum, is_ml, is_multi, is_plugin],
+                               [self.rule_score, self.cusum_score, self.ml_score, by_residual.max(axis=0), self.plugin_score],
                                np.maximum(self.rule_score, self.cusum_score))
 
         trust_gps = ~self.alarmed
@@ -426,6 +526,27 @@ class Detector:
         if not NAV["current"]:
             return self.est
         return np.where(self.alarmed[:, None], nav, self.believed())
+
+    def _residual_cusum(self, live):
+        """속도·선회율 잔차를 정규화해 양쪽 방향으로 누적하고 (속도 누적값, 선회율 누적값)을 돌려준다.
+
+        쓸 수 없는 스텝(워밍업, GPS 끊김, 창이 덜 참)은 누적을 멈추고 직전 값을 그대로 둔다.
+        """
+        out = []
+        for key, resid, ok in (("speed", self.speed_resid, self.speed_ok), ("turn", self.turn_resid, self.turn_ok)):
+            up, dn = getattr(self, key + "_up"), getattr(self, key + "_dn")
+            if self.resid_base is not None:
+                mean, std = self.resid_base[key]
+                z = np.where(ok, (resid - mean) / std, 0.0)
+                up = np.where(ok, np.maximum(0.0, up + z - BASE["resid_delta"]), up)
+                dn = np.where(ok, np.maximum(0.0, dn - z - BASE["resid_delta"]), dn)
+                setattr(self, key + "_up", up)
+                setattr(self, key + "_dn", dn)
+            g = np.maximum(up, dn)
+            stat = getattr(self, key + "_cusum_max")
+            setattr(self, key + "_cusum_max", np.where(live, np.maximum(stat, g), stat))
+            out.append(g)
+        return out
 
     def _plugin_step(self, t, gps, ok, vel_meas, pred, innovation, current, gap_prev, live=None):
         """플러그인 실행들의 점수를 계산하고 경보 조건(최근 hold_steps개 점수가 모두 임계값 초과)을 돌려준다."""

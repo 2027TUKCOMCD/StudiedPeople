@@ -237,3 +237,31 @@ def test_channel_profile_adds_only_current_shifts():
             assert np.hypot(*tail[0]) <= sim.CHANNEL_PROFILE["shift_level"] + 1e-9
     assert not any(m["label"] == "수로 조류 바뀜" for nat in off["natural"] for m in nat)
     assert sim.RANDOM_PROFILE["shift_prob"] == 0.0
+
+def _hdg(drift, seeds=range(1001, 1006), steps=540):
+    """gyro_drift만 바꿔서 만든 잡음을 돌려준다. 끝나면 원래 값으로 되돌린다."""
+    with sim.profile_overrides("random", gyro_drift=drift):
+        return sim.make_noise(seeds, steps, "random")
+
+
+def test_gyro_drift_zero_changes_nothing():
+    # 드리프트 0이면 자이로 편향이 실행 내내 고정이다(기존 동작).
+    # 고정 편향 + 백색 잡음이라, 같은 시드의 편향 평균이 앞 절반과 뒤 절반에서 거의 같다.
+    hdg = _hdg(0.0)["hdg"]
+    half = hdg.shape[1] // 2
+    assert np.allclose(hdg[:, :half].mean(axis=1), hdg[:, half:].mean(axis=1), atol=0.15)
+
+
+def test_gyro_drift_leaves_other_noise_unchanged():
+    # 드리프트를 켜도 자이로 외의 교란(조류, GPS, 속력계, 위조 시작)은 그대로여야 한다
+    off, on = _hdg(0.0), _hdg(0.05)
+    for key in ("current", "gps", "spd", "spoof_t0", "spoof_ang", "field_scale", "wind"):
+        assert np.array_equal(off[key], on[key]), key
+    assert not np.array_equal(off["hdg"], on["hdg"])
+
+
+def test_gyro_drift_makes_bias_vary_with_time():
+    # 드리프트를 켜면 끝으로 갈수록 편향이 벌어진다(랜덤워크라 표준편차가 √t로 커진다)
+    diff = _hdg(0.05, seeds=range(1001, 1051))["hdg"] - _hdg(0.0, seeds=range(1001, 1051))["hdg"]
+    assert np.abs(diff[:, 0]).max() < 0.5                  # 처음엔 거의 안 벌어졌다
+    assert 0.6 < diff[:, -1].std() < 2.4                   # 540 s 뒤 표준편차 약 1.2도(0.05 × √540)

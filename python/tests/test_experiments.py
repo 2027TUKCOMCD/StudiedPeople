@@ -10,6 +10,11 @@ from spoofguard import experiments as ex
 HERE = os.path.dirname(os.path.abspath(__file__))
 QUICK = os.path.join(HERE, "..", "experiments", "quick.json")
 FULL = os.path.join(HERE, "..", "experiments", "full.json")
+SPOOF_A = os.path.join(HERE, "..", "experiments", "spoof_a_jump.json")
+SPOOF_B = os.path.join(HERE, "..", "experiments", "spoof_b_drift.json")
+SPOOF_C = os.path.join(HERE, "..", "experiments", "spoof_c_sensors.json")
+SPOOF_D = os.path.join(HERE, "..", "experiments", "spoof_d_none.json")
+SPOOF_CONFIGS = (SPOOF_A, SPOOF_B, SPOOF_C, SPOOF_D)
 
 # 위조 속도(rates)를 쓰는 방식. sim.RATE_SPOOFS와 따로 적어 두어 실험 격자가 그 목록을 따르는지 확인한다.
 RATE_SPOOFS = ("drift", "accel", "sine", "stealth", "jam_spoof")
@@ -284,6 +289,82 @@ def test_example_configs_are_valid():
     assert full["seeds"] == list(range(1, 101))
     assert set(full["avoidance"]) == {False, True} and set(full["detector"]) == {False, True}
 
+# ---- 위조 시나리오 A~D 설정 ----
+
+CAL_SEED_LAST = 1000       # 보정에 쓰는 시드(1~1000). 비교 실험은 이 위에서 쓴다(calibrate.CAL_SEEDS)
+FIVE = ["headon", "crossing", "overtaking", "reef", "multi"]
+
+
+@pytest.mark.parametrize("path", SPOOF_CONFIGS, ids=lambda p: os.path.basename(p))
+def test_spoof_configs_pass_validate_config(path):
+    cfg = ex.validate_config(ex.load_config(path))
+    assert cfg["seeds"] == list(range(1001, 1201))      # 보정 시드(1~1000)와 겹치지 않는다
+    assert min(cfg["seeds"]) > CAL_SEED_LAST
+    assert cfg["detector_type"] == "fused"
+    # D는 오경보를 확인하는 설정이라 평가용 무작위 교란(보정에 쓴 교란), 나머지는 시연용 고정 교란
+    assert cfg["profile"] == ("random" if path == SPOOF_D else "fixed")
+    assert set(cfg["avoidance"]) == {False, True} and set(cfg["detector"]) == {False, True}
+    assert cfg["calibrated"]                             # 임계값은 시나리오마다 보정값
+
+
+def test_spoof_a_is_jump_on_five_scenarios():
+    cfg = ex.validate_config(ex.load_config(SPOOF_A))
+    assert cfg["spoof_types"] == ["jump"] and cfg["scenarios"] == FIVE
+    assert cfg["rates"] == [] and "sensor_spoof" not in cfg
+
+
+def test_spoof_b_is_drift_with_four_rates():
+    cfg = ex.validate_config(ex.load_config(SPOOF_B))
+    assert cfg["spoof_types"] == ["drift"] and cfg["scenarios"] == FIVE
+    assert cfg["rates"] == [0.3, 0.5, 1.0, 1.5]
+    assert "sensor_spoof" not in cfg
+
+
+def test_spoof_c_forges_gps_gyro_and_speed_together():
+    cfg = ex.validate_config(ex.load_config(SPOOF_C))
+    assert cfg["spoof_types"] == ["drift"] and cfg["rates"] == [1.5]
+    # 자이로 부호가 맞는 배치만(overtaking, reef는 반대 방향으로 밀어 부호가 반대다)
+    assert cfg["scenarios"] == ["headon", "crossing", "multi"]
+    gyro, speed = cfg["sensor_spoof"]["gyro"], cfg["sensor_spoof"]["speed"]
+    assert gyro["mode"] == "jump" and gyro["offset"] == 14.0
+    assert speed["mode"] == "jump" and speed["scale"] == 0.031
+    assert gyro["start"] is None and speed["start"] is None     # GPS 위조와 같은 때
+
+
+def test_spoof_d_has_no_spoof():
+    cfg = ex.validate_config(ex.load_config(SPOOF_D))
+    assert cfg["spoof_types"] == ["none"] and cfg["scenarios"] == FIVE
+    assert "sensor_spoof" not in cfg
+
+
+@pytest.mark.parametrize("path", SPOOF_CONFIGS, ids=lambda p: os.path.basename(p))
+def test_spoof_configs_give_same_runs_twice(tmp_path, path):
+    # 설정을 그대로 두고 시나리오 하나, 시드 3개로만 줄여 두 번 돌려 실행별 결과를 비교한다
+    cfg = dict(ex.load_config(path))
+    cfg["scenarios"] = cfg["scenarios"][:1]
+    cfg["seeds"] = {"start": 1001, "count": 3}
+    cfg["avoidance"] = [False]
+    a, b = tmp_path / "a", tmp_path / "b"
+    ex.run_experiment(cfg, str(a), quiet=True)
+    ex.run_experiment(cfg, str(b), quiet=True)
+    assert (a / "runs.csv").read_bytes() == (b / "runs.csv").read_bytes()
+
+
+def test_spoof_c_sensors_delay_the_alarm(tmp_path):
+    # 센서 위조를 넣으면 같은 GPS 위조의 경보가 늦어진다(threat-model.md §2.5: 40 s → 229 s)
+    cfg = dict(ex.load_config(SPOOF_C))
+    cfg["scenarios"] = ["headon"]
+    cfg["seeds"] = {"start": 1001, "count": 10}
+    cfg["avoidance"] = [False]
+    cfg["detector"] = [True]
+    plain = {k: v for k, v in cfg.items() if k != "sensor_spoof"}
+    delay = {}
+    for key, c in (("sensors", cfg), ("gps only", plain)):
+        out = tmp_path / key.replace(" ", "_")
+        ex.run_experiment(c, str(out), quiet=True)
+        head, rows = _read_csv(out / "summary.csv")
+        delay[key] = float(rows[0][head.index("detect_delay_median")])
+    assert delay["sensors"] > 3 * delay["gps only"]
 
 def test_cli_seed_override_and_errors(tmp_path, capsys):
     out = tmp_path / "cli"

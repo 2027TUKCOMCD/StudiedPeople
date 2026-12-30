@@ -98,6 +98,7 @@ RANDOM_PROFILE = {
     "glitch_mag": (10.0, 40.0),  # m
     "gyro_bias": 1.0,            # 도, U(-이 값, 이 값)
     "gyro_noise": 0.3,           # 도, 자이로 백색 잡음 표준편차
+    "gyro_drift": 0.0,           # 도/s^0.5, 자이로 랜덤 워크 표준편차. 0이면 랜덤 워크 없음
     "log_scale": 0.03,           # 속력계 눈금 오차 U(-이 값, 이 값)
     "log_noise": 0.05,           # m/s, 속력계 백색 잡음 표준편차
     "spoof_t0": (60.0, 240.0),   # 위조 시작 s
@@ -354,6 +355,7 @@ def _make_noise_random(seeds, n_steps, profile="random"):
     glitch = np.zeros((s, n, 2))
     gps_sigma = np.empty(s)
     gyro_bias = np.empty(s)
+    gyro_walk = np.zeros((s, n))
     log_err = np.empty(s)
     spoof_t0 = np.empty(s)
     spoof_ang = np.empty(s)
@@ -387,6 +389,9 @@ def _make_noise_random(seeds, n_steps, profile="random"):
             marks.append({"t0": float(t0), "t1": float(t0 + length), "label": "GPS 튐"})
         gps_sigma[k] = rng.uniform(*rp["gps_sigma"])
         gyro_bias[k] = rng.uniform(-rp["gyro_bias"], rp["gyro_bias"])
+        if rp["gyro_drift"] > 0.0:
+            drift_rng = np.random.default_rng([seed, 8])   # 새 난수열. 2, 5, 6, 7은 이미 쓰고 있어서 겹치지 않게 8
+            gyro_walk[k] = np.cumsum(rp["gyro_drift"] * math.sqrt(DT) * drift_rng.standard_normal(n))
         log_err[k] = rng.uniform(-rp["log_scale"], rp["log_scale"])
         spoof_t0[k] = rng.uniform(*rp["spoof_t0"])
         spoof_ang[k] = rng.uniform(0.0, 2.0 * math.pi)
@@ -405,7 +410,7 @@ def _make_noise_random(seeds, n_steps, profile="random"):
         "profile": profile,
         "current": current,
         "gps": gps,
-        "hdg": gyro_bias[:, None] + rp["gyro_noise"] * g[:, :, 6],
+        "hdg": gyro_bias[:, None] + gyro_walk + rp["gyro_noise"] * g[:, :, 6],
         "spd": OWN_SPEED * log_err[:, None] + rp["log_noise"] * g[:, :, 7],
         "spoof_t0": np.round(spoof_t0),
         "spoof_ang": spoof_ang,
@@ -444,7 +449,7 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
     """실행 여러 개를 한꺼번에 계산한다.
 
     rates, seed_idx, detector_on, threshold, avoidance, detector, cusum_h는 실행마다 값을 하나씩 갖는
-    1차원 배열(또는 스칼라). detector는 "rule" | "cusum" | "fused" | "ml" 또는 등록된 플러그인 이름(plugins.py),
+    1차원 배열(또는 스칼라). detector는 "rule" | "cusum" | "fused" | "ml" | "multi_cusum" 또는 등록된 플러그인 이름(plugins.py),
     threshold는 규칙 임계값(m, 플러그인이면 그 플러그인의 임계값),
     cusum_h는 CUSUM 경보 기준이며 None·nan이면 보정값(detector_params.json)을 쓴다.
     seed_idx는 noise의 첫 번째 축 인덱스다. 실행 길이는 noise의 스텝 수로 정해진다(run_steps).
@@ -794,17 +799,25 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
     out = {
         "alarm_t": det.alarm_t,
         "exceed_t": det.exceed_t,
+        "alarm_by": det.alarm_by,            # multi_cusum의 경보를 울린 잔차(position, speed, turn, reacq). 없으면 ""
         "spoof_start": spoof_start,
         "sensor_spoof_start": sensor_start,
         "rule_stat_max": det.rule_stat_max,
         "cusum_stat_max": det.cusum_stat_max,
+        "speed_cusum_max": det.speed_cusum_max,     # 속도 잔차 CUSUM의 최댓값(보정용)
+        "turn_cusum_max": det.turn_cusum_max,       # 선회율 잔차 CUSUM의 최댓값(보정용)
         "ml_stat_max": det.ml_stat_max,
         "plugin_stat_max": det.plugin_stat_max,
+
+        # 정상 구간 기준값용 통계(속도·선회율 잔차의 실행별 합, 제곱합, 개수). 위조 없는 실행에서만 의미가 있다
+        "speed_sum": det.speed_sum, "speed_sumsq": det.speed_sumsq, "speed_n": det.speed_n,
+        "turn_sum": det.turn_sum, "turn_sumsq": det.turn_sumsq, "turn_n": det.turn_n,
         "plugin_threshold": det.plugin_threshold,
         "reacq_alarm": det.reacq_alarm,
         "reacq_jump": det.reacq_jump,
         "spoof_offset": spoof_offset,        # 끝났을 때 GPS를 옮겨 놓은 거리(m)
         "gps_lost_s": gps_lost_s,
+       
         # 실행이 실제로 쓴 임계값. 플러그인 실행은 그 플러그인의 임계값이고 CUSUM h는 없다(nan)
         "rule_threshold": np.where(det.kind == _det.PLUGIN, det.plugin_threshold, det.rule_threshold),
         "cusum_h": np.where(det.kind == _det.PLUGIN, np.nan, det.cusum_h),
@@ -1062,3 +1075,5 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
         },
         "runs": {"off": run(0), "on": run(1)},
     }
+
+

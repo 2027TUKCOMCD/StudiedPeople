@@ -47,6 +47,8 @@ python -m spoofguard export --scenario headon --spoof drift --rate 1.5 --seed 3 
 
 겉보기 조류는 잔차에 `gain`을 곱해 구한다. 개념으로는 GPS가 말하는 속도에서 `vel_meas`를 뺀 값이다. 진짜 조류와 GPS를 미는 위조 속도가 이 값 안에 섞여 있다. 그래서 느린 위조는 조류 변화와 구분하기 어렵다.
 
+한 스텝의 처리 순서와 새 잔차를 넣을 위치는 [detector-flow.md](detector-flow.md)에 있다.
+
 ## 3. compare.py: 탐지기를 공정하게 비교한다
 
 모든 탐지기를 같은 시나리오, 같은 시드로 돌려 표를 만든다.
