@@ -25,7 +25,7 @@ from . import detectors, ml, numfmt
 from .calibrate import CAL_SEED0, REGION_SEED0, wilson
 from .scenarios import CORE, scenario_targets
 from .sim import DANGER_M, DT, SCENARIOS, run_batch, run_steps
-from .sweep import CURVE_SEED0, RATES, TARGET_DETECT, VARIANTS, variant_runs
+from .sweep import CURVE_SEED0, RATES, RESIDUAL_VARIANTS, TARGET_DETECT, VARIANTS, variant_runs
 
 SCHEMA = "spoofguard.compare/1"
 BLIND = (0.3, 0.8)          # 규칙 탐지기의 사각지대로 본 속도 구간(m/s, 양 끝 포함)
@@ -97,6 +97,7 @@ def run_compare(seeds=200, scenarios=None, rates=RATES, variants=VARIANTS, avoid
     scenarios = list(scenarios or CORE)
     rates = [float(r) for r in rates]
     variants = [dict(v) for v in variants]
+    residual_only = all(v["detector"] in detectors.RESIDUAL_CUSUMS for v in variants)
     nv, s = len(variants), int(seeds)
     v_det = np.array([v["detector"] for v in variants])
     v_thr = np.array([v.get("threshold", np.nan) for v in variants], dtype=float)
@@ -132,7 +133,10 @@ def run_compare(seeds=200, scenarios=None, rates=RATES, variants=VARIANTS, avoid
                 used = {"threshold": float(vr["rule_threshold"][j])}
                 v.setdefault("byScenario", {})[scn] = used
                 continue
-            used = {"threshold": round(float(vr["rule_threshold"][j]), 2), "h": round(float(vr["cusum_h"][j]), 2)}
+            if v["detector"] in detectors.RESIDUAL_CUSUMS:
+                used = detectors.residual_limits(v["detector"], detectors.params_for(scn, profile=profile))
+            else:
+                used = {"threshold": round(float(vr["rule_threshold"][j]), 2), "h": round(float(vr["cusum_h"][j]), 2)}
             if v["detector"] == "ml":
                 used["z"] = round(float(detectors.params_for(scn, profile=profile)["ml"]["z"]), 3)
             v.setdefault("byScenario", {})[scn] = used
@@ -152,7 +156,7 @@ def run_compare(seeds=200, scenarios=None, rates=RATES, variants=VARIANTS, avoid
 
     # 실제로 쓴 임계값. 해역별 보정으로 시나리오마다 다르면 한 값으로 적지 않는다(None, thresholdsByScenario에 있음).
     for v in variants:
-        for key in ("threshold", "h", "z"):
+        for key in ("threshold", "h", "z", "h_turn", "h_speed"):
             vals = {u[key] for u in v["byScenario"].values() if key in u}
             v[key] = vals.pop() if len(vals) == 1 else None
 
@@ -163,6 +167,7 @@ def run_compare(seeds=200, scenarios=None, rates=RATES, variants=VARIANTS, avoid
         rows.append({
             "id": v["id"], "label": v["label"], "detector": v["detector"],
             "threshold": v.get("threshold"), "h": v.get("h"), "z": v.get("z"),
+            **{k: v[k] for k in detectors.RESIDUAL_CUSUMS.get(v["detector"], ())},
             "thresholdsByScenario": [v["byScenario"][scn] for scn in scenarios],
             "falseAlarm": fa_p,
             "overBudget": bool(detectors.PARAMS.get("budget") is not None and fa_p["ci95"][0] > detectors.PARAMS["budget"]),
@@ -196,7 +201,7 @@ def run_compare(seeds=200, scenarios=None, rates=RATES, variants=VARIANTS, avoid
         for pr, ph in zip(pairs, holm([pr[key]["p"] for pr in pairs])):
             pr[key]["pHolm"] = ph
 
-    model = ml.load_model()
+    model = None if residual_only else ml.load_model()
     out = {
         "schema": SCHEMA,
         "meta": {
@@ -208,7 +213,7 @@ def run_compare(seeds=200, scenarios=None, rates=RATES, variants=VARIANTS, avoid
             "budget": detectors.PARAMS.get("budget"), "targetDetect": TARGET_DETECT, "blind": list(BLIND),
             "reportRates": list(ridx), "danger": DANGER_M,
             "runs": int(det.size + fa.size + jump_det.size + a["coll_off"].size),
-            "validation": detectors.PARAMS.get("validation"),
+            "validation": None if residual_only else detectors.PARAMS.get("validation"),
             "calibrationSeeds": _cal_seeds(scenarios, profile),
             "numpy": np.__version__,
         },
@@ -250,6 +255,8 @@ def _pval(p):
 
 
 def _cfg(detector, u):
+    if detector in detectors.RESIDUAL_CUSUMS:
+        return detectors.residual_label(detector, u)
     if detector == "ml":
         return f"로짓 {u.get('z')}"
     if detector == "cusum":
@@ -283,6 +290,7 @@ def report_md(res):
     rates = m["rates"]
     lab = {v["id"]: v["label"] for v in vs}
     over = {v["id"]: v.get("overBudget", False) for v in vs}
+    has_residuals = any(v["detector"] in detectors.RESIDUAL_CUSUMS for v in vs)
     L = []
     L.append(f"# 탐지기 {len(vs)}종 비교 보고서\n")
     L.append(f"- 생성: {m['createdAt']} · 소요 {m['seconds']}초 · 실행 {m['runs']:,}개")
@@ -292,15 +300,18 @@ def report_md(res):
              f" · 탐지 기준 {_pct(m['targetDetect'], 0)}")
     L.append(f"- 같은 시나리오·시드·속도는 모든 탐지기에서 같은 교란을 쓴다. 짝 비교는 정확 McNemar 검정(Holm 보정)이다. 이 검정과 Wilson 구간은 실행을 서로 독립으로 본다. 같은 시드의 의존을 반영한 구간과 검정은 `tools/resample.py`로 잰다(docs/resampling.md).\n")
 
+    if has_residuals:
+        L.append("- 잔차별 CUSUM은 구성별 재보정 전이다. 세 잔차에 오경보 예산을 똑같이 나눈 임시값에서 "
+                 "쓸 잔차만 바꿨다. 오경보율을 5%로 맞춘 성능 비교로 해석할 수 없다.\n")
     L.append("## 1. 요약표\n")
     r0, r1 = (m["reportRates"] + [None, None])[:2]
     L.append(f"| 탐지기 | 설정 | 오경보 (95% 구간) | 시간당 오경보 | 90% 탐지 하한 | 사각지대 {m['blind'][0]}~{m['blind'][1]} m/s 탐지 "
              f"| 지연 중앙값 {r0} / {r1} m/s | 탐지 때 GPS 끌림 {r0} / {r1} m/s | 점프 탐지 · 지연 |")
     L.append("|---|---|---|---|---|---|---|---|---|")
     mixed = False
+    keys = {"ml": ("z",), "cusum": ("h",), "fused": ("threshold", "h"), **detectors.RESIDUAL_CUSUMS}
     for v in vs:
-        if any(v.get(k) is None for k in {"ml": ("z",), "cusum": ("h",), "fused": ("threshold", "h")}.get(
-                v["detector"], ("threshold",))):
+        if any(v.get(k) is None for k in keys.get(v["detector"], ("threshold",))):
             cfg = "시나리오마다 다름(아래)"
             mixed = True
         else:
@@ -327,8 +338,9 @@ def report_md(res):
     L.append("## 2. 위조 속도별 탐지율 (시나리오 합침)\n")
     L.append("| 속도 (m/s) | " + " | ".join(v["label"] for v in vs) + " |")
     L.append("|---|" + "---|" * len(vs))
+    digits = 1 if has_residuals else 0
     for i, r in enumerate(rates):
-        L.append(f"| {r:g} | " + " | ".join(_pct(v["detect"][i], 0) for v in vs) + " |")
+        L.append(f"| {r:g} | " + " | ".join(_pct(v["detect"][i], digits) for v in vs) + " |")
     L.append("")
 
     L.append("## 3. 시나리오별 90% 탐지 하한과 오경보\n")
@@ -336,6 +348,7 @@ def report_md(res):
     L.append("|---|" + "---|" * len(m["scenarios"]))
     for v in vs:
         L.append(f"| {v['label']} | " + " | ".join(
+            f"{_num(a, ' m/s')} (오경보 {_pct(b)})" if has_residuals else
             f"{_num(a, ' m/s')} · {_pct(b, 0)}" for a, b in zip(v["minRateByScenario"], v["falseAlarmByScenario"])) + " |")
     L.append("\n칸마다 \"90% 탐지 하한 · 오경보율\". 시나리오 하나에 시드가 적어 오경보율의 구간은 넓다.\n")
 
@@ -381,9 +394,10 @@ def report_md(res):
                      + " | ".join(_pct(b["detect"], 0) for b in f["detect_by_rate"]) + f" | {_pct(f['detect_jump'], 0)} |")
         L.append("")
 
-    L.append("## 7. 해석할 때 주의할 점\n")
+    L.append(f"## {7 if res.get('mlCv') else 6}. 해석할 때 주의할 점\n")
     L.append("- 모든 수치는 시뮬레이터 안의 결과다. 교란 모델(조류·바람·GPS 튐·센서 오차)이 실제 해역과 다르면 순위가 바뀔 수 있다.")
-    L.append("- 오경보 예산은 보정 시드에서 맞췄고, 여기 시드에서는 표본 오차만큼 예산을 넘거나 밑돈다. 짝 비교의 오경보 열로 확인한다.")
+    if not has_residuals:
+        L.append("- 오경보 예산은 보정 시드에서 맞췄고, 여기 시드에서는 표본 오차만큼 예산을 넘거나 밑돈다. 짝 비교의 오경보 열로 확인한다.")
     L.append("- 위조 모양은 일정 속도 서서히 틀기와 점프뿐이다. 가속·사인파 같은 다른 모양은 아직 평가하지 않았다.")
     L.append("- 0.2 m/s 이하의 느린 위조는 조류와 물리적으로 같은 신호라 GPS·추측항법만으로는 어느 탐지기도 잘 잡지 못한다.")
     return "\n".join(L) + "\n"
@@ -419,18 +433,23 @@ def write_outputs(res, outdir):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="spoofguard compare", description="탐지기 5종을 같은 오경보 예산·같은 시드로 비교한다")
+    ap = argparse.ArgumentParser(prog="spoofguard compare", description="탐지기들을 같은 시드로 비교한다 (기본 5종)")
+    ap.add_argument("--residuals", action="store_true", help="잔차별 CUSUM 세 구성만 비교한다 (임시 임계값)")
     ap.add_argument("--seeds", type=int, default=200, help="시나리오마다 쓸 시드 수")
     ap.add_argument("--scenarios", nargs="+", choices=list(SCENARIOS), default=None,
                     help=f"비교할 시나리오(기본: 보정·학습에 쓴 {', '.join(CORE)})")
     ap.add_argument("--no-avoid", action="store_true", help="충돌 회피를 끈다")
     ap.add_argument("--profile", choices=["random", "channel"], default="random",
                     help="교란 프로필. channel은 수로 조류 바뀜을 넣고 그 프로필의 보정값을 쓴다")
-    ap.add_argument("-o", "--out", default="results/compare")
+    ap.add_argument("-o", "--out", help="출력 폴더 (기본 results/compare, --residuals이면 results/compare-residuals)")
     ap.add_argument("--save-runs", action="store_true", help="실행별 결과를 runs.npz로도 쓴다(tools/resample.py가 읽는다)")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)
-    if ml.load_model() is None:
+    if a.out is None:
+        a.out = "results/compare-residuals" if a.residuals else "results/compare"
+    if a.residuals:
+        variants = RESIDUAL_VARIANTS
+    elif ml.load_model() is None:
         print("ML 모델(ml_model.json)이 없어 ML을 빼고 비교합니다", file=sys.stderr)
         variants = [v for v in VARIANTS if v["detector"] != "ml"]
     else:

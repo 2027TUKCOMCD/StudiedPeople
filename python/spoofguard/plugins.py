@@ -84,7 +84,7 @@ class DetectorPlugin:
 _REGISTRY: dict[str, type] = {}
 # 보정한 임계값: 이름 → {"threshold": x, "regions": {시나리오: {"threshold": y}}, ...}
 _PARAMS: dict[str, dict] = {}
-BUILTIN = ("rule", "cusum", "fused", "ml", "multi_cusum")
+BUILTIN = ("rule", "cusum", "fused", "ml", "multi_cusum", "position_cusum", "position_turn_cusum")
 
 
 def register(cls):

@@ -76,6 +76,15 @@ def test_register_rejects_bad_plugins():
         detectors.Detector(2, "t_unknown")
 
 
+@pytest.mark.parametrize("kind", ["position_cusum", "position_turn_cusum", "multi_cusum"])
+def test_plugin_cannot_replace_residual_cusum(kind):
+    class Duplicate(Quiet):
+        name = kind
+
+    with pytest.raises(ValueError, match="내장"):
+        plugins.register(Duplicate)
+
+
 def test_plugin_rows_do_not_change_builtin_rows():
     noise = _noise()
     only = sim.run_batch("headon", "drift", 0.5, np.arange(4), True, noise, avoidance=True, detector="fused")

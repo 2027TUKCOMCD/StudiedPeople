@@ -381,7 +381,7 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
     """실행 여러 개를 한꺼번에 계산한다.
 
     rates, seed_idx, detector_on, threshold, avoidance, detector, cusum_h는 실행마다 값을 하나씩 갖는
-    1차원 배열(또는 스칼라). detector는 "rule" | "cusum" | "fused" | "ml" | "multi_cusum" 또는 등록된 플러그인 이름(plugins.py),
+    1차원 배열(또는 스칼라). detector는 내장 탐지기(detectors.TYPES) 또는 등록된 플러그인 이름(plugins.py),
     threshold는 규칙 임계값(m, 플러그인이면 그 플러그인의 임계값),
     cusum_h는 CUSUM 경보 기준이며 None·nan이면 보정값(detector_params.json)을 쓴다.
     seed_idx는 noise의 첫 번째 축 인덱스다. 실행 길이는 noise의 스텝 수로 정해진다(run_steps).
@@ -702,7 +702,7 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
     out = {
         "alarm_t": det.alarm_t,
         "exceed_t": det.exceed_t,
-        "alarm_by": det.alarm_by,            # multi_cusum의 경보를 울린 잔차(position, speed, turn, reacq). 없으면 ""
+        "alarm_by": det.alarm_by,            # 잔차별 CUSUM의 첫 경보 원인(position, speed, turn, reacq). 없으면 ""
         "spoof_start": spoof_start,
         "sensor_spoof_start": sensor_start,
         "rule_stat_max": det.rule_stat_max,

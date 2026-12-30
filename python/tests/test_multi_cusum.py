@@ -8,6 +8,7 @@ from spoofguard import detectors
 from spoofguard.sim import make_noise, run_batch, run_steps
 
 BIG = 1e9
+KINDS = ("position_cusum", "position_turn_cusum", "multi_cusum")
 
 
 def _params(h=BIG, h_speed=BIG, h_turn=BIG):
@@ -18,8 +19,9 @@ def _params(h=BIG, h_speed=BIG, h_turn=BIG):
 
 def _feed(det, path, vel=(0.0, 6.0)):
     """GPS 위치 path (T, 2)를 한 스텝씩 넣는다. 속력계와 자이로는 정북 6 m/s로 잰다."""
+    velocity = np.tile(vel, (det.on.size, 1))
     for i, xy in enumerate(path):
-        det.update(float(i), np.asarray([xy], dtype=float), np.asarray([vel], dtype=float))
+        det.update(float(i), np.tile(xy, (det.on.size, 1)), velocity)
     return det
 
 
@@ -27,6 +29,12 @@ def _north(steps, extra=0.0, start=80):
     """정북으로 6 m/s 가다가 start 스텝부터 GPS 속력만 extra(m/s)만큼 빨라지는 경로."""
     i = np.arange(steps)
     return np.stack([np.zeros(steps), 6.0 * i + extra * np.maximum(0, i - start)], axis=1)
+
+
+def _turn():
+    """80 s부터 GPS만 오른쪽으로 돈다. 자이로는 직진한다."""
+    hdg = np.radians(np.maximum(0, np.arange(140) - 80) * 1.5)
+    return np.cumsum(np.stack([np.sin(hdg), np.cos(hdg)], axis=1) * 6.0, axis=0)
 
 
 def _batch(kind, spoof="drift", rate=0.8, on=True, seeds=12, scenario="headon"):
@@ -40,6 +48,47 @@ def test_name_is_registered_with_own_thresholds():
     p = detectors.PARAMS["multi_cusum"]
     assert detectors.thresholds_for("multi_cusum")[1] == p["h"] != detectors.PARAMS["fused"]["h"]
     assert detectors.residual_thresholds() == (p["h_speed"], p["h_turn"])
+
+
+def test_variants_only_use_active_residuals_for_alarm_and_score():
+    # GPS만 동쪽으로 200 m 뛰면 속도, 선회율, 위치 순으로 기준을 넘는다.
+    # 뒤에 넘는 잔차가 울릴 때도 꺼 둔 잔차의 점수가 더 크다.
+    path = _north(91)
+    path[80:, 0] = 200.0
+    det = _feed(detectors.Detector(6, KINDS * 2, [True] * 3 + [False] * 3), path)
+    assert det.cusum_h.tolist() == [detectors.PARAMS["multi_cusum"]["h"]] * 6
+    assert det.alarm_by.tolist() == ["position", "turn", "speed", "", "", ""]
+    assert det.alarm_t[0] > det.alarm_t[1] > det.alarm_t[2] >= 80
+    assert np.isnan(det.alarm_t[3:]).all()
+    np.testing.assert_array_equal(det.exceed_t[3:], det.alarm_t[:3])
+    # OFF에서는 같은 경로로 끝까지 가므로 세 점수를 직접 비교할 수 있다.
+    scores = [det.cusum_score[-1], det.turn_cusum_score[-1], det.speed_cusum_score[-1]]
+    assert 1 < scores[0] < scores[1] < scores[2]
+    np.testing.assert_array_equal(det.score[3:], scores)
+
+
+@pytest.mark.parametrize("threshold, reasons", [
+    ("h_turn", ["", "turn", "turn"]),
+    ("h_speed", ["", "", "speed"]),
+    ("h", ["position", "position", "position"]),
+])
+def test_variants_with_one_residual_above_threshold(threshold, reasons):
+    # 규칙 기준은 낮게 두고 위치, 선회율, 속도 중 하나만 CUSUM 기준을 넘게 한다.
+    path = _turn() if threshold == "h_turn" else _north(200, extra=2.0)
+    params = _params(**{threshold: 5.0})
+    det = _feed(detectors.Detector(3, KINDS, params=params, rule_threshold=1.0), path)
+    assert det.alarm_by.tolist() == reasons
+    assert det.alarmed.tolist() == [bool(reason) for reason in reasons]
+    assert np.isnan(det.exceed_t).tolist() == [not reason for reason in reasons]
+
+
+def test_variants_keep_reacquisition_check():
+    path = _north(95)
+    path[65:80] = np.nan
+    path[80:, 0] = 200.0
+    det = _feed(detectors.Detector(3, KINDS), path)
+    assert det.alarm_t.tolist() == [80.0] * 3
+    assert det.alarm_by.tolist() == ["reacq"] * 3
 
 
 def test_result_differs_from_fused():
@@ -71,11 +120,7 @@ def test_score_is_largest_of_three_residuals():
 
 @pytest.mark.parametrize("name, kwargs", [("position", {"h": 1.0}), ("speed", {"h_speed": 5.0}), ("turn", {"h_turn": 1.0})])
 def test_alarm_by_names_the_residual_that_fired(name, kwargs):
-    if name == "turn":       # 80 s부터 GPS만 오른쪽으로 돈다(자이로는 직진)
-        hdg = np.radians(np.maximum(0, np.arange(140) - 80) * 1.5)
-        path = np.cumsum(np.stack([np.sin(hdg), np.cos(hdg)], axis=1) * 6.0, axis=0)
-    else:
-        path = _north(200, extra=2.0)
+    path = _turn() if name == "turn" else _north(200, extra=2.0)
     det = _feed(detectors.Detector(1, "multi_cusum", True, params=_params(**kwargs)), path)
     assert det.alarm_t[0] > 80
     assert det.alarm_by[0] == name
@@ -135,9 +180,12 @@ def test_run_batch_returns_residual_stat_max():
     assert (over == ~np.isnan(r["exceed_t"])).all()
 
 
-def test_missing_baseline_stops_only_multi_cusum(monkeypatch):
+def test_only_turn_and_speed_need_residual_baseline(monkeypatch):
     monkeypatch.setattr(detectors, "load_residual_baseline", lambda: None)
-    with pytest.raises(ValueError):
-        detectors.Detector(1, "multi_cusum")
+    for kind in ("position_turn_cusum", "multi_cusum"):
+        with pytest.raises(ValueError, match="residual_baseline"):
+            detectors.Detector(1, kind)
+    pos = _feed(detectors.Detector(1, "position_cusum"), _north(200, 2.0))
+    assert pos.alarm_by[0] == "position"
     det = _feed(detectors.Detector(1, "fused"), _north(100, 2.0))     # 기준값을 만드는 실행은 fused로 돈다
     assert det.speed_cusum_max[0] == 0.0
