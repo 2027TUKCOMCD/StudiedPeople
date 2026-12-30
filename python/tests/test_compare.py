@@ -4,7 +4,7 @@ import json
 import numpy as np
 import pytest
 
-from spoofguard import compare, detectors, sweep
+from spoofguard import compare, detectors, sim, sweep
 
 
 def test_mcnemar_exact_matches_binomial_tail():
@@ -50,6 +50,62 @@ def test_residual_variants_are_separate_from_defaults():
     assert [v["id"] for v in sweep.RESIDUAL_VARIANTS] == ids
     assert [v["detector"] for v in sweep.RESIDUAL_VARIANTS] == ids
     assert [v["id"] for v in sweep.VARIANTS] == ["legacy", "rule", "cusum", "fused", "ml"]
+
+
+def test_old_profile_keeps_only_the_validation_for_inherited_limits(tmp_path):
+    original = detectors.PARAMS
+    limits = {"h": 1, "h_turn": 4, "h_speed": 12}
+    saved = {**original, "profiles": {"channel": {"multi_cusum": limits}}}
+    with detectors.use_params(detectors.merge_params(saved)):
+        result = compare.run_compare(seeds=2, scenarios=["headon"], variants=compare.RESIDUAL_VARIANTS,
+                                     profile="channel", quiet=True)
+        replay = sim.simulate("headon", "none", detector="multi_cusum", profile="channel")["meta"]["detector"]
+    compare.write_outputs(result, tmp_path)
+    data = json.loads((tmp_path / "compare.json").read_text(encoding="utf-8"))
+    meta = data["meta"]
+    multi = data["variants"][2]
+    assert multi["thresholdsByScenario"] == [limits] and replay["residualThresholds"] == limits
+    assert replay["calibration"] == "channel" and replay["falseAlarmBudget"] is None
+    validation = original["residualCalibration"]["validation"]
+    assert meta["validation"] == {k: v for k, v in validation.items() if k != "multi_cusum"}
+    assert meta["budget"] is None and "1~1000" not in meta["calibrationSeeds"]
+    assert multi["budget"] is None and not multi["overBudget"]
+    for row in data["variants"][:2]:
+        assert row["budget"] == 0.05 and "1~1000 (random)" in row["calibrationSeeds"]
+    report = (tmp_path / "report.md").read_text(encoding="utf-8")
+    assert "위치 + 선회율 + 속도 오경보 예산과 보정 시드 미기록" in report
+    assert "1~400" not in report and "위치 + 선회율 + 속도 ※" not in report
+    assert "위치만 오경보 예산 5.0%, 보정 시드 가상 시나리오 1~1000 (random)" in report
+
+
+def test_one_regional_override_invalidates_a_pooled_validation():
+    kind = "position_turn_cusum"
+    saved = {**detectors.PARAMS, "regions": {"nyc": {kind: {"h_turn": 3}}}}
+    with detectors.use_params(detectors.merge_params(saved)):
+        res = compare.run_compare(seeds=1, scenarios=["headon", "nyc"], rates=(0.5,),
+                                  variants=compare.RESIDUAL_VARIANTS[1:2], quiet=True)
+        replay = sim.simulate("nyc", "none", detector=kind, profile="random")["meta"]["detector"]
+    assert replay["calibration"] == "nyc" and replay["falseAlarmBudget"] is None
+    assert res["variants"][0]["h_turn"] is None
+    assert not res["meta"]["validation"] and res["meta"]["budget"] is None
+    assert "기록" in res["meta"]["calibrationSeeds"]
+    report = compare.report_md(res)
+    assert "1~1000" not in report and "미기록" in report
+
+
+def test_matching_channel_record_reports_its_own_budget_seeds_and_validation():
+    kind = "multi_cusum"
+    validation = {kind: {"count": 7, "runs": 100, "rate": 0.07}}
+    channel = {kind: {"h": 1, "h_turn": 4, "h_speed": 12},
+               "residualCalibration": {"budget": 0.1, "seed0": 1, "seeds": 20, "profile": "channel",
+                                       "validation": validation}}
+    p = detectors.merge_params({**detectors.PARAMS, "profiles": {"channel": channel}})
+    with detectors.use_params(p):
+        res = compare.run_compare(seeds=1, scenarios=["headon"], rates=(0.5,),
+                                  variants=compare.RESIDUAL_VARIANTS[2:], profile="channel", quiet=True)
+    assert res["meta"]["validation"] == validation and res["meta"]["budget"] == 0.1
+    assert res["meta"]["calibrationSeeds"] == "가상 시나리오 1~20 (channel)"
+    assert "오경보 예산 10%(보정 시드 가상 시나리오 1~20 (channel))" in compare.report_md(res)
 
 
 def test_compare_rejects_unknown_detector_before_noise(monkeypatch):

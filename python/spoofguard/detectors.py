@@ -179,11 +179,13 @@ def params_for(scenario=None, params=None, profile=None):
 
     profile을 따로 보정했으면("profiles") 먼저 그 프로필의 값(해역 값 포함)으로 바꾼다. 결과의 "profile"에 이름을 둔다.
     """
-    p = params or PARAMS
-    prof = (p.get("profiles") or {}).get(profile) if profile else None
+    p = root = params or PARAMS
+    prof, region = _calibration_layers(scenario, profile, p)
+    if not prof and not region:
+        return p
     if prof:
         base = {k: v for k, v in p.items() if k not in ("profiles", "regions")}
-        for key in ("budget", "seeds", "validation", "residualCalibration"):
+        for key in ("budget", "seeds", "validation"):
             if key in prof:
                 base[key] = prof[key]
         for kind in _PARAM_KINDS:
@@ -192,14 +194,27 @@ def params_for(scenario=None, params=None, profile=None):
             base["regions"] = prof["regions"]
         base["profile"] = profile
         p = base
-    region = (p.get("regions") or {}).get(scenario) if scenario else None
-    if not region:
-        return p
     out = dict(p)
     for kind in _PARAM_KINDS:
         if kind in region:
             out[kind] = {**p.get(kind, {}), **region[kind]}
-    out["region"] = scenario
+    if region:
+        out["region"] = scenario
+    if not any(k in prof or k in region for k in RESIDUAL_CUSUMS):
+        return out
+    # 임계값을 덮어쓴 구성의 기록은 물려받지 않는다. 원본과 다른 시나리오는 건드리지 않는다.
+    out.pop("residualCalibration", None)
+    for layer in (region, prof, root):
+        meta = layer.get("residualCalibration")
+        if not meta:
+            continue
+        valid = {k for k in RESIDUAL_CUSUMS if _has_residual_record(layer, k, residual_limits(k, out))}
+        if valid:
+            out["residualCalibration"] = dict(meta)
+            for group in ("calibration", "validation"):
+                if group in meta:
+                    out["residualCalibration"][group] = {k: v for k, v in meta[group].items() if k in valid}
+            break
     return out
 
 
@@ -209,11 +224,34 @@ def _residual_sources(kind, params):
     return {key: kind if key in own else "multi_cusum" for key in RESIDUAL_CUSUMS[kind]}
 
 
+def _calibration_layers(scenario, profile, p):
+    prof = (p.get("profiles") or {}).get(profile) or {}
+    region = ((prof or p).get("regions") or {}).get(scenario) or {}
+    return prof, region
+
+
+def _has_residual_record(layer, kind, limits):
+    meta = layer.get("residualCalibration") or {}
+    if not (meta.get("validation") or {}).get(kind):
+        return False
+    saved = layer.get(kind) or {}
+    return all(k in saved and saved[k] == limits.get(k) for k in RESIDUAL_CUSUMS[kind])
+
+
+def residual_calibration(kind, limits, scenario=None, profile=None, params=None):
+    """켠 잔차의 기준이 모두 일치하는 검증 기록만 해역, 프로필, 기본 설정 순으로 찾는다."""
+    p = params or PARAMS
+    prof, region = _calibration_layers(scenario, profile, p)
+    for layer in (region, prof, p):
+        if _has_residual_record(layer, kind, limits):
+            return layer["residualCalibration"]
+    return {}
+
+
 def calibration_label(scenario=None, profile=None, params=None, kind=None):
     """리플레이 메타에 적을 보정값 이름: core, 해역 이름, 또는 따로 보정한 프로필("channel", "channel/nyc")."""
     p = params or PARAMS
-    prof = (p.get("profiles") or {}).get(profile)
-    region = ((prof or p).get("regions") or {}).get(scenario)
+    prof, region = _calibration_layers(scenario, profile, p)
     if kind in RESIDUAL_CUSUMS:
         sources = _residual_sources(kind, params_for(scenario, p, profile))
 

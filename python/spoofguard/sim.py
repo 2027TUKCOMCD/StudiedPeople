@@ -810,8 +810,9 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
     residual_meta = {}
     if detector in _det.RESIDUAL_CUSUMS:
         params = _det.params_for(scenario, profile=profile)
-        residual_meta["residualThresholds"] = _det.residual_limits(detector, params)
-        budget = params.get("residualCalibration", {}).get("budget")
+        limits = _det.residual_limits(detector, params)
+        residual_meta["residualThresholds"] = limits
+        budget = _det.residual_calibration(detector, limits, scenario, profile).get("budget")
     f = res["frames"]
     # 어느 쪽이든 항로 끝에 닿았으면 두 실행이 모두 끝난 때(도착 또는 사고)에서 로그를 맺는다
     finished = np.fmin(res["arrive_t"], np.fmin(res["collision_t"], res["ground_t"]))

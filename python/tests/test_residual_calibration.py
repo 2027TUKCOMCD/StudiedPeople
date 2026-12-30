@@ -191,6 +191,7 @@ def test_replay_identifies_the_actual_calibration_on_a_different_profile():
     log = sim.simulate("headon", "none", detector="position_turn_cusum", profile="channel")
     meta = log["meta"]["detector"]
     assert meta["calibration"] == "core"
+    assert meta["falseAlarmBudget"] == detectors.PARAMS["residualCalibration"]["budget"]
     assert meta["residualThresholds"] == detectors.PARAMS["position_turn_cusum"]
     assert meta["cusumH"] == meta["residualThresholds"]["h"]
 
@@ -228,3 +229,28 @@ def test_calibration_label_follows_only_the_effective_thresholds():
     ]:
         assert detectors.residual_limits(kind, detectors.params_for(sc, p, "channel")) == expected
         assert detectors.calibration_label(sc, "channel", p, kind) == label
+
+
+def test_only_active_channel_and_region_limits_determine_the_replay_budget():
+    kind = "position_turn_cusum"
+    channel = {kind: {"h": 11, "h_turn": 22}, "multi_cusum": {"h": 1},
+               "residualCalibration": {"budget": 0.1, "validation": {kind: {"rate": 0.09}}},
+               "regions": {"nyc": {kind: {"h_speed": 3}}, "sf": {kind: {"h_turn": 4}}}}
+    p = detectors.merge_params({**detectors.PARAMS, "profiles": {"channel": channel}})
+    with detectors.use_params(p):
+        for sc, selected, expected in [("headon", kind, 0.1), ("nyc", kind, 0.1), ("sf", kind, None),
+                                       ("headon", "multi_cusum", None), ("headon", "position_cusum", 0.05)]:
+            meta = sim.simulate(sc, "none", detector=selected, profile="channel")["meta"]["detector"]
+            assert meta["falseAlarmBudget"] == expected
+
+
+def test_merged_params_exclude_records_for_changed_active_keys():
+    original = detectors.PARAMS["residualCalibration"]
+    channel = {"multi_cusum": {"h_speed": 12}, "position_cusum": {"h_turn": 4},
+               "regions": {"nyc": {"position_turn_cusum": {"h_turn": 3}}}}
+    p = detectors.merge_params({**detectors.PARAMS, "profiles": {"channel": channel}})
+    for sc, keep in [("headon", KINDS[:2]), ("nyc", KINDS[:1])]:
+        meta = detectors.params_for(sc, p, "channel")["residualCalibration"]
+        for group in ("calibration", "validation"):
+            assert meta[group] == {k: original[group][k] for k in keep}
+    assert list(original["validation"]) == list(KINDS)
