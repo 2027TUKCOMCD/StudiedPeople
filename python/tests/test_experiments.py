@@ -18,6 +18,11 @@ SPOOF_C = os.path.join(HERE, "..", "experiments", "spoof_c_sensors.json")
 SPOOF_D = os.path.join(HERE, "..", "experiments", "spoof_d_none.json")
 SPOOF_CONFIGS = (SPOOF_A, SPOOF_B, SPOOF_C, SPOOF_D)
 
+SPOOF_D = os.path.join(HERE, "..", "experiments", "spoof_d_none.json")
+SPOOF_E = os.path.join(HERE, "..", "experiments", "spoof_e_gyro_jump.json")
+SPOOF_F = os.path.join(HERE, "..", "experiments", "spoof_f_gyro_drift.json")
+SPOOF_CONFIGS = (SPOOF_A, SPOOF_B, SPOOF_C, SPOOF_D, SPOOF_E, SPOOF_F)
+
 # 위조 속도(rates)를 쓰는 방식. sim.RATE_SPOOFS와 따로 적어 두어 실험 격자가 그 목록을 따르는지 확인한다.
 RATE_SPOOFS = ("drift", "accel", "sine", "stealth", "jam_spoof")
 
@@ -414,6 +419,40 @@ def test_spoof_d_has_no_spoof():
     cfg = ex.validate_config(ex.load_config(SPOOF_D))
     assert cfg["spoof_types"] == ["none"] and cfg["scenarios"] == FIVE
     assert "sensor_spoof" not in cfg
+
+def test_spoof_e_forges_only_the_gyro_at_once():
+    cfg = ex.validate_config(ex.load_config(SPOOF_E))
+    assert cfg["spoof_types"] == ["none"] and cfg["scenarios"] == FIVE   # GPS는 위조하지 않는다
+    assert list(cfg["sensor_spoof"]) == ["gyro"]                         # 속력계는 위조하지 않는다
+    gyro = cfg["sensor_spoof"]["gyro"]
+    assert gyro["mode"] == "jump" and gyro["offset"] == 14.0 and gyro["start"] is None
+
+
+def test_spoof_f_forges_only_the_gyro_slowly():
+    cfg = ex.validate_config(ex.load_config(SPOOF_F))
+    assert cfg["spoof_types"] == ["none"] and cfg["scenarios"] == FIVE
+    assert list(cfg["sensor_spoof"]) == ["gyro"]
+    gyro = cfg["sensor_spoof"]["gyro"]
+    assert gyro["mode"] == "drift" and gyro["offset"] == 14.0 and gyro["rate"] == 0.1
+    assert gyro["start"] is None
+
+
+def test_gyro_only_spoof_is_detected_and_drift_is_slower(tmp_path):
+    # GPS는 그대로인데 자이로만 틀려도 잡히고(시드 5개 모두), 서서히 틀면 한 번에 틀 때보다 늦게 잡힌다
+    delay = {}
+    for key, path in (("jump", SPOOF_E), ("drift", SPOOF_F)):
+        cfg = dict(ex.load_config(path))
+        cfg["scenarios"] = ["headon"]
+        cfg["seeds"] = {"start": 1001, "count": 5}
+        cfg["avoidance"] = [False]
+        cfg["detector"] = [True]
+        out = tmp_path / key
+        ex.run_experiment(cfg, str(out), quiet=True)
+        head, rows = _read_csv(out / "runs.csv")
+        assert [r[head.index("detected")] for r in rows] == ["1"] * 5
+        assert [r[head.index("false_alarm")] for r in rows] == ["0"] * 5
+        delay[key] = sorted(float(r[head.index("detect_delay")]) for r in rows)[2]   # 중앙값
+    assert delay["drift"] > 2 * delay["jump"]
 
 
 @pytest.mark.parametrize("path", SPOOF_CONFIGS, ids=lambda p: os.path.basename(p))
