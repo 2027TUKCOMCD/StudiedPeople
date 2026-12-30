@@ -203,15 +203,25 @@ def params_for(scenario=None, params=None, profile=None):
     return out
 
 
+def _residual_sources(kind, params):
+    """프로필과 해역을 합친 뒤 켠 잔차마다 구성 전용값을 먼저 찾고, 없으면 공통값을 쓴다."""
+    own = params.get(kind) or {}
+    return {key: kind if key in own else "multi_cusum" for key in RESIDUAL_CUSUMS[kind]}
+
+
 def calibration_label(scenario=None, profile=None, params=None, kind=None):
     """리플레이 메타에 적을 보정값 이름: core, 해역 이름, 또는 따로 보정한 프로필("channel", "channel/nyc")."""
     p = params or PARAMS
     prof = (p.get("profiles") or {}).get(profile)
     region = ((prof or p).get("regions") or {}).get(scenario)
     if kind in RESIDUAL_CUSUMS:
-        # 기존 탐지기만 따로 보정한 프로필과 해역에서는 잔차별 기본값을 쓴다.
-        region = region and region.get(kind)
-        prof = prof and (prof.get(kind) or region)
+        sources = _residual_sources(kind, params_for(scenario, p, profile))
+
+        def used(layer):
+            return layer and any(key in (layer.get(name) or {}) for key, name in sources.items())
+
+        region = used(region)
+        prof = prof and (region or used(prof))
     return "/".join(([profile] if prof else []) + ([scenario] if region else [])) or "core"
 
 
@@ -242,8 +252,8 @@ def residual_thresholds(params=None, kind="multi_cusum"):
 def residual_limits(kind, params=None):
     """해당 구성에서 경보에 쓰는 CUSUM 임계값만 돌려준다."""
     p = params or PARAMS
-    limits = {**_FALLBACK["multi_cusum"], **p.get("multi_cusum", {}), **p.get(kind, {})}
-    return {key: limits[key] for key in RESIDUAL_CUSUMS[kind]}
+    return {key: (p.get(name) or {}).get(key, _FALLBACK["multi_cusum"][key])
+            for key, name in _residual_sources(kind, p).items()}
 
 
 def residual_label(kind, limits):

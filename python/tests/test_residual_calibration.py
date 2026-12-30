@@ -193,3 +193,38 @@ def test_replay_identifies_the_actual_calibration_on_a_different_profile():
     assert meta["calibration"] == "core"
     assert meta["residualThresholds"] == detectors.PARAMS["position_turn_cusum"]
     assert meta["cusumH"] == meta["residualThresholds"]["h"]
+
+
+@pytest.mark.parametrize("kind, scenario, label, expected, alarm", [
+    ("position_cusum", "headon", "channel", {"h": 1}, 229),
+    ("position_cusum", "nyc", "channel/nyc", {"h": 2}, 109),
+    ("position_turn_cusum", "headon", "channel", {"h": 1, "h_turn": 4}, 107),
+    ("position_turn_cusum", "nyc", "channel/nyc", {"h": 2, "h_turn": 8}, 108),
+])
+def test_replay_labels_inherited_thresholds_from_old_profiles(kind, scenario, label, expected, alarm):
+    channel = {"multi_cusum": {"h": 1, "h_turn": 4, "h_speed": 12},
+               "regions": {"nyc": {"multi_cusum": {"h": 2, "h_turn": 8}}}}
+    with detectors.use_params(detectors.merge_params({"profiles": {"channel": channel}})):
+        log = sim.simulate(scenario, "none", seed=3, detector=kind, profile="channel")
+    meta = log["meta"]["detector"]
+    assert meta["residualThresholds"] == expected and meta["cusumH"] == expected["h"]
+    assert log["runs"]["on"]["events"]["alarmT"] == alarm
+    assert meta["calibration"] == label
+
+
+def test_calibration_label_follows_only_the_effective_thresholds():
+    # 위치는 구성 전용값이 공통값보다 우선한다. 선회율은 공통값을 물려받고 속도는 꺼져 있다.
+    channel = {"multi_cusum": {"h": 1, "h_turn": 4},
+               "regions": {"nyc": {"multi_cusum": {"h": 2, "h_speed": 9},
+                                   "position_turn_cusum": {"h_speed": 8}},
+                           "sf": {"multi_cusum": {"h_turn": 8}}}}
+    p = detectors.merge_params({"position_cusum": {"h": 3}, "position_turn_cusum": {"h": 5},
+                                "profiles": {"channel": channel}})
+    for kind, sc, expected, label in [
+        ("position_cusum", "nyc", {"h": 3}, "core"),
+        ("position_turn_cusum", "nyc", {"h": 5, "h_turn": 4}, "channel"),
+        ("position_turn_cusum", "sf", {"h": 5, "h_turn": 8}, "channel/sf"),
+        ("multi_cusum", "nyc", {"h": 2, "h_turn": 4, "h_speed": 9}, "channel/nyc"),
+    ]:
+        assert detectors.residual_limits(kind, detectors.params_for(sc, p, "channel")) == expected
+        assert detectors.calibration_label(sc, "channel", p, kind) == label
