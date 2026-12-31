@@ -420,7 +420,7 @@ def create_app(settings: Settings) -> FastAPI:
             "activeParams": None if ps is None else {
                 "id": ps["id"], "sha256": ps["sha256"][:12], "source": ps["source"], "createdAt": _iso(ps["created_at"]),
                 "budget": ps["body"].get("budget"),
-                "thresholds": {k: ps["body"].get(k) for k in ("rule", "cusum", "fused", "ml")}},
+                "thresholds": tasks.param_thresholds(ps["body"])},
             "activeModel": None if md is None else {
                 "id": md["id"], "sha256": md["sha256"][:12], "source": md["source"], "trainedAt": md["trained"],
                 "createdAt": _iso(md["created_at"])},
@@ -801,10 +801,11 @@ def create_app(settings: Settings) -> FastAPI:
             "id": r["id"], "sha256": r["sha256"][:12], "source": r["source"], "active": r["active"],
             "createdAt": _iso(r["created_at"]), "jobId": str(r["job_id"]) if r["job_id"] else None,
             "budget": r["body"].get("budget"), "seeds": r["body"].get("seeds"),
-            "thresholds": {k: r["body"].get(k) for k in ("rule", "cusum", "fused", "ml")},
+            "thresholds": tasks.param_thresholds(r["body"]),
             "validation": r["body"].get("validation"),
+            "residualCalibration": r["body"].get("residualCalibration"),
             "regions": {name: {"label": reg.get("label", name),
-                               "thresholds": {k: reg.get(k) for k in ("rule", "cusum", "fused", "ml")},
+                               "thresholds": tasks.param_thresholds(reg),
                                "validation": reg.get("validation")}
                         for name, reg in (r["body"].get("regions") or {}).items()}} for r in rows]}
 

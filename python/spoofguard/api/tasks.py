@@ -461,6 +461,15 @@ def report_files(outdir):
         return []
 
 
+def param_thresholds(body):
+    """설정 목록과 보정 결과에 실제 저장된 잔차별 기준도 보여 준다."""
+    from ..detectors import RESIDUAL_CUSUMS
+
+    thresholds = {k: body.get(k) for k in ("rule", "cusum", "fused", "ml")}
+    thresholds.update({k: body[k] for k in RESIDUAL_CUSUMS if k in body})
+    return thresholds
+
+
 def persist(conn, job, payload, outdir, store):
     """작업 결과를 DB에 넣고 jobs.result로 쓸 dict를 돌려준다(같은 트랜잭션)."""
     from . import db
@@ -527,10 +536,10 @@ def persist(conn, job, payload, outdir, store):
                    ON CONFLICT (sha256) DO UPDATE SET source = param_sets.source RETURNING id""",
                 (sha, json.dumps(body), job["id"]))
             ps_id = cur.fetchone()["id"]
-        summary = {k: body.get(k) for k in ("rule", "cusum", "fused", "ml", "budget")}
-        summary["regions"] = {k: {kk: v.get(kk) for kk in ("rule", "cusum", "fused", "ml")}
-                              for k, v in (body.get("regions") or {}).items()}
-        return {"paramSetId": ps_id, "params": summary, "validation": body.get("validation"), "files": files}
+        summary = {**param_thresholds(body), "budget": body.get("budget")}
+        summary["regions"] = {k: param_thresholds(v) for k, v in (body.get("regions") or {}).items()}
+        return {"paramSetId": ps_id, "params": summary, "validation": body.get("validation"),
+                "residualCalibration": body.get("residualCalibration"), "files": files}
     raise ValueError(f"알 수 없는 작업 종류: {kind}")
 
 

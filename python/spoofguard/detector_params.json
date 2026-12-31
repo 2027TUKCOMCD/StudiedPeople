@@ -35,6 +35,103 @@
     "model": "logistic",
     "trainedAt": "2026-12-10"
   },
+  "position_cusum": {
+    "h": 16.51
+  },
+  "position_turn_cusum": {
+    "h": 21.96,
+    "h_turn": 52.6
+  },
+  "multi_cusum": {
+    "h": 27.81,
+    "h_turn": 53.22,
+    "h_speed": 114.41
+  },
+  "residualCalibration": {
+    "calibration": {
+      "position_cusum": {
+        "rank": 253,
+        "count": 248,
+        "runs": 5000,
+        "rate": 0.0496
+      },
+      "position_turn_cusum": {
+        "rank": 129,
+        "count": 250,
+        "runs": 5000,
+        "rate": 0.05
+      },
+      "multi_cusum": {
+        "rank": 112,
+        "count": 247,
+        "runs": 5000,
+        "rate": 0.0494
+      }
+    },
+    "budget": 0.05,
+    "profile": "random",
+    "avoidance": true,
+    "scenarios": [
+      "headon",
+      "crossing",
+      "overtaking",
+      "reef",
+      "multi"
+    ],
+    "seed0": 1,
+    "seeds": 1000,
+    "validationSeed0": 50001,
+    "validationSeeds": 200,
+    "resid_delta": 0.1,
+    "method": "잔차별 내림차순 같은 순위의 값을 소수 둘째 자리까지 올림. 하나라도 초과한 실행이 예산 이내인 마지막 순위",
+    "ci95": "Wilson",
+    "seedCi95": {
+      "method": "시드 단위 백분위 재표집",
+      "samples": 2000,
+      "seed": 20261214
+    },
+    "validation": {
+      "position_cusum": {
+        "rate": 0.031,
+        "count": 31,
+        "runs": 1000,
+        "ci95": [
+          0.0219,
+          0.0437
+        ],
+        "seedCi95": [
+          0.01,
+          0.057
+        ]
+      },
+      "position_turn_cusum": {
+        "rate": 0.051,
+        "count": 51,
+        "runs": 1000,
+        "ci95": [
+          0.039,
+          0.0664
+        ],
+        "seedCi95": [
+          0.023,
+          0.083
+        ]
+      },
+      "multi_cusum": {
+        "rate": 0.051,
+        "count": 51,
+        "runs": 1000,
+        "ci95": [
+          0.039,
+          0.0664
+        ],
+        "seedCi95": [
+          0.022,
+          0.085
+        ]
+      }
+    }
+  },
   "validation": {
     "rule": {
       "rate": 0.055,
