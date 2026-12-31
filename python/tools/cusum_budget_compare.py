@@ -64,7 +64,7 @@ def collect_normal(seeds=CAL_SEEDS, progress=None):
     for i, sc in enumerate(CORE):
         n = sim.run_steps(sc)
         noise = sim.make_noise(range(CAL_SEED0, CAL_SEED0 + seeds), n, "random")
-        res = sim.run_batch(sc, "none", 0.0, np.arange(seeds), np.ones(seeds, dtype=bool), noise,
+        res = sim.run_batch(sc, "none", 0.0, np.arange(seeds), False, noise,
                             avoidance=True, detector="multi_cusum")
         for r in RESIDUALS:
             out[r].append(np.asarray(res[STAT_KEY[r]], dtype=float))
