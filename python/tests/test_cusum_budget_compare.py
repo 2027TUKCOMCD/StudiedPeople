@@ -72,7 +72,7 @@ def test_use_thresholds_restores_params_after_an_error():
     assert detectors.PARAMS["multi_cusum"] == before
 
 
-def test_make_methods_has_the_four_methods_and_the_current_values():
+def test_make_methods_has_the_five_methods_and_the_current_values():
     methods = tool.make_methods(_maxima())
     assert tuple(methods) == tool.METHODS
     cur = detectors.PARAMS["multi_cusum"]
@@ -108,10 +108,68 @@ def test_evaluate_uses_the_given_thresholds():
 
 def test_main_prints_the_four_methods_and_writes_csv(tmp_path, capsys):
     out = tmp_path / "compare.csv"
-    assert tool.main(["--cal-seeds", "2", "--eval-seeds", "2", "-o", str(out)]) == 0
+    assert tool.main(["--cal-seeds", "2", "--eval-seeds", "2", "--sensor-seeds", "0", "-o", str(out)]) == 0
     printed = capsys.readouterr().out
     assert printed.startswith("| method |")
     for name in tool.METHODS:
         assert f"| {name} |" in printed
     lines = out.read_text(encoding="utf-8").splitlines()
-    assert lines[0].split(",") == list(tool.COLUMNS) and len(lines) == 1 + 4
+    assert lines[0].split(",") == list(tool.COLUMNS) and len(lines) == 1 + len(tool.METHODS)
+
+    
+
+def test_joint_without_turn_leaves_turn_off_and_keeps_the_budget():
+    m = _maxima()
+    h = tool.thresholds_joint(m, 0.05, residuals=("position", "speed"))
+    assert h["turn"] == float("inf")                       # 선회율로는 경보하지 않는다
+    assert tool.union_rate(m, h) <= 0.05
+    # 선회율을 빼면 같은 예산을 두 잔차가 나눠 쓰므로 세 잔차 joint보다 기준이 낮다(더 민감하다)
+    full = tool.thresholds_joint(m, 0.05)
+    assert h["position"] <= full["position"] and h["speed"] <= full["speed"]
+
+
+def test_joint_residuals_default_is_all_three():
+    m = _maxima()
+    assert tool.thresholds_joint(m, 0.05) == tool.thresholds_joint(m, 0.05, residuals=tool.RESIDUALS)
+
+
+def test_use_thresholds_accepts_infinite_threshold():
+    before = dict(detectors.PARAMS["multi_cusum"])
+    with tool.use_thresholds({"position": 1.0, "speed": 2.0, "turn": float("inf")}):
+        assert detectors.PARAMS["multi_cusum"]["h_turn"] == float("inf")
+    assert detectors.PARAMS["multi_cusum"] == before
+
+
+def test_make_methods_has_joint_no_turn_with_turn_off():
+    methods = tool.make_methods(_maxima())
+    assert "joint_no_turn" in methods and methods["joint_no_turn"]["turn"] == float("inf")
+
+
+def test_evaluate_sensor_counts_add_up_and_reports_delays():
+    h = {"position": 27.81, "speed": 114.41, "turn": 53.22}
+    paths = [os.path.join(os.path.dirname(HERE), "experiments", f) for f in tool.SENSOR_CONFIGS]
+    res = tool.evaluate_sensor(h, paths, seeds=2)
+    assert set(res) == {"spoof_c_sensors", "spoof_e_gyro_jump", "spoof_f_gyro_drift"}
+    for c in res.values():
+        assert c["detected"] + c["before"] + c["none"] == c["n"]
+        if c["detected"]:
+            assert 0 <= c["delay_median"] <= c["delay_p90"]
+
+
+def test_evaluate_sensor_with_huge_thresholds_never_alarms():
+    h = {"position": 1e9, "speed": 1e9, "turn": 1e9}
+    paths = [os.path.join(os.path.dirname(HERE), "experiments", "spoof_e_gyro_jump.json")]
+    c = tool.evaluate_sensor(h, paths, seeds=2)["spoof_e_gyro_jump"]
+    assert c["detected"] == 0 and c["none"] == c["n"]
+    assert c["delay_median"] != c["delay_median"]           # 경보가 없으면 nan
+
+
+def test_main_prints_sensor_table_and_writes_its_csv(tmp_path, capsys):
+    out = tmp_path / "sensor.csv"
+    assert tool.main(["--cal-seeds", "2", "--eval-seeds", "1", "--sensor-seeds", "1",
+                      "--sensor-out", str(out)]) == 0
+    printed = capsys.readouterr().out
+    assert "센서 위조" in printed and "| method | config |" in printed
+    lines = out.read_text(encoding="utf-8").splitlines()
+    assert lines[0].split(",") == list(tool.SENSOR_COLUMNS)
+    assert len(lines) == 1 + len(tool.METHODS) * len(tool.SENSOR_CONFIGS)
