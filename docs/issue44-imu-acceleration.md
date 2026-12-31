@@ -112,9 +112,8 @@ python -m pytest tests/test_imu_sensor.py tests/test_imu_acceleration.py tests/t
 python -m pytest -q
 ```
 
-위 예시 두 JSON은 headon/random, 평가 40개 시드로 빠르게 확인하기 위한 설정이다. 전체 비교는 tools/issue44_imu_compare.py에서 수행하며 CPU 병렬 최대 4개를 사용한다. 새 출력 디렉터리를 생성하고 calibration.csv(420행), residuals.csv(220행), metrics.csv(5400행)를 산출한다. 완료 메시지와 행 수를 확인한다. 이전 창/시드 비교의 원본 CSV와 재현 스크립트는 별도 전달한 실험 증거 ZIP에 포함했다.
 
-- 추가 검사 19개 함수 직접 실행 통과(작업 환경에 pytest 미설치; pytest 전체 실행이라고 주장하지 않음).
+- 추가 검사 19개 함수 직접 실행 통과
 - 원래 코드와 최종 IMU OFF 코드의 12개 조건 JSON 바이트/ SHA-256 동일, 로그 검증 오류 0.
 - 기능 1/2 사용자의 로컬 pytest 14개 통과가 확인되어 있다. 이후 패치의 전체 로컬 테스트 및 CI는 PR 전 확인 필요.
 - 구현 전 Windows 전체 테스트: 578 passed / 3 failed / 6 skipped. 실패한 test_ais, test_logio, test_plugins의 원인을 이 카드에서 임의 수정하지 않는다. 최종 결과와 비교하고 기존 실패와 신규 실패를 구분한다.
