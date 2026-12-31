@@ -61,8 +61,11 @@ def count_labels(labels):
     return {k: int((np.asarray(labels) == k).sum()) for k in LABELS}
 
 
-def run_config(cfg, detector="multi_cusum", avoidance=True, progress=None):
-    """검증을 마친 설정(experiments.validate_config의 결과)을 돌려 조건마다 세어 행 목록으로 돌려준다."""
+def run_config(cfg, detector="multi_cusum", avoidance=True, progress=None, delays=None):
+    """검증을 마친 설정(experiments.validate_config의 결과)을 돌려 조건마다 세어 행 목록으로 돌려준다.
+    
+    delays에 리스트를 주면 위조 시작 뒤 경보가 난 실행의 지연(경보 시각 - 위조 시작, s)을 덧붙여 담는다.
+    """
     seeds = cfg["seeds"]
     s = len(seeds)
     sensor = ex._sensor_kw(cfg)
@@ -80,6 +83,9 @@ def run_config(cfg, detector="multi_cusum", avoidance=True, progress=None):
                             detector=detector, **sensor)
         start = np.fmin(res["spoof_start"], res["sensor_spoof_start"])   # 둘 다 없으면 nan
         counts = count_labels(classify(res["alarm_t"], res["alarm_by"], start))
+        if delays is not None:
+            late = res["alarm_t"] - start                       # nan이면(경보 없음, 위조 없음) 아래 비교가 거짓이다
+            delays.extend(late[late >= 0].tolist())
         rows.append({"config": cfg["name"], "scenario": scn, "spoof_type": sp,
                      "rate": "" if rate is None else rate, "n": s, **counts})
         if progress is not None:
