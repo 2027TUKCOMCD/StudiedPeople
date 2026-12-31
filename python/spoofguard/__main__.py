@@ -28,7 +28,7 @@ DELEGATED = {
     "serve": ("server", "WebSocket으로 시뮬레이션을 실시간 스트리밍한다"),
     "log": ("logio", "로그를 검증하거나 JSON·NDJSON·CSV로 바꾼다"),
     "calibrate": ("calibrate", "오경보 예산으로 탐지기 임계값을 고른다(detector_params.json)"),
-    "compare": ("compare", "탐지기 5종을 같은 오경보 예산·같은 시드로 비교한다(McNemar 짝 비교, 보고서)"),
+    "compare": ("compare", "같은 시드로 기본 탐지기 5종 또는 잔차별 CUSUM 3종(--residuals)을 비교한다"),
     "attacks": ("attacks", "가상 공격자: 공격 방식(GPS 위조·재밍·AIS 위조)별 탐지기 평가와 공격 시나리오 카탈로그"),
     "ml": ("ml", "ML 탐지기: 데이터셋(ml dataset)을 만들고 로지스틱 회귀를 학습한다(ml train → ml_model.json)"),
     "bench": ("plugins", "탐지기 플러그인을 보정하고 내장 탐지기와 같은 시드로 비교한다(docs/plugins.md)"),
@@ -119,4 +119,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

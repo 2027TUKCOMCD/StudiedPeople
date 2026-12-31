@@ -2,6 +2,8 @@ import csv
 import json
 import math
 import os
+import subprocess
+import sys
 
 import pytest
 
@@ -15,6 +17,11 @@ SPOOF_B = os.path.join(HERE, "..", "experiments", "spoof_b_drift.json")
 SPOOF_C = os.path.join(HERE, "..", "experiments", "spoof_c_sensors.json")
 SPOOF_D = os.path.join(HERE, "..", "experiments", "spoof_d_none.json")
 SPOOF_CONFIGS = (SPOOF_A, SPOOF_B, SPOOF_C, SPOOF_D)
+
+SPOOF_D = os.path.join(HERE, "..", "experiments", "spoof_d_none.json")
+SPOOF_E = os.path.join(HERE, "..", "experiments", "spoof_e_gyro_jump.json")
+SPOOF_F = os.path.join(HERE, "..", "experiments", "spoof_f_gyro_drift.json")
+SPOOF_CONFIGS = (SPOOF_A, SPOOF_B, SPOOF_C, SPOOF_D, SPOOF_E, SPOOF_F)
 
 # 위조 속도(rates)를 쓰는 방식. sim.RATE_SPOOFS와 따로 적어 두어 실험 격자가 그 목록을 따르는지 확인한다.
 RATE_SPOOFS = ("drift", "accel", "sine", "stealth", "jam_spoof")
@@ -256,6 +263,66 @@ def test_config_validation_errors(patch, needle):
     assert needle in str(e.value)
 
 
+@pytest.mark.parametrize("kind", ["unknown_cusum", ["multi_cusum", "unknown"], {}, None])
+def test_invalid_detector_type_is_rejected_before_running(kind, tmp_path, monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("잘못된 탐지기 이름으로 실험을 시작했다")
+
+    monkeypatch.setattr(ex.sim, "run_batch", unexpected)
+    out = tmp_path / "invalid"
+    with pytest.raises(ex.ConfigError, match="detector_type"):
+        ex.run_experiment({**SMALL, "detector_type": kind}, out, quiet=True)
+    assert not out.exists()
+
+
+def test_experiment_cli_rejects_unknown_detector_before_writing(tmp_path):
+    path = tmp_path / "bad.json"
+    path.write_text(json.dumps({**SMALL, "detector_type": "unknown_cusum"}), encoding="utf-8")
+    out = tmp_path / "invalid"
+    result = subprocess.run([sys.executable, "-m", "spoofguard", "experiment", str(path), "-o", str(out)],
+                            cwd=os.path.join(HERE, ".."), capture_output=True, text=True)
+    assert result.returncode == 2
+    assert "detector_type" in result.stderr and "unknown_cusum" in result.stderr
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("kind", ["position_cusum", "position_turn_cusum", "multi_cusum"])
+def test_residual_cusum_experiment_uses_selected_detector(kind, tmp_path):
+    from spoofguard import sim
+
+    cfg = {"detector_type": kind, "scenarios": ["headon"], "spoof_types": ["jump"],
+           "seeds": [1001, 1002], "profile": "random", "avoidance": [True]}
+    assert ex.validate_config(cfg)["detector_type"] == kind
+    summary = ex.run_experiment(cfg, tmp_path, quiet=True)
+    assert summary["definitions"]["detector_type"] == kind
+    limits = summary["definitions"]["residual_thresholds"]["headon"]
+    assert limits["h"] == 35.51
+    assert ("h_turn" in limits) == (kind != "position_cusum")
+    assert ("h_speed" in limits) == (kind == "multi_cusum")
+    noise = sim.make_noise(cfg["seeds"], sim.run_steps("headon"), "random")
+    expected = sim.run_batch("headon", "jump", 0, [0, 1], True, noise, detector=kind, avoidance=True)
+    with (tmp_path / "runs.csv").open(encoding="utf-8") as fh:
+        off, on = [], []
+        for row in csv.DictReader(fh):
+            (on if row["detector"] == "1" else off).append(row)
+    assert [int(r["seed"]) for r in on] == [int(r["seed"]) for r in off] == cfg["seeds"]
+    assert all(not r["alarm_t"] and not r["detected"] for r in off)
+    assert [float(r["alarm_t"]) for r in on] == expected["alarm_t"].tolist()
+    report = (tmp_path / "report.md").read_text(encoding="utf-8")
+    assert "임시" in report and "35.51" in report and "보정 임계값" not in report
+    assert "시드마다" in report and "정면 조우 100 s" not in report
+
+
+def test_residual_report_preserves_half_second_delay_for_on_only(tmp_path):
+    cfg = {"detector_type": "position_turn_cusum", "scenarios": ["headon"], "spoof_types": ["jump"],
+           "seeds": [1001, 1002, 1003, 1004], "profile": "random", "avoidance": [True], "detector": [True]}
+    summary = ex.run_experiment(cfg, tmp_path, quiet=True)
+    assert summary["conditions"][0]["detect_delay_median"] == 3.5
+    report = (tmp_path / "report.md").read_text(encoding="utf-8")
+    assert "100.0% (" in report and "3.5 s" in report
+    assert "탐지기 OFF는 임계값과 상관없어 한 번만" not in report
+
+
 def test_config_requires_core_keys_and_object():
     with pytest.raises(ex.ConfigError, match="필수"):
         ex.validate_config({"name": "x", "scenarios": ["headon"]})
@@ -288,6 +355,23 @@ def test_example_configs_are_valid():
     assert len(full["thresholds"]) == 1          # 보정된 임계값 하나
     assert full["seeds"] == list(range(1, 101))
     assert set(full["avoidance"]) == {False, True} and set(full["detector"]) == {False, True}
+
+
+@pytest.mark.parametrize("size, count", [("quick", 10), ("full", 200)])
+def test_residual_configs_match_comparison_grid(size, count):
+    from spoofguard import sweep
+
+    for kind in ("position_cusum", "position_turn_cusum", "multi_cusum"):
+        path = os.path.join(HERE, "..", "experiments", f"{size}_{kind}.json")
+        cfg = ex.validate_config(ex.load_config(path))
+        assert cfg["name"] == f"{size}_{kind}" and cfg["detector_type"] == kind
+        assert cfg["scenarios"] == (["headon"] if size == "quick" else FIVE)
+        assert cfg["spoof_types"] == ["drift", "jump", "none"] and cfg["rates"] == list(sweep.RATES)
+        assert cfg["seeds"] == list(range(sweep.CURVE_SEED0, sweep.CURVE_SEED0 + count))
+        assert min(cfg["seeds"]) > CAL_SEED_LAST
+        assert cfg["profile"] == "random" and cfg["avoidance"] == [True]
+        assert cfg["detector"] == [True]  # 공통 OFF는 비교 명령에서 한 번만 돌린다.
+        assert len(ex.expand_conditions(cfg)) == len(cfg["scenarios"]) * (len(sweep.RATES) + 2)
 
 # ---- 위조 시나리오 A~D 설정 ----
 
@@ -335,6 +419,40 @@ def test_spoof_d_has_no_spoof():
     cfg = ex.validate_config(ex.load_config(SPOOF_D))
     assert cfg["spoof_types"] == ["none"] and cfg["scenarios"] == FIVE
     assert "sensor_spoof" not in cfg
+
+def test_spoof_e_forges_only_the_gyro_at_once():
+    cfg = ex.validate_config(ex.load_config(SPOOF_E))
+    assert cfg["spoof_types"] == ["none"] and cfg["scenarios"] == FIVE   # GPS는 위조하지 않는다
+    assert list(cfg["sensor_spoof"]) == ["gyro"]                         # 속력계는 위조하지 않는다
+    gyro = cfg["sensor_spoof"]["gyro"]
+    assert gyro["mode"] == "jump" and gyro["offset"] == 14.0 and gyro["start"] is None
+
+
+def test_spoof_f_forges_only_the_gyro_slowly():
+    cfg = ex.validate_config(ex.load_config(SPOOF_F))
+    assert cfg["spoof_types"] == ["none"] and cfg["scenarios"] == FIVE
+    assert list(cfg["sensor_spoof"]) == ["gyro"]
+    gyro = cfg["sensor_spoof"]["gyro"]
+    assert gyro["mode"] == "drift" and gyro["offset"] == 14.0 and gyro["rate"] == 0.1
+    assert gyro["start"] is None
+
+
+def test_gyro_only_spoof_is_detected_and_drift_is_slower(tmp_path):
+    # GPS는 그대로인데 자이로만 틀려도 잡히고(시드 5개 모두), 서서히 틀면 한 번에 틀 때보다 늦게 잡힌다
+    delay = {}
+    for key, path in (("jump", SPOOF_E), ("drift", SPOOF_F)):
+        cfg = dict(ex.load_config(path))
+        cfg["scenarios"] = ["headon"]
+        cfg["seeds"] = {"start": 1001, "count": 5}
+        cfg["avoidance"] = [False]
+        cfg["detector"] = [True]
+        out = tmp_path / key
+        ex.run_experiment(cfg, str(out), quiet=True)
+        head, rows = _read_csv(out / "runs.csv")
+        assert [r[head.index("detected")] for r in rows] == ["1"] * 5
+        assert [r[head.index("false_alarm")] for r in rows] == ["0"] * 5
+        delay[key] = sorted(float(r[head.index("detect_delay")]) for r in rows)[2]   # 중앙값
+    assert delay["drift"] > 2 * delay["jump"]
 
 
 @pytest.mark.parametrize("path", SPOOF_CONFIGS, ids=lambda p: os.path.basename(p))

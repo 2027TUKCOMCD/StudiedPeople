@@ -35,8 +35,8 @@ import time
 import numpy as np
 
 from . import sensor_spoof as _sensor
-from . import sim
 from .acceleration import AccelerationBaseline
+from . import detectors, sim
 
 IMU_DEFAULT_BASELINE_COUNT = 500  # #44: 40/100/200/500/1000 비교 결과
 IMU_MAX_SAMPLES = 250_000     # 가속도 시계열의 시간×실행 수 메모리 상한
@@ -171,10 +171,14 @@ def _scn_threshold(cfg, scn, thr):
 
 def _thr_txt(cfg, thr):
     """보고서의 임계값 글. 보정값 모드에서는 시나리오마다 값이 달라 '보정값'이라고 쓴다."""
+    if cfg["detector_type"] in detectors.RESIDUAL_CUSUMS:
+        return "임시 CUSUM 기준"
     return "보정값" if cfg.get("calibrated") else f"{thr:g} m"
 
 
 def _thr_phrase(cfg, thr):
+    if cfg["detector_type"] in detectors.RESIDUAL_CUSUMS:
+        return _thr_txt(cfg, thr)
     return "보정 임계값" if cfg.get("calibrated") else f"임계값 {thr:g} m"
 
 
@@ -330,7 +334,7 @@ def _normalize(config):
         raise ConfigError("description은 문자열이어야 합니다")
 
     det_type = config.get("detector_type", "fused")
-    if det_type not in _detector_types():
+    if not isinstance(det_type, str) or det_type not in _detector_types():
         raise ConfigError(f"detector_type은 {', '.join(_detector_types())} 중 하나여야 합니다 (받은 값: {det_type!r})")
     profiles = getattr(sim, "PROFILES", {"fixed": ""})
     profile = config.get("profile", "fixed")
@@ -564,6 +568,8 @@ def _preflight(cfg, accepted):
         for sp in cfg["spoof_types"]:
             for flag in cfg["avoidance"]:
                 kw = {"avoidance": bool(flag)} if "avoidance" in accepted else {}
+                if "detector" in accepted:
+                    kw["detector"] = cfg["detector_type"]
                 kw.update(sensor)
                 rate = cfg["rates"][0] if uses_rate(sp) else 0.0
                 try:
@@ -769,6 +775,11 @@ def _summarize(cfg, conds, runs, missing):
         rows.append({k: row[k] for k in _SUMMARY_JSON_KEYS})
 
     findings = _findings(cfg, runs, missing)
+    kind = cfg["detector_type"]
+    limits = {}
+    if kind in detectors.RESIDUAL_CUSUMS:
+        limits = {scn: detectors.residual_limits(kind, detectors.params_for(scn, profile=cfg["profile"]))
+                  for scn in cfg["scenarios"]}
     return {
         "schema": SCHEMA,
         "name": cfg["name"],
@@ -781,6 +792,7 @@ def _summarize(cfg, conds, runs, missing):
             "target_detect": TARGET_DETECT,
             "base_threshold": _base_threshold(cfg["detector_type"], profile=cfg.get("profile")),
             "detector_type": cfg["detector_type"],
+            **({"residual_thresholds": limits} if limits else {}),
             "profile": cfg["profile"],
             "ci": "Wilson 95%",
             "spoof_start": {scn: _spoof_start(scs[scn]) for scn in cfg["scenarios"]},
@@ -1119,6 +1131,24 @@ def _report(cfg, runs, summary, meta):
     seeds = cfg["seeds"]
     seed_txt = f"{len(seeds)}개 ({seeds[0]}~{seeds[-1]})" if seeds == list(range(seeds[0], seeds[0] + len(seeds))) \
         else f"{len(seeds)}개"
+    kind = cfg["detector_type"]
+    if "residual_thresholds" in defs:
+        labels = {scn: detectors.residual_label(kind, limits) for scn, limits in defs["residual_thresholds"].items()}
+        criteria = next(iter(labels.values())) if len(set(labels.values())) == 1 else ", ".join(
+            f"{lab(scn)} {text}" for scn, text in labels.items())
+        detector_rows = [
+            ["탐지기", _detector_types()[kind]],
+            ["CUSUM 기준", criteria],
+            ["해석", "구성별 오경보 5% 재보정 전이다. CSV의 규칙 임계값(threshold)은 판정에 쓰지 않는다."],
+        ]
+    else:
+        detector_rows = [
+            ["탐지기", _detector_types().get(kind, kind)
+             + (" (규칙 임계값만 바뀜, CUSUM 기준은 시나리오의 보정값)" if kind != "rule" else "")],
+            ["탐지 임계값(규칙)",
+             ("보정값: " + ", ".join(f"{lab(s)} {_scn_threshold(cfg, s, cfg['thresholds'][0]):g}" for s in cfg["scenarios"])
+              if cfg.get("calibrated") else ", ".join(f"{t:g}" for t in cfg["thresholds"])) + " m"],
+        ]
     L += _table(["항목", "값"], [
         ["시나리오", ", ".join(f"{lab(s)}(`{s}`)" for s in cfg["scenarios"])],
         ["위조 유형", ", ".join(f"{_spoof_txt(cfg, s)}(`{s}`)" for s in cfg["spoof_types"])],
@@ -1128,11 +1158,7 @@ def _report(cfg, runs, summary, meta):
                     if cfg["rates"] and any(uses_rate(s) for s in cfg["spoof_types"]) else "–"],
         ["시드", seed_txt],
         ["탐지기", ", ".join("ON" if d else "OFF" for d in cfg["detector"])],
-        ["탐지기", _detector_types().get(cfg["detector_type"], cfg["detector_type"])
-         + (" (규칙 임계값만 바뀜, CUSUM 기준은 시나리오의 보정값)" if cfg["detector_type"] != "rule" else "")],
-        ["탐지 임계값(규칙)",
-         ("보정값: " + ", ".join(f"{lab(s)} {_scn_threshold(cfg, s, cfg['thresholds'][0]):g}" for s in cfg["scenarios"])
-          if cfg.get("calibrated") else ", ".join(f"{t:g}" for t in cfg["thresholds"])) + " m"],
+        *detector_rows,
         ["교란 프로필", getattr(sim, "PROFILES", {}).get(cfg["profile"], cfg["profile"])],
         ["회피", ", ".join(yes_no(a) for a in cfg["avoidance"])],
         ["조건 수 / 총 실행 수", f"{len(summary['conditions'])} / {summary['runs']}"],
@@ -1142,6 +1168,8 @@ def _report(cfg, runs, summary, meta):
     ])
     starts = ", ".join(f"{lab(s)} {defs['spoof_start'][s]:g} s" for s in cfg["scenarios"]
                        if defs["spoof_start"][s] is not None)
+    if cfg["profile"] in ("random", "channel"):
+        starts = "시드마다 다름"
     L += ["", "정의:", "",
           f"- 충돌: 최소 거리 < {defs['collision_m']:g} m. 근접: 최소 거리 < {defs['danger_m']:g} m(충돌 포함).",
           f"- 탐지: 위조 시작({starts}) 이후의 첫 경보. 탐지 지연 = 경보 시각 − 위조 시작.",
@@ -1149,7 +1177,9 @@ def _report(cfg, runs, summary, meta):
           "- 비율 옆 괄호는 Wilson 95% 신뢰구간(%). `*`는 비교 대상과 신뢰구간이 겹치지 않는 차이.",
           "- 위조 속도는 방식마다 뜻이 다르다: 서서히 틀기·재밍 후 위조는 위치를 옮기는 속도, 가속 틀기는 가속 구간 뒤의 속도, "
           "흔들기는 가장 빠를 때의 속도(진폭 = 속도×주기/π), 탐지 회피 틀기는 경보 아래에서 미는 속도.",
-          "- 점프·재밍·AIS 유령 선박·위조 없음은 속도와 상관없어 한 번만, 탐지기 OFF는 임계값과 상관없어 한 번만 돌렸다."]
+          "- 점프, 재밍, AIS 유령 선박, 위조 없음은 속도와 관계없이 조건당 한 번씩 돌린다."]
+    if False in cfg["detector"]:
+        L.append("- 탐지기 OFF는 임계값과 상관없어 한 번만 돌렸다.")
     if cfg.get("sensor_spoof"):
         L += ["- 센서 위조: 모든 실행에서 자이로나 속력계의 측정값도 위조했다. 위조 시작은 GPS 위조와 센서 위조 가운데 먼저 시작한 때다. "
               "위조 없는 실행이 없으므로 오경보는 위조 시작 전의 경보만 센다."]
@@ -1208,6 +1238,7 @@ def _report(cfg, runs, summary, meta):
         pooled = " (회피 켬/끔 합산)" if len(cfg["avoidance"]) > 1 else ""
         L += ["", f"## {sec}. 탐지 성능{pooled}", "", "칸: 탐지율 (95% 신뢰구간), 탐지 지연 중앙값", ""]
         sec += 1
+        digits = 1 if "residual_thresholds" in defs else 0
         rows = []
         for scn in cfg["scenarios"]:
             for sp in cfg["spoof_types"]:
@@ -1220,7 +1251,7 @@ def _report(cfg, runs, summary, meta):
                         st = _prop(runs["detected"], m)
                         d = runs["detect_delay"][m]
                         d = d[~np.isnan(d)]
-                        cells.append(_ci_txt(st, 0) + (f", {np.median(d):.0f} s" if d.size else ""))
+                        cells.append(_ci_txt(st, digits) + (f", {np.median(d):g} s" if d.size else ""))
                     rows.append(cells)
         L += _table(["시나리오", "위조", "속도(m/s)"] + [_thr_txt(cfg, t) for t in cfg["thresholds"]], rows)
 

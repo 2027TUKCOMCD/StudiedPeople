@@ -110,6 +110,38 @@ cd python
 시뮬레이터를 고쳤으면 `precompute`로 `data/`를 다시 만들어야 api 없이 열 때도 같은 결과가 나온다.
 교란 모델이나 특징을 바꿨다면 `ml dataset` → `ml train` → `calibrate` → `precompute` → `compare` 순서로 다시 만든다.
 
+### 잔차별 CUSUM 3종 비교
+
+`python/`에서 실행한다. `--residuals`를 주면 아래 세 구성만 비교한다. 기본 비교, 공격 평가, 탐지 한계 곡선은 기존 5종을 쓴다.
+
+| 실험 설정의 `detector_type` | 판정에 쓰는 잔차 | 임시 임계값 h |
+|---|---|---|
+| `position_cusum` | 위치만 | 위치 35.51 |
+| `position_turn_cusum` | 위치 + 선회율 | 위치 35.51, 선회율 54.52 |
+| `multi_cusum` | 위치 + 선회율 + 속도 | 위치 35.51, 선회율 54.52, 속도 144.2 |
+
+세 구성 모두 #20의 임시값을 쓴다. 기존 `cusum`은 위치 기준이 16.51이어서 따로 둔다.
+잔차를 추가할 때 탐지율과 오경보율이 어떻게 변하는지 보는 실험이다. 구성별 오경보율을 5%에 맞추는 재보정은 #23에서 한다.
+
+```bash
+# 빠른 확인은 정면 조우에서 시드 1001~1010을 쓴다.
+../.venv/bin/python -m spoofguard compare --residuals --scenarios headon --seeds 10 --save-runs -o ../results/cusum-quick
+# 전체 비교는 가상 시나리오 5개에서 각각 시드 1001~1200을 쓴다.
+../.venv/bin/python -m spoofguard compare --residuals --seeds 200 --save-runs -o ../results/cusum-full
+```
+
+출력 폴더의 `report.md`에서 비교표를 본다. `summary.csv`에는 속도별 탐지율과 지연, `compare.json`에는 오경보율과 임계값, `runs.npz`에는 시드별 결과가 있다.
+회피를 켜고 같은 시드의 무작위 교란을 공유한다. 서서히 틀기는 속도 13개마다 OFF를 한 번, ON을 구성별로 한 번씩 돌린다. 점프와 위조 없음은 속도와 관계없이 구성별 ON만 돌린다.
+
+같은 조건의 개별 실행을 CSV로 보려면 구성별 설정을 쓴다. 예를 들어 아래 명령은 빠른 확인에서 위치와 선회율을 쓴 실행 150개의 `runs.csv`를 만든다.
+
+```bash
+../.venv/bin/python -m spoofguard experiment experiments/quick_position_turn_cusum.json -o ../results/quick_position_turn_cusum
+```
+
+설정 파일명은 `quick_<detector_type>.json` 또는 `full_<detector_type>.json`이다. 공통 OFF를 중복하지 않도록 여섯 파일 모두 ON만 돌린다.
+`threshold` 열은 규칙 탐지기용 거리다. 잔차별 CUSUM의 기준은 `summary.json`의 `definitions.residual_thresholds`에 있다.
+
 ## 테스트
 
 ```bash
