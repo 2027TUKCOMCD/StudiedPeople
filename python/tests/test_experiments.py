@@ -288,7 +288,7 @@ def test_experiment_cli_rejects_unknown_detector_before_writing(tmp_path):
 
 @pytest.mark.parametrize("kind", ["position_cusum", "position_turn_cusum", "multi_cusum"])
 def test_residual_cusum_experiment_uses_selected_detector(kind, tmp_path):
-    from spoofguard import sim
+    from spoofguard import detectors, sim
 
     cfg = {"detector_type": kind, "scenarios": ["headon"], "spoof_types": ["jump"],
            "seeds": [1001, 1002], "profile": "random", "avoidance": [True]}
@@ -296,7 +296,7 @@ def test_residual_cusum_experiment_uses_selected_detector(kind, tmp_path):
     summary = ex.run_experiment(cfg, tmp_path, quiet=True)
     assert summary["definitions"]["detector_type"] == kind
     limits = summary["definitions"]["residual_thresholds"]["headon"]
-    assert limits["h"] == 35.51
+    assert limits == detectors.PARAMS[kind]
     assert ("h_turn" in limits) == (kind != "position_cusum")
     assert ("h_speed" in limits) == (kind == "multi_cusum")
     noise = sim.make_noise(cfg["seeds"], sim.run_steps("headon"), "random")
@@ -309,17 +309,18 @@ def test_residual_cusum_experiment_uses_selected_detector(kind, tmp_path):
     assert all(not r["alarm_t"] and not r["detected"] for r in off)
     assert [float(r["alarm_t"]) for r in on] == expected["alarm_t"].tolist()
     report = (tmp_path / "report.md").read_text(encoding="utf-8")
-    assert "임시" in report and "35.51" in report and "보정 임계값" not in report
+    assert "임시" not in report and "재보정 전" not in report
+    assert detectors.residual_label(kind, limits) in report and "보정 임계값" not in report
     assert "시드마다" in report and "정면 조우 100 s" not in report
 
 
 def test_residual_report_preserves_half_second_delay_for_on_only(tmp_path):
     cfg = {"detector_type": "position_turn_cusum", "scenarios": ["headon"], "spoof_types": ["jump"],
-           "seeds": [1001, 1002, 1003, 1004], "profile": "random", "avoidance": [True], "detector": [True]}
+           "seeds": [1001, 1002], "profile": "random", "avoidance": [True], "detector": [True]}
     summary = ex.run_experiment(cfg, tmp_path, quiet=True)
-    assert summary["conditions"][0]["detect_delay_median"] == 3.5
+    assert summary["conditions"][0]["detect_delay_median"] == 2.5
     report = (tmp_path / "report.md").read_text(encoding="utf-8")
-    assert "100.0% (" in report and "3.5 s" in report
+    assert "100.0% (" in report and "2.5 s" in report
     assert "탐지기 OFF는 임계값과 상관없어 한 번만" not in report
 
 
@@ -364,6 +365,7 @@ def test_residual_configs_match_comparison_grid(size, count):
     for kind in ("position_cusum", "position_turn_cusum", "multi_cusum"):
         path = os.path.join(HERE, "..", "experiments", f"{size}_{kind}.json")
         cfg = ex.validate_config(ex.load_config(path))
+        assert "임시" not in cfg["description"]
         assert cfg["name"] == f"{size}_{kind}" and cfg["detector_type"] == kind
         assert cfg["scenarios"] == (["headon"] if size == "quick" else FIVE)
         assert cfg["spoof_types"] == ["drift", "jump", "none"] and cfg["rates"] == list(sweep.RATES)

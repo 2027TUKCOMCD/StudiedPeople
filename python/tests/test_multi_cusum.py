@@ -1,6 +1,4 @@
 """잔차별 CUSUM 결합 탐지기(multi_cusum) 테스트."""
-import copy
-
 import numpy as np
 import pytest
 
@@ -12,9 +10,8 @@ KINDS = ("position_cusum", "position_turn_cusum", "multi_cusum")
 
 
 def _params(h=BIG, h_speed=BIG, h_turn=BIG):
-    p = copy.deepcopy(detectors.PARAMS)
-    p["multi_cusum"] = {"h": h, "h_speed": h_speed, "h_turn": h_turn}
-    return p
+    # 경보 원인을 분리할 때는 세 구성에 같은 기준을 준다.
+    return detectors.merge_params({"multi_cusum": {"h": h, "h_speed": h_speed, "h_turn": h_turn}})
 
 
 def _feed(det, path, vel=(0.0, 6.0)):
@@ -55,8 +52,9 @@ def test_variants_only_use_active_residuals_for_alarm_and_score():
     # 뒤에 넘는 잔차가 울릴 때도 꺼 둔 잔차의 점수가 더 크다.
     path = _north(91)
     path[80:, 0] = 200.0
-    det = _feed(detectors.Detector(6, KINDS * 2, [True] * 3 + [False] * 3), path)
-    assert det.cusum_h.tolist() == [detectors.PARAMS["multi_cusum"]["h"]] * 6
+    params = _params(h=35.51, h_turn=54.52, h_speed=144.2)
+    det = _feed(detectors.Detector(6, KINDS * 2, [True] * 3 + [False] * 3, params=params), path)
+    assert det.cusum_h.tolist() == [35.51] * 6
     assert det.alarm_by.tolist() == ["position", "turn", "speed", "", "", ""]
     assert det.alarm_t[0] > det.alarm_t[1] > det.alarm_t[2] >= 80
     assert np.isnan(det.alarm_t[3:]).all()

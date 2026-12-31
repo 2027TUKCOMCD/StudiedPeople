@@ -806,6 +806,13 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
                     threshold=threshold, avoidance=avoidance, record=True, detector=detector,
                     sensor_spoof=sensor_spoof)
     thr, h = float(res["rule_threshold"][1]), float(res["cusum_h"][1])
+    budget = _det.PARAMS.get("budget")
+    residual_meta = {}
+    if detector in _det.RESIDUAL_CUSUMS:
+        params = _det.params_for(scenario, profile=profile)
+        limits = _det.residual_limits(detector, params)
+        residual_meta["residualThresholds"] = limits
+        budget = _det.residual_calibration(detector, limits, scenario, profile).get("budget")
     f = res["frames"]
     # 어느 쪽이든 항로 끝에 닿았으면 두 실행이 모두 끝난 때(도착 또는 사고)에서 로그를 맺는다
     finished = np.fmin(res["arrive_t"], np.fmin(res["collision_t"], res["ground_t"]))
@@ -929,8 +936,9 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
             "detector": {"type": detector, "label": _det.all_types()[detector],
                          "gain": _det.BASE["gain"], "holdSteps": _det.BASE["hold_steps"],
                          "ruleThreshold": thr, "cusumH": h, "delta": _det.BASE["delta"],
-                         "tauSlow": _det.BASE["tau_slow"], "falseAlarmBudget": _det.PARAMS.get("budget"),
-                         "calibration": _det.calibration_label(scenario, profile),
+                         "tauSlow": _det.BASE["tau_slow"], "falseAlarmBudget": budget,
+                         "calibration": _det.calibration_label(scenario, profile, kind=detector),
+                         **residual_meta,
                          **(_ml_meta(scenario, profile) if detector == "ml" else {}),
                          **({"plugin": True, "pluginThreshold": _num(res["plugin_threshold"][1])}
                             if detector not in _det.TYPES else {})},

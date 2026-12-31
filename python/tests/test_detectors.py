@@ -237,9 +237,15 @@ def test_calibrate_cli_keeps_profiles_apart(tmp_path, monkeypatch):
     both = json.loads(out.read_text(encoding="utf-8"))
     assert both["rule"] == first["rule"] and both["cusum"] == first["cusum"]
     assert both["profiles"]["channel"]["profile"] == "channel"
+    assert both["residualCalibration"] == first["residualCalibration"]
+    assert both["profiles"]["channel"]["residualCalibration"]["profile"] == "channel"
+    channel = detectors.params_for("headon", detectors.load_params(out), profile="channel")
+    assert channel["multi_cusum"] == both["profiles"]["channel"]["multi_cusum"]
     cal.main(args)
     again = json.loads(out.read_text(encoding="utf-8"))
-    assert again["profiles"]["channel"] == both["profiles"]["channel"]
+    assert again == both
+    cal.main(args + ["--regions-only"])
+    assert json.loads(out.read_text(encoding="utf-8")) == {**both, "regions": {}}
 
 
 def test_calibration_label_names_profile_and_region():

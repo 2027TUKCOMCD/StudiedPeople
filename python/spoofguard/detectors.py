@@ -41,7 +41,7 @@ TYPES = {
     "position_cusum": "위치 CUSUM",
     "position_turn_cusum": "위치와 선회율 CUSUM",
 }
-# 같은 임계값에서 잔차를 하나씩 추가한다. 기존 cusum은 위치 임계값이 다르다.
+# 구성별로 보정할 임계값. 여기에 없는 잔차는 판정과 점수에서 뺀다.
 RESIDUAL_CUSUMS = {
     "position_cusum": ("h",),
     "position_turn_cusum": ("h", "h_turn"),
@@ -106,11 +106,11 @@ _FALLBACK = {
     "cusum": {"h": 32.0},
     "fused": {"threshold": 18.0, "h": 32.0},
     "ml": {"z": 3.0},
-    # 임시값: 보정 시드 1~1000에서 예산 5%를 셋으로 나눠 잡았다. 정식 보정은 calibrate.py에 넣어 detector_params.json에 둔다.
-    # h는 위치 잔차(다른 탐지기의 CUSUM h와 같은 단위), h_speed와 h_turn은 정규화한 잔차의 누적값 기준이다
+    # 구성별 보정값이 없는 이전 파일은 세 구성 모두 multi_cusum의 값을 쓴다.
+    "position_cusum": {},
+    "position_turn_cusum": {},
     "multi_cusum": {"h": 35.51, "h_speed": 144.2, "h_turn": 54.52},
 }
-# 잔차 구성 세 가지는 multi_cusum의 임시값을 공유한다.
 _PARAM_KINDS = tuple(k for k in TYPES if k in _FALLBACK)
 PARAMS_FILE = os.path.join(os.path.dirname(__file__), "detector_params.json")
 RESIDUAL_BASELINE_FILE = os.path.join(os.path.dirname(__file__), "residual_baseline.json")
@@ -137,7 +137,7 @@ def merge_params(saved):
     (rule, cusum, fused, ml, regions 등). params_for(profile=...)가 고른다.
     """
     params = json.loads(json.dumps(_FALLBACK))
-    for key in ("budget", "seeds", "profile", "validation"):
+    for key in ("budget", "seeds", "profile", "validation", "residualCalibration"):
         if key in saved:
             params[key] = saved[key]
     for kind in _PARAM_KINDS:
@@ -179,36 +179,88 @@ def params_for(scenario=None, params=None, profile=None):
 
     profile을 따로 보정했으면("profiles") 먼저 그 프로필의 값(해역 값 포함)으로 바꾼다. 결과의 "profile"에 이름을 둔다.
     """
-    p = params or PARAMS
-    prof = (p.get("profiles") or {}).get(profile) if profile else None
+    p = root = params or PARAMS
+    prof, region = _calibration_layers(scenario, profile, p)
+    if not prof and not region:
+        return p
     if prof:
         base = {k: v for k, v in p.items() if k not in ("profiles", "regions")}
         for key in ("budget", "seeds", "validation"):
             if key in prof:
                 base[key] = prof[key]
         for kind in _PARAM_KINDS:
-            base[kind] = {**p[kind], **(prof.get(kind) or {})}
+            base[kind] = {**p.get(kind, {}), **(prof.get(kind) or {})}
         if prof.get("regions"):
             base["regions"] = prof["regions"]
         base["profile"] = profile
         p = base
-    region = (p.get("regions") or {}).get(scenario) if scenario else None
-    if not region:
-        return p
     out = dict(p)
     for kind in _PARAM_KINDS:
         if kind in region:
-            out[kind] = {**p[kind], **region[kind]}
-    out["region"] = scenario
+            out[kind] = {**p.get(kind, {}), **region[kind]}
+    if region:
+        out["region"] = scenario
+    if not any(k in prof or k in region for k in RESIDUAL_CUSUMS):
+        return out
+    # 임계값을 덮어쓴 구성의 기록은 물려받지 않는다. 원본과 다른 시나리오는 건드리지 않는다.
+    out.pop("residualCalibration", None)
+    for layer in (region, prof, root):
+        meta = layer.get("residualCalibration")
+        if not meta:
+            continue
+        valid = {k for k in RESIDUAL_CUSUMS if _has_residual_record(layer, k, residual_limits(k, out))}
+        if valid:
+            out["residualCalibration"] = dict(meta)
+            for group in ("calibration", "validation"):
+                if group in meta:
+                    out["residualCalibration"][group] = {k: v for k, v in meta[group].items() if k in valid}
+            break
     return out
 
 
-def calibration_label(scenario=None, profile=None, params=None):
+def _residual_sources(kind, params):
+    """프로필과 해역을 합친 뒤 켠 잔차마다 구성 전용값을 먼저 찾고, 없으면 공통값을 쓴다."""
+    own = params.get(kind) or {}
+    return {key: kind if key in own else "multi_cusum" for key in RESIDUAL_CUSUMS[kind]}
+
+
+def _calibration_layers(scenario, profile, p):
+    prof = (p.get("profiles") or {}).get(profile) or {}
+    region = ((prof or p).get("regions") or {}).get(scenario) or {}
+    return prof, region
+
+
+def _has_residual_record(layer, kind, limits):
+    meta = layer.get("residualCalibration") or {}
+    if not (meta.get("validation") or {}).get(kind):
+        return False
+    saved = layer.get(kind) or {}
+    return all(k in saved and saved[k] == limits.get(k) for k in RESIDUAL_CUSUMS[kind])
+
+
+def residual_calibration(kind, limits, scenario=None, profile=None, params=None):
+    """켠 잔차의 기준이 모두 일치하는 검증 기록만 해역, 프로필, 기본 설정 순으로 찾는다."""
+    p = params or PARAMS
+    prof, region = _calibration_layers(scenario, profile, p)
+    for layer in (region, prof, p):
+        if _has_residual_record(layer, kind, limits):
+            return layer["residualCalibration"]
+    return {}
+
+
+def calibration_label(scenario=None, profile=None, params=None, kind=None):
     """리플레이 메타에 적을 보정값 이름: core, 해역 이름, 또는 따로 보정한 프로필("channel", "channel/nyc")."""
     p = params or PARAMS
-    parts = [profile] if profile and (p.get("profiles") or {}).get(profile) else []
-    region = params_for(scenario, p, profile=profile).get("region")
-    return "/".join(parts + ([region] if region else [])) or "core"
+    prof, region = _calibration_layers(scenario, profile, p)
+    if kind in RESIDUAL_CUSUMS:
+        sources = _residual_sources(kind, params_for(scenario, p, profile))
+
+        def used(layer):
+            return layer and any(key in (layer.get(name) or {}) for key, name in sources.items())
+
+        region = used(region)
+        prof = prof and (region or used(prof))
+    return "/".join(([profile] if prof else []) + ([scenario] if region else [])) or "core"
 
 
 def thresholds_for(kind, rule_threshold=None, cusum_h=None, params=None):
@@ -219,29 +271,32 @@ def thresholds_for(kind, rule_threshold=None, cusum_h=None, params=None):
     if _plugins.is_plugin(kind):
         thr = _plugins.threshold_for(str(kind), (params or {}).get("region"))
         return (thr if rule_threshold is None else rule_threshold), float("nan")
+    params = params or PARAMS
     if kind in RESIDUAL_CUSUMS:
-        kind = "multi_cusum"
-    p = (params or PARAMS)[kind if kind in ("rule", "cusum", "fused", "multi_cusum") else "fused"]
-    thr = p.get("threshold", (params or PARAMS)["rule"]["threshold"])
-    h = p.get("h", (params or PARAMS)["cusum"]["h"])
+        p = residual_limits(kind, params)
+    else:
+        p = params[kind if kind in ("rule", "cusum", "fused") else "fused"]
+    thr = p.get("threshold", params["rule"]["threshold"])
+    h = p.get("h", params["cusum"]["h"])
     return (thr if rule_threshold is None else rule_threshold), (h if cusum_h is None else cusum_h)
 
 
-def residual_thresholds(params=None):
+def residual_thresholds(params=None, kind="multi_cusum"):
     """잔차별 CUSUM 결합의 (속도 h, 선회율 h). 위치 h는 thresholds_for가 돌려준다."""
-    p = (params or PARAMS)["multi_cusum"]
-    return p["h_speed"], p["h_turn"]
+    p = residual_limits(kind, params)
+    return p.get("h_speed", np.inf), p.get("h_turn", np.inf)
 
 
 def residual_limits(kind, params=None):
     """해당 구성에서 경보에 쓰는 CUSUM 임계값만 돌려준다."""
-    p = (params or PARAMS)["multi_cusum"]
-    return {key: p[key] for key in RESIDUAL_CUSUMS[kind]}
+    p = params or PARAMS
+    return {key: (p.get(name) or {}).get(key, _FALLBACK["multi_cusum"][key])
+            for key, name in _residual_sources(kind, p).items()}
 
 
 def residual_label(kind, limits):
     names = {"h": "위치", "h_turn": "선회율", "h_speed": "속도"}
-    return "임시 h (" + ", ".join(f"{names[k]} {limits[k]:g}" for k in RESIDUAL_CUSUMS[kind]) + ")"
+    return "h (" + ", ".join(f"{names[k]} {limits[k]:g}" for k in RESIDUAL_CUSUMS[kind]) + ")"
 
 
 class Detector:
@@ -264,8 +319,9 @@ class Detector:
         self.on = np.broadcast_to(np.asarray(detector_on, dtype=bool), (r,))
         p = params or PARAMS
         builtin = [str(k) if str(k) in TYPES else "fused" for k in kinds]
-        thr_default = np.array([thresholds_for(k, params=p)[0] for k in builtin], dtype=float)
-        h_default = np.array([thresholds_for(k, params=p)[1] for k in builtin], dtype=float)
+        defaults = {k: thresholds_for(k, params=p) for k in set(builtin)}
+        thr_default = np.array([defaults[k][0] for k in builtin], dtype=float)
+        h_default = np.array([defaults[k][1] for k in builtin], dtype=float)
         thr = np.broadcast_to(np.asarray(np.nan if rule_threshold is None else rule_threshold, dtype=float), (r,))
         h = np.broadcast_to(np.asarray(np.nan if cusum_h is None else cusum_h, dtype=float), (r,))
         is_plugin = self.kind == PLUGIN
@@ -344,17 +400,13 @@ class Detector:
         # 속도·선회율 잔차 CUSUM. 잔차가 커지는 쪽(_up)과 작아지는 쪽(_dn)을 따로 누적하고 큰 쪽을 쓴다.
         # 통계는 보정용으로 모두 모은다. 끈 잔차는 기준을 무한대로 두어 경보하지 않고 점수가 0이 되게 한다.
         self.resid_base = load_residual_baseline()
-        active = [RESIDUAL_CUSUMS.get(k, ()) for k in builtin]
-        self.is_residual = np.array([bool(keys) for keys in active], dtype=bool)
-        use_speed = ["h_speed" in keys for keys in active]
-        use_turn = ["h_turn" in keys for keys in active]
+        active = {k: residual_thresholds(p, k) for k in defaults if k in RESIDUAL_CUSUMS}
+        self.is_residual = np.array([k in active for k in builtin], dtype=bool)
         self.h_speed = self.h_turn = np.inf
-        if any(use_speed) or any(use_turn):
+        if any("h_speed" in RESIDUAL_CUSUMS[k] or "h_turn" in RESIDUAL_CUSUMS[k] for k in active):
             if self.resid_base is None:
                 raise ValueError("잔차 기준값(residual_baseline.json)이 없습니다: python -m spoofguard.residual_baseline")
-            h_speed, h_turn = residual_thresholds(p)
-            self.h_speed = np.where(use_speed, h_speed, np.inf)
-            self.h_turn = np.where(use_turn, h_turn, np.inf)
+            self.h_speed, self.h_turn = np.array([active.get(k, (np.inf, np.inf)) for k in builtin]).T
         self.speed_up, self.speed_dn = np.zeros(r), np.zeros(r)
         self.turn_up, self.turn_dn = np.zeros(r), np.zeros(r)
         self.speed_cusum_max = np.zeros(r)       # max_t 속도 잔차 누적값
