@@ -18,6 +18,8 @@ from . import ml as _ml
 from . import environment as _env
 from . import sensor_spoof as _sensor
 from .dynamics import ShipDynamics
+from .acceleration import (DEFAULT_WINDOW_S, acceleration_series,
+                           normalize_acceleration, window_steps)
 from .scenarios import ROUTE, SCENARIOS, scenario_targets
 
 try:  # COLREG 판정·회피 모듈은 병렬 작업 중일 수 있어 없으면 끈 채로 돈다.
@@ -28,6 +30,10 @@ except ImportError:  # pragma: no cover
 
 SCHEMA = "spoofguard.log/2"
 DT = 1.0              # s
+# ADR-0003: MTi-30, 유효 잡음 대역폭 0.5 Hz 가정. 편향 사양을 축별 범위로 해석한다.
+IMU_NOISE_STD = 0.0004161  # m/s²
+IMU_BIAS_MAX = 0.04903     # m/s²
+IMU_RNG_STREAM = 9        # 기존 시뮬레이터 난수열(2, 5, 6, 7, 8)과 분리
 DURATION = 540        # s, 가상 시나리오의 실행 길이. 탐지기 보정과 ML 학습도 이 길이로 한다
 COLLISION_M = 50.0    # 이 거리 안이면 충돌로 판정
 DANGER_M = 200.0      # 근접 위험 경계
@@ -200,7 +206,69 @@ def _hazard_avoid(nav, hdg_cmd, enabled, chart):
     return out, which
 
 
-def make_noise(seeds, n_steps, profile="fixed"):
+def _imu_settings(imu):
+    """IMU 설정을 검사한다. None 또는 enabled=False면 기존 동작을 그대로 쓴다."""
+    if imu is None:
+        return None
+    if not isinstance(imu, dict) or set(imu) - {"enabled", "noise_std", "bias_max", "window_s"}:
+        raise ValueError("IMU 설정은 enabled, noise_std, bias_max, window_s만 허용합니다")
+    enabled = imu.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ValueError("IMU enabled는 bool이어야 합니다")
+    cfg = {"enabled": enabled}
+    for key, default in (("noise_std", IMU_NOISE_STD), ("bias_max", IMU_BIAS_MAX)):
+        value = imu.get(key, default)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"IMU {key}는 0 이상의 유한한 수여야 합니다")
+        try:
+            value = float(value)
+        except OverflowError as exc:
+            raise ValueError(f"IMU {key}가 너무 큽니다") from exc
+        if not math.isfinite(value) or value < 0.0:
+            raise ValueError(f"IMU {key}는 0 이상의 유한한 수여야 합니다")
+        cfg[key] = value
+    cfg["window_s"] = imu.get("window_s", DEFAULT_WINDOW_S)
+    window_steps(cfg["window_s"], DT)
+    cfg["window_s"] = float(cfg["window_s"])
+    return cfg if enabled else None
+
+
+def _imu_errors(seeds, n_steps, cfg):
+    """시드별 두 축의 고정 편향과 매 스텝 독립 정규 잡음(m/s²)."""
+    errors = np.empty((len(seeds), n_steps + 1, 2))
+    for k, seed in enumerate(seeds):
+        rng = np.random.default_rng([seed, IMU_RNG_STREAM])
+        # 편향은 선수·우현 방향마다 한 번만 뽑고 같은 실행에서 고정한다.
+        bias = rng.uniform(-1.0, 1.0, size=2) * cfg["bias_max"]
+        errors[k] = rng.standard_normal((n_steps + 1, 2)) * cfg["noise_std"] + bias
+    if not np.isfinite(errors).all():
+        raise ValueError("IMU 잡음 또는 편향이 너무 커 유한한 오차를 만들 수 없습니다")
+    return errors
+
+
+def _body_acceleration(velocity, previous_velocity, heading, dt):
+    """동·북 대지 속도 벡터의 변화율을 선수·우현 방향으로 변환한다."""
+    if previous_velocity is None:
+        return np.full_like(velocity, np.nan, dtype=float)
+    acceleration = (velocity - previous_velocity) / dt
+    forward = _unit(heading)
+    right = np.stack([forward[:, 1], -forward[:, 0]], axis=1)
+    return np.stack([(acceleration * forward).sum(axis=1),
+                     (acceleration * right).sum(axis=1)], axis=1)
+
+
+def make_noise(seeds, n_steps, profile="fixed", imu=None):
+    """기존 센서 오차를 생성하고, 선택적으로 독립적인 가상 IMU 오차를 추가한다."""
+    cfg = _imu_settings(imu)
+    seeds = list(seeds)
+    out = _make_noise_base(seeds, n_steps, profile)
+    if cfg is not None:
+        out["imu_config"] = cfg
+        out["imu_error"] = _imu_errors(seeds, n_steps, cfg)
+    return out
+
+
+def _make_noise_base(seeds, n_steps, profile="fixed"):
     """시드별 잡음을 미리 만든다. 같은 시드의 실행은 OFF/ON, 위조 속도와 상관없이 같은 잡음을 쓴다.
 
     반환 배열의 모양은 [시드, 스텝, ...]. profile="random"이면 교란·센서 오차·위조 시작과 방향도 시드마다 뽑는다.
@@ -377,7 +445,7 @@ def _spoof_t0(sc, noise, seed_idx):
 
 def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
               threshold=None, avoidance=False, record=False, detector=DEFAULT_DETECTOR, cusum_h=None,
-              features=False, stat_split=False, sensor_spoof=None):
+              features=False, stat_split=False, sensor_spoof=None, imu_baseline=None):
     """실행 여러 개를 한꺼번에 계산한다.
 
     rates, seed_idx, detector_on, threshold, avoidance, detector, cusum_h는 실행마다 값을 하나씩 갖는
@@ -386,6 +454,8 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
     cusum_h는 CUSUM 경보 기준이며 None·nan이면 보정값(detector_params.json)을 쓴다.
     seed_idx는 noise의 첫 번째 축 인덱스다. 실행 길이는 noise의 스텝 수로 정해진다(run_steps).
     record=True면 매 스텝의 상태와 실행별 사건 목록도 돌려준다.
+    IMU가 켜지면 record=False에서도 선택 센서 시계열(imu_series)을 반환한다.
+    imu_baseline은 별도 정상 실행에서 구한 기준값이다. IMU를 켠 경우에만 정규화한다.
     features=True면 ML 탐지기 특징(실행, 스텝, 특징)도 돌려준다(ml.py의 데이터셋용).
     stat_split=True면 탐지 통계의 최댓값을 위조 시작 앞과 뒤로 나눠 "stat_pre", "stat_post"로 돌려준다(Detector.set_split).
     sensor_spoof는 자이로와 속력계 위조 설정이다(형식은 sensor_spoof.py). None이면 위조하지 않는다. 모든 실행에 똑같이 넣는다.
@@ -477,6 +547,19 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
                            "encounter", "range", "near", "xte", "after",
                            "rudder", "rot", "cur", "wind", "hz_d", "hz_k", "gps_ok")} if record else None
     gps_lost_s = np.zeros(r)
+    # IMU가 켜진 경우에만 필요한 4개 시계열을 따로 기록한다.
+    # record=False인 대량 실험에서도 전체 리플레이 프레임을 만들지 않는다.
+    imu_error = noise.get("imu_error")
+    prev_imu_vel = None
+    imu_vel = None
+    if imu_error is not None:
+        imu_trace = {
+            "imu_acc": np.empty((n + 1, r, 2)),
+            "imu_heading": np.empty((n + 1, r)),
+            "gps": np.empty((n + 1, r, 2)),
+            "gps_ok": np.empty((n + 1, r), dtype=bool),
+        }
+        imu_heading = ship.hdg + noise["hdg"][seed_idx, 0]
 
     for i in range(n + 1):
         t = i * DT
@@ -630,6 +713,16 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
         hdg_cmd, hz_avoid = _hazard_avoid(nav, np.asarray(hdg_cmd, dtype=float), avoid_on & ~ended, chart)
         avoid_active_s += (active | (hz_avoid >= 0)) * DT
 
+        if imu_error is not None:
+            # 실제 위치 적분에 쓴 대지 속도. GPS/추정 항법값은 사용하지 않는다.
+            if imu_vel is None:
+                imu_vel = np.where((aground | arrived)[:, None], 0.0, own_vel)
+            imu_trace["imu_acc"][i] = _body_acceleration(imu_vel, prev_imu_vel, hdg, DT) + imu_error[seed_idx, i]
+            prev_imu_vel = imu_vel
+            imu_trace["imu_heading"][i] = imu_heading
+            imu_trace["gps"][i] = gps
+            imu_trace["gps_ok"][i] = gps_ok
+
         if record:
             started = active & (~prev_active | (a_target != prev_target))
             ended = prev_active & (~active | (a_target != prev_target))
@@ -688,6 +781,8 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
         moored = aground | arrived
         water_vel = ship.step(DT, hdg_cmd, wind, collided=collided, aground=moored)
         p = p + (water_vel + np.where(moored[:, None], 0.0, cur)) * DT
+        if imu_error is not None:
+            imu_vel = water_vel + np.where(moored[:, None], 0.0, cur)
         if tgt_free.any():
             free_vel = np.where(tgt_free[..., None], free_vel * decay, free_vel)
             free_pos = np.where(tgt_free[..., None], free_pos + (free_vel + cur[:, None, :]) * DT, free_pos)
@@ -698,6 +793,8 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
         if sensor_spoof is not None:   # 이 값은 다음 스텝(t + DT)에 쓰인다
             hm, um = _sensor.apply(sensor_spoof, t + DT, start, hm, um)
         vel_meas = um[:, None] * _unit(hm)
+        if imu_error is not None:
+            imu_heading = hm
 
     out = {
         "alarm_t": det.alarm_t,
@@ -744,8 +841,20 @@ def run_batch(scenario, spoof_type, rates, seed_idx, detector_on, noise,
         out["features"] = np.stack(feat_rec, axis=1)
     if stat_split:
         out["stat_pre"], out["stat_post"] = det.stat_pre, det.stat_post
+    if imu_error is not None:
+        window_s = noise["imu_config"]["window_s"]
+        imu_data = {"imu_acc": imu_trace["imu_acc"], "imu_heading": imu_trace["imu_heading"]}
+        imu_data.update(acceleration_series(imu_trace["gps"], imu_trace["imu_acc"],
+                                            imu_trace["imu_heading"], imu_trace["gps_ok"],
+                                            window_s=window_s, dt=DT))
+        if imu_baseline is not None:
+            imu_data.update(normalize_acceleration(imu_data, imu_baseline, window_s=window_s, dt=DT))
+        if not record:
+            out["imu_series"] = imu_data
     if record:
         out["frames"] = {k: np.stack(v) for k, v in rec.items()}
+        if imu_error is not None:
+            out["frames"].update(imu_data)
         for rr in range(r):
             if mon is not None and mon.events:
                 events[rr].extend(mon.events[rr])
@@ -783,10 +892,11 @@ def _attack_meta(spoof_type, start, rate):
 
 
 def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=None, avoidance=True,
-             detector=DEFAULT_DETECTOR, profile="fixed", sensor_spoof=None):
+             detector=DEFAULT_DETECTOR, profile="fixed", sensor_spoof=None, imu=None, imu_baseline=None):
     """리플레이용 로그(스키마 v2)를 만든다. 실행 0 = 탐지기 OFF, 실행 1 = 탐지기 ON.
 
     sensor_spoof(자이로와 속력계 위조, sensor_spoof.py)를 켜면 실제로 쓴 설정을 meta.sensorSpoof에 남긴다.
+    IMU를 켜면 추가 센서 기록만 남긴다. 기존 탐지기 점수와 항법에는 관여하지 않는다.
     """
     sc = SCENARIOS[scenario]
     n_steps = run_steps(scenario)
@@ -799,12 +909,12 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
         raise ValueError(f"알 수 없는 탐지기: {detector} ({', '.join(_det.all_types())} 중 하나)")
     if profile not in PROFILES:
         raise ValueError(f"알 수 없는 교란 프로필: {profile} (fixed, random 중 하나)")
-    noise = make_noise([seed], n_steps, profile)
+    noise = make_noise([seed], n_steps, profile, **({"imu": imu} if imu is not None else {}))
     sensor_spoof = _sensor.normalize(sensor_spoof, duration=n_steps * DT)
     avoidance = bool(avoidance)
     res = run_batch(scenario, spoof_type, [rate, rate], [0, 0], [False, True], noise,
                     threshold=threshold, avoidance=avoidance, record=True, detector=detector,
-                    sensor_spoof=sensor_spoof)
+                    sensor_spoof=sensor_spoof, **({"imu_baseline": imu_baseline} if imu_baseline is not None else {}))
     thr, h = float(res["rule_threshold"][1]), float(res["cusum_h"][1])
     budget = _det.PARAMS.get("budget")
     residual_meta = {}
@@ -851,6 +961,19 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
             out["ml"] = r2(f["ml_score"][i, k])
         return out
 
+    def imu_entry(i, k):
+        def num(value):
+            return round(float(value), 9) if np.isfinite(value) else None
+        entry = {"usable": bool(f["acc_usable"][i, k])}
+        for source, target in (("imu_acc", "acc"), ("gps_acc", "gpsAcc"),
+                               ("imu_acc_smooth", "smoothAcc"), ("acc_delta", "delta"),
+                               ("acc_z", "z")):
+            if source in f:
+                entry[target] = [num(x) for x in f[source][i, k]]
+        if "acc_residual" in f:
+            entry["residual"] = num(f["acc_residual"][i, k])
+        return entry
+
     def run(k):
         frames = []
         for i in range(n_steps + 1):
@@ -860,6 +983,7 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
                         "hdg": r1(f["hdg"][i, k]), "sog": r2(f["sog"][i, k]),
                         "rudder": round(float(f["rudder"][i, k]), 1), "rot": round(float(f["rot"][i, k]), 2)},
                 "gps": gps_entry(i, k),
+                **({"imu": imu_entry(i, k)} if "imu_acc" in f else {}),
                 "est": {"x": r1(f["est"][i, k, 0]), "y": r1(f["est"][i, k, 1])},
                 "targets": [{"id": ids[j], "x": r1(f["tgt_pos"][i, k, j, 0]), "y": r1(f["tgt_pos"][i, k, j, 1]),
                              "hdg": r1(f["tgt_hdg"][i, k, j]), "sog": r1(f["tgt_sog"][i, k, j]),
@@ -932,6 +1056,10 @@ def simulate(scenario="headon", spoof_type="drift", rate=1.5, seed=3, threshold=
             "origin": trk["origin"] or chart.origin,
             "targets": targets_meta,
             "profile": profile,
+            **({"imu": {**noise["imu_config"], "axes": ["forward", "starboard"], "unit": "m/s²",
+                        **({"baseline": {"mean": list(imu_baseline.mean), "std": list(imu_baseline.std),
+                                         "count": imu_baseline.count}} if imu_baseline is not None else {})}}
+               if "imu_config" in noise else {}),
             "thresholds": {"collision": COLLISION_M, "danger": DANGER_M, "residual": thr},
             "detector": {"type": detector, "label": _det.all_types()[detector],
                          "gain": _det.BASE["gain"], "holdSteps": _det.BASE["hold_steps"],
