@@ -26,6 +26,49 @@
 구조는 frontend(nginx) · api(FastAPI) · worker · db(PostgreSQL) 세 계층이다([docs/design-3tier.md](docs/design-3tier.md)).
 설계 계약(로그 스키마 v2, 메시지 형식, 모듈 인터페이스)은 [docs/design-v2.md](docs/design-v2.md)에 있다.
 
+## 소프트웨어 구조
+
+```mermaid
+flowchart TB
+    user(["사용자 브라우저<br/>Three.js 뷰어, 차트"])
+
+    subgraph docker["Docker Compose"]
+        fe["frontend<br/>nginx: 화면, /api와 /ws 전달"]
+        api["api<br/>FastAPI: 바로 계산, 작업 접수, 실시간 전송"]
+        worker["worker 2개<br/>실험, 탐지기 비교, ML 학습, 보정"]
+        db[("db<br/>PostgreSQL 16")]
+    end
+
+    subgraph core["시뮬레이터 핵심 (Python, numpy)"]
+        sim["시뮬레이터 sim.py<br/>배 운동, 센서 값, GPS 위조"]
+        det["탐지기 detectors.py, ml.py<br/>규칙, CUSUM, 결합, ML, 잔차별 CUSUM"]
+    end
+
+    user -->|"HTTP, WebSocket"| fe
+    fe --> api
+    api -->|"작업 등록, 결과 조회"| db
+    worker -->|"작업 꺼내기, 결과 저장"| db
+    api --> sim
+    worker --> sim
+    sim -->|"매 초 센서 값"| det
+    det -->|"추정 위치, 경보"| sim
+```
+
+- 계산은 모두 Python이 하고, 브라우저는 결과를 그린다.
+- 짧은 계산은 api가 바로 하고, 오래 걸리는 실험은 db에 작업으로 등록해 worker가 꺼내 계산한다.
+- 탐지기의 추정 위치와 경보가 다음 1초의 항해를 바꾸므로 시뮬레이터와 탐지기는 매 초 값을 주고받는다.
+- 자세한 구조는 [세 계층 설계](docs/design-3tier.md), 파일 사이의 관계는 [모듈 지도](docs/module-map.md)에 있다.
+
+## 개발, 실행, 데모 환경
+
+| 환경 | 쓰는 곳 | 구성 |
+|---|---|---|
+| 개발 환경 | 팀원 컴퓨터 | Python 3.12, numpy, FastAPI, PostgreSQL 14 이상, Node.js 20 이상, Three.js. 시험은 pytest, Node 단위 시험, Playwright. 협업은 GitHub 이슈, PR, Projects |
+| 실행 환경 | Docker가 있는 컴퓨터 | Docker Compose로 frontend(nginx), api, worker 2개, db(PostgreSQL 16)를 띄운다. 접속 주소는 `http://localhost:8080` |
+| 데모 환경 | 시연용 서버 | 실행 환경과 같은 구성에 Portal 터널을 더해 인터넷에 공개한다. 서버가 안 될 때는 `data/`에 미리 계산한 결과를 보여 준다 |
+
+실행 방법은 아래 [실행](#실행)과 [Docker](#docker), 공개 방법은 [공개 배포](#공개-배포-portal-터널)에 있다.
+
 ## 실행
 
 가장 간단한 것은 Docker다(아래). Docker 없이 개발할 때는 PostgreSQL과 api·worker를 직접 띄운다.
